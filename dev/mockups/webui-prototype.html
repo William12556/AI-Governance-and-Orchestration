@@ -129,6 +129,10 @@ body.stack .vbtn{writing-mode:horizontal-tb;padding:8px 12px}
 .pcard{border:1px solid var(--accent);border-radius:6px;padding:6px 8px;margin-top:6px;background:var(--panel);white-space:normal}
 .macts button.pa{background:var(--accent);color:var(--accent-fg);border-color:var(--accent)}
 .cstat{color:var(--muted)}
+.helpq{float:right;position:sticky;top:0;z-index:2;border-radius:50%;width:26px;height:26px;padding:0;font-weight:700}
+.wf{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:12px}.wf .step{border:1px solid var(--border);border-radius:6px;padding:4px 10px;font-size:12.5px;background:var(--bg)}
+.wf .step.on{border-color:var(--accent);color:var(--accent);font-weight:600}.wf .step.done{border-color:var(--ok);color:var(--ok)}
+.hsec{margin:0 0 12px}.hsec h3{font-size:14px;margin:0 0 4px}.hsec.sel{border-left:3px solid var(--accent);padding-left:8px}
 tr.grp td{background:var(--panel);font-weight:600;font-size:12px;padding:5px 8px}
 pre.cmsg{font-family:var(--mono);font-size:12px;white-space:pre-wrap;margin:4px 0}
 .uuid{font-family:var(--mono);font-weight:700;color:var(--accent)}
@@ -182,7 +186,14 @@ const MANIFEST = {
     statuses: ['Active', 'Planned', 'Open — not raised', 'Deferred', 'Parked'],
     initial: 'Open — not raised', linked: 'Active', paused: ['Deferred', 'Parked'],
     actions: { 'Open — not raised': ['plan', 'defer', 'park', 'drop', 'start'], Planned: ['defer', 'park', 'drop', 'start'],
-      Active: ['defer', 'park'], Deferred: ['resume'], Parked: ['resume'] } }
+      Active: ['defer', 'park'], Deferred: ['resume'], Parked: ['resume'] } },
+  // Proposed manifest addition: explanations of this governance model's terms, used for mouse-over tips.
+  help: {
+    stages: { issue: 'Describes a problem or need (template T06).', change: 'Describes the proposed change (T07). Needs your approval.', prompt: 'Instructions for the engine (T03). Needs your approval.',
+      implement: 'The engine runs the worker and the reviewer; the gates must pass.', accept: 'You accept the implemented work. Needs your approval.' },
+    statuses: { Active: 'Work is in progress (set automatically).', Planned: 'You decided to do it; not started.', 'Open — not raised': 'Noted; no decision yet (default for new rows).',
+      Deferred: 'Postponed, with a reason. A work item is paused.', Parked: 'Set aside with no date, with a reason. A work item is paused.' }
+  }
 };
 const STAGE = id => MANIFEST.stages.find(s => s.id === id);
 const LOOP_STAGE = MANIFEST.stages.find(s => s.owner === 'loop');
@@ -210,9 +221,12 @@ function sampleDoc(stage, it, text, fields) {
   const G = {
     issue: { source: { origin: 'user_report', description: x }, reproduction: { steps: 'Run the poll loop against the inverter and watch the log.', frequency: 'intermittent' }, behavior: { expected: 'Values refresh on every poll.', actual: 'Stale values after a read error.' } },
     change: { scope: { summary: t }, rational: { problem_statement: x, proposed_solution: 'Handle the condition in the client and cover it with tests.' }, technical_details: { current_behavior: 'Not handled.', proposed_behavior: 'Handled and logged.', implementation_approach: 'Small change in the client module plus unit tests.' } },
-    prompt: { context: { purpose: t, integration: 'Client module of the project.' }, specification: { description: x }, deliverable: { files: 'src/solax/client.py, tests/test_client.py' }, tactical_brief: { brief: 'Modify the listed files only. Add unit tests. Success: pytest passes.' } }
+    prompt: { context: { purpose: t, integration: 'Client module of the project.' }, specification: { description: x }, deliverable: { files: 'src/solax/client.py, tests/test_client.py' }, tactical_brief: { brief: 'Modify the listed files only. Add unit tests. Success: pytest passes.' } },
+    test: { source: { test_target: t }, scope: { description: `Verify: ${t}.`, test_objectives: 'Unit tests for the changed functions; a system check on the device.' }, test_environment: { test_framework: 'pytest; device verification script', target: 'local, then device' }, test_cases: { cases: 'TC-01 normal case; TC-02 error path; TC-03 on-device check' } },
+    result: { execution: { environment: x, duration: '' }, summary: { total_cases: '', passed: '', failed: '' }, failures: { details: 'none' }, recommendations: { text: 'none' } }
   }[stage];
-  const F = { issue: { title: t, status: 'open', severity: 'medium', type: 'bug' }, change: { title: t, status: 'proposed', priority: 'medium' }, prompt: { task_type: 'code_generation', target_profile: 'engine' } }[stage];
+  const F = { issue: { title: t, status: 'open', severity: 'medium', type: 'bug' }, change: { title: t, status: 'proposed', priority: 'medium' }, prompt: { task_type: 'code_generation', target_profile: 'engine' },
+    test: { title: `Test plan: ${t}`, status: 'planned', type: 'integration', priority: 'medium' }, result: { title: `Test result: ${t}`, status: 'passed' } }[stage];
   return { fields: Object.assign(F, fields || {}), groups: G };
 }
 function yamlOf(stage, doc, uuid, it) {
@@ -223,12 +237,19 @@ function yamlOf(stage, doc, uuid, it) {
   return L.join('\n');
 }
 function lintDoc(stage, doc) {
-  const m = TPL[stage], ev = STAGE(stage).evidence, f = [];
+  const m = TPL[stage], ev = evOf(stage), f = [];
   if (m.fields.some(([k]) => k === 'title') && !String(doc.fields.title || '').trim()) f.push({ l: 'ERROR', m: `${m.root}.title is empty` });
   Object.entries(m.groups).forEach(([g, keys]) => keys.forEach(k => { if (!String((doc.groups[g] || {})[k] || '').trim()) f.push({ l: 'ERROR', m: `${g}.${k} is empty` }); }));
   if (ev.status_field && !ev.complete_statuses.includes(doc.fields.status) && doc.fields.status !== 'proposed') f.push({ l: 'WARNING', m: `${ev.status_field} is "${doc.fields.status}": the stage stays incomplete` });
   return f;
 }
+TPL.test = { tpl: 'T04-test', root: 'test_info', ev: { folder: 'test', prefix: 'test', status_field: 'test_info.status', complete_statuses: ['planned', 'in_progress', 'executed', 'passed', 'failed', 'blocked', 'superseded'] },
+  fields: [['title', null], ['status', ['planned', 'in_progress', 'executed', 'passed', 'failed', 'blocked', 'superseded']], ['type', ['unit', 'integration', 'system', 'acceptance', 'regression', 'performance']], ['priority', ['critical', 'high', 'medium', 'low']]],
+  groups: { source: ['test_target'], scope: ['description', 'test_objectives'], test_environment: ['test_framework', 'target'], test_cases: ['cases'] } };
+TPL.result = { tpl: 'T05-result', root: 'result_info', ev: { folder: 'test/result', prefix: 'result', status_field: 'result_info.status', complete_statuses: ['passed', 'failed', 'blocked', 'partial'] },
+  fields: [['title', null], ['status', ['passed', 'failed', 'blocked', 'partial']]],
+  groups: { execution: ['environment', 'duration'], summary: ['total_cases', 'passed', 'failed'], failures: ['details'], recommendations: ['text'] } };
+const evOf = st => STAGE(st) ? STAGE(st).evidence : (TPL[st] && TPL[st].ev);
 const clone = o => JSON.parse(JSON.stringify(o));
 
 const PROVIDERS = [
@@ -297,7 +318,12 @@ const S = {
     loop: { max_iterations: 5, phase_max_iterations: 20, mcp_error_threshold: 3 },
     gates: { pytest: '{python} -m pytest -q {targets}' },
     readable: ['src/', 'tests/', 'logs/'], release: null,
-    webui: { port: 8731 }
+    webui: { port: 8731 },
+    logPatterns: ['logs/*.log', 'logs/device/*.log'],
+    testTargets: [
+      { name: 'local', location: 'this machine', prepare: '', run: '{python} -m pytest -q {targets}', collect: '', levels: ['targeted', 'integration', 'full suite'] },
+      { name: 'gateway (solax-pi.local)', location: 'ssh: root@solax-pi.local', prepare: 'bin/deploy.sh --stage', run: 'ssh root@solax-pi.local "bash /tmp/solax-verify.sh"', collect: 'bin/pull_logs.sh', levels: ['system'] }
+    ]
   },
   chat: { provider: 'omlx', model: 'mistralai_Devstral-Small-2-24B-Instruct-2512-MLX-8Bit', session: 'project', search: '',
     drawer: true, drawerTab: 'profile', reasoning: 'auto', maxToolRounds: 10,
@@ -319,9 +345,16 @@ const S = {
           { role: 'assistant', think: 'The issue document states the symptom; the change document proposes retries.', tools: [{ call: 'read_text_file(ai/workspace/issues/issue-a3f2c1d9-modbus-timeout-handling.md)', res: '1 document' }],
             text: 'Modbus reads that time out are not retried; the poll cycle then reports stale values.', stat: '1.8k prompt tok · 42 gen tok · 38 tok/s · 1.4 s' }] }
     } },
+  tests: { sel: 'a3f2c1d9', target: 'local', level: 'targeted', outcome: 'pass', run: null, timer: null },
+  logs: { sel: 'logs/solax.log', follow: true, filter: '', files: {
+    'logs/solax.log': ['2026-11-30 07:58:01 INFO  poll cycle start', '2026-11-30 07:58:01 INFO  read 0x0400..0x0430 ok', '2026-11-30 07:58:02 WARNING read 0x0500 timeout, value kept', '2026-11-30 07:58:11 INFO  poll cycle start'],
+    'logs/solax.log.1': ['2026-11-29 22:14:03 ERROR modbus connection reset by peer', '2026-11-29 22:14:05 INFO  reconnected'] } },
+  tips: true, helpSel: null, helpQ: '',
   activity: [{ t: clock(), m: 'GUI started on http://127.0.0.1:8731/' }]
 };
 const item = u => S.items.find(i => i.uuid === u);
+S.items.forEach(it => { it.tests = it.tests || []; });
+S.items.find(i => i.uuid === '7be01c44').tests.push({ id: 'tr1', when: ago_(70), target: 'local', level: 'full suite', passed: 12, failed: 0, errors: 0, status: 'passed', log: [] });
 S.items.forEach(it => it.runs.forEach(r => S.runs.push({ id: hex8(), uuid: it.uuid, when: r.when, outcome: r.outcome, iterations: r.iterations,
   worker: 'omlx:mistralai_Devstral-Small-2-24B-Instruct-2512-MLX-8Bit', reviewer: 'mistral:mistral-medium-2604',
   log: [{ text: `engine run for prompt-${it.uuid} (archived log, ai/logs/)`, cls: 'dim' }, { text: `${r.outcome} after ${r.iterations} iteration(s)`, cls: r.outcome === 'SHIP' ? 'ok' : 'err' }], gates: [] })));
@@ -331,7 +364,7 @@ S.items.forEach(it => Object.keys(it.docs).forEach(st => { const d = it.docs[st]
 
 /* ---------- stage derivation (manifest-driven) ---------- */
 function stageState(it, id) {
-  const st = STAGE(id);
+  const st = STAGE(id); if (!st) return 'done';
   if (st.owner === 'loop') return { ship: 'done', blocked: 'blocked', running: 'running' }[it.loop] || 'ready';
   if (!st.evidence) {
     if (it.loop !== 'ship') return 'pending';
@@ -355,11 +388,11 @@ function pipeline(it) {
   const cur = currentStage(it);
   return '<span class="pipe">' + MANIFEST.paths[it.path].stages.map(id => {
     const s = stageState(it, id);
-    return chip(id + (s === 'done' ? ' ✓' : ''), CLS[s] || (id === cur ? 's-current' : ''));
+    return `<span${tip('stage.' + id)}>${chip(id + (s === 'done' ? ' ✓' : ''), CLS[s] || (id === cur ? 's-current' : ''))}</span>`;
   }).join('<span class="arrow">›</span>') + '</span>';
 }
 function evidencePath(it, id) {
-  const ev = STAGE(id).evidence;
+  const ev = evOf(id);
   return ev ? `ai/workspace/${ev.folder}/${ev.prefix}-${it.uuid}-${it.name}.md` : '';
 }
 const bar = (pct) => `<div class="bar ${pct >= 80 ? 'w' : ''}"><div style="width:${Math.min(100, pct)}%"></div></div>`;
@@ -398,6 +431,35 @@ function doCommit(msg, files, byPlanner) {
 }
 function modal(html) { $('overlay').innerHTML = `<div class="modal">${html}</div>`; $('overlay').hidden = false; }
 function closeModal() { $('overlay').hidden = true; $('overlay').innerHTML = ''; }
+
+/* ---------- help catalogue (mouse-over tips) ---------- */
+const HELP = {
+  'screen.dashboard': 'What is waiting for your decision, notices, pipeline counts and recent activity.',
+  'screen.items': 'All work items: their stages, next action, planner session and details.',
+  'screen.documents': 'Governance documents and the planner’s proposals for review.',
+  'screen.tasks': 'The task register (ai/task.md): open work and your decisions about it.',
+  'screen.engine': 'Start, stop and watch engine runs; run history.',
+  'screen.tests': 'Test plans, test runs on local and device targets, and test results.',
+  'screen.audits': 'Audit reports and the disposition of their findings.',
+  'screen.logs': 'Project log files and logs collected from devices.',
+  'screen.git': 'Uncommitted changes, commits, history and push.',
+  'screen.settings': 'Project settings (ai/config.yaml) and stored data.',
+  'screen.help': 'Guides and help.',
+  'btn.approve': 'Opens a review in the work item’s planner session. Only you can approve; it runs approve.py.',
+  'btn.startRun': 'Starts the engine’s worker and reviewer loop for this work item.',
+  'btn.stop': 'Ends the run and keeps its state (needs engine support).',
+  'btn.reset': 'Clears the engine state (orchestrator.py --mode reset).',
+  'btn.accept': 'Writes the proposal to the file after a linter check.',
+  'btn.ask': 'Sends the context to the planner; it explains and may propose a change.',
+  'btn.runTests': 'Runs the target’s prepare, run and collect commands.',
+  'wf.plan': '1. Test plan: the T04 document, written with the planner.',
+  'wf.code': '2. Test code: written by the engine’s worker during implementation (tests/ is writable).',
+  'wf.run': '3. Run: progressive validation — targeted tests, then integration, then the full suite; device targets for system tests.',
+  'wf.result': '4. Result: the T05 document, proposed by the planner from the run output.',
+  'wf.outcome': '5. Outcome: a failure becomes an issue; a pass is shown at acceptance.'
+};
+const tipText = k => k.startsWith('stage.') ? (MANIFEST.help.stages[k.slice(6)] || '') : k.startsWith('status.') ? (MANIFEST.help.statuses[k.slice(7)] || '') : (HELP[k] || '');
+const tip = k => S.tips && tipText(k) ? ` title="${esc(tipText(k))}"` : '';
 
 /* ---------- screen registry (extension point) ---------- */
 const SCREENS = [];
@@ -524,7 +586,7 @@ function itemDetail(it) {
   const rows = MANIFEST.paths[it.path].stages.map(id => {
     const st = STAGE(id), s = stageState(it, id), isCur = id === cur, a = [];
     if (st.evidence) a.push(`<button class="b sm" data-act="author" data-uuid="${it.uuid}" data-stage="${id}">${it.docs[id] ? 'Open' : 'Write with planner'}</button>`);
-    if (s === 'awaiting' && isCur) a.push(`<button class="b sm p" data-act="approve" data-uuid="${it.uuid}" data-stage="${id}">Review and approve</button>`);
+    if (s === 'awaiting' && isCur) a.push(`<button class="b sm p" data-act="approve" data-uuid="${it.uuid}" data-stage="${id}"${tip('btn.approve')}>Review and approve</button>`);
     if (st.owner === 'loop' && isCur && s === 'ready') a.push(isPaused(it.uuid) ? `<span class="muted small">paused (${esc(taskOf(it.uuid).status)}): resume in the task register</span>` : `<button class="b sm p" data-act="runFor" data-uuid="${it.uuid}">Start run</button>`);
     if (st.owner === 'loop' && (s === 'running' || s === 'blocked')) a.push(`<button class="b sm" data-act="go" data-id="engine">Open engine</button>`);
     const ev = st.evidence ? `<code class="small">${esc(evidencePath(it, id))}</code>`
@@ -570,8 +632,8 @@ const lintHtml = l => l ? `<h2>Linter <span class="muted small">(simulated)</spa
 function vDocuments() {
   const d = S.doc;
   if (!d) {
-    const rows = S.items.flatMap(it => Object.keys(it.docs).map(st => { const s = stageState(it, st);
-      return `<tr class="click" data-act="openDoc" data-uuid="${it.uuid}" data-stage="${st}"><td><span class="uuid">${it.uuid}</span></td><td>${esc(st)}</td><td><code class="small">${esc(evidencePath(it, st))}</code></td><td>${chip(LABEL[s], CLS[s] || '')}</td></tr>`; })).join('');
+    const rows = S.items.flatMap(it => Object.keys(it.docs).map(st => { const s = stageState(it, st), lbl = STAGE(st) ? chip(LABEL[s], CLS[s] || '') : chip(it.docs[st].fields.status || '');
+      return `<tr class="click" data-act="openDoc" data-uuid="${it.uuid}" data-stage="${st}"><td><span class="uuid">${it.uuid}</span></td><td>${esc(st)}</td><td><code class="small">${esc(evidencePath(it, st))}</code></td><td>${lbl}</td></tr>`; })).join('');
     return `<h1>Documents</h1><div class="card tscroll"><table><thead><tr><th>UUID</th><th>Stage</th><th>Document</th><th>State</th></tr></thead><tbody>${rows}</tbody></table></div>
       <div class="note">Documents are written with the planner. Proposals from the chat open here for review.</div>`;
   }
@@ -579,10 +641,10 @@ function vDocuments() {
     const p = propOf(d); if (!p) { S.doc = null; return vDocuments(); }
     const it = p.uuid && item(p.uuid), base = p.op === 'group' ? it.docs[p.stage] : null;
     const doc = p.op === 'create' ? { fields: p.fields, groups: p.groups } : { fields: base.fields, groups: Object.assign({}, base.groups, p.groups) };
-    const path = it ? evidencePath(it, p.stage) : `ai/workspace/${STAGE(p.stage).evidence.folder}/${p.stage}-<uuid>-${slug(p.fields.title || p.title)}.md`;
+    const path = it ? evidencePath(it, p.stage) : `ai/workspace/${evOf(p.stage).folder}/${p.stage}-<uuid>-${slug(p.fields.title || p.title)}.md`;
     const pending = p.state === 'pending';
     return `<div class="row between"><h1>Proposal: ${p.op === 'create' ? 'create ' + esc(p.stage) : 'revise ' + esc(Object.keys(p.groups).join(', '))} ${pending ? '' : chip(p.state, p.state === 'accepted' ? 's-done' : 's-blocked')}</h1>
-      ${pending ? `<div class="row"><button class="b p" data-act="propAccept">Accept</button><button class="b" data-act="propEdit">${p.editing ? 'Stop editing' : 'Edit, then accept'}</button><button class="b" data-act="propReject">Reject</button></div>` : ''}</div>
+      ${pending ? `<div class="row"><button class="b p" data-act="propAccept"${tip('btn.accept')}>Accept</button><button class="b" data-act="propEdit">${p.editing ? 'Stop editing' : 'Edit, then accept'}</button><button class="b" data-act="propReject">Reject</button></div>` : ''}</div>
       <div class="muted small" style="margin-bottom:8px">${it ? `<span class="uuid">${it.uuid}</span> ` : '<span class="muted">new work item · </span>'}<code>${esc(path)}</code></div>
       ${pending ? `<div class="row" style="margin-bottom:8px"><input id="rejReason" placeholder="Reason for rejecting (sent to the planner)" style="flex:1"></div>` : ''}
       ${docHtml(p.stage, doc, p.uuid, it, { hiAll: p.op === 'create', hi: p.op === 'group' ? Object.keys(p.groups) : null, editing: pending && p.editing, bind: 'p' })}
@@ -604,7 +666,7 @@ function vTasks() {
   const rows = S.tasks.map((t, i) => {
     const linked = t.id !== '—' && item(t.id), acts = (TR().actions[t.status] || []).filter(a => !(a === 'start' && linked));
     return `<tr><td>${linked ? `<a href="#" data-act="openItem" data-uuid="${t.id}"><span class="uuid">${t.id}</span></a>` : '<span class="muted">—</span>'}</td><td>${esc(t.text)}</td>
-    <td>${chip(t.status, t.status === 'Active' ? 's-current' : TR().paused.includes(t.status) ? 's-await' : '')}${t.note ? ` <span class="muted small">— ${esc(t.note)}</span>` : ''}${linked && t.status === 'Active' ? ' <span class="muted small">(automatic)</span>' : ''}</td>
+    <td><span${tip('status.' + t.status)}>${chip(t.status, t.status === 'Active' ? 's-current' : TR().paused.includes(t.status) ? 's-await' : '')}</span>${t.note ? ` <span class="muted small">— ${esc(t.note)}</span>` : ''}${linked && t.status === 'Active' ? ' <span class="muted small">(automatic)</span>' : ''}</td>
     <td class="small"><code>${esc(taskRefs(t))}</code></td>
     <td style="text-align:right"><div class="row" style="justify-content:flex-end">${acts.map(a => `<button class="b sm" data-act="taskAct" data-i="${i}" data-a="${a}">${L[a]}</button>`).join('')}</div></td></tr>`;
   }).join('');
@@ -613,6 +675,80 @@ function vTasks() {
   <div class="card" style="margin-top:10px"><div class="row"><input id="newTask" placeholder="New task, or a rough idea for the planner to word" style="flex:1">
     <button class="b" data-act="addTask">Add</button><button class="b" data-act="taskAsk">Ask planner to word it</button></div>
     <div class="note">ID, Item, Status and References are the columns of <code>ai/task.md</code> (governance P00.20); Actions is the GUI's column. Facts are set automatically: a new row is “${esc(TR().initial)}”, a row with a work item in progress is “${esc(TR().linked)}”, and a row is removed when its work item is accepted. Decisions are actions, offered only where the governance model allows them; Defer, Park and Drop record your reason after the keyword. A deferred or parked work item cannot be run; its documents can still be written and approved.</div></div></div>`;
+}
+
+function vTests() {
+  const T = S.tests, it = item(T.sel), tg = S.config.testTargets.find(x => x.name === T.target) || S.config.testTargets[0], run = T.run;
+  const cands = S.items.filter(i => i.docs.prompt || i.docs.change || i.tests.length);
+  const plan = it && it.docs.test, res = it && it.docs.result, last = it && it.tests[0];
+  const step = !plan ? 'plan' : !last ? 'run' : !res ? 'result' : 'outcome';
+  const wf = [['plan', 'Test plan (T04)'], ['code', 'Test code'], ['run', 'Run'], ['result', 'Result (T05)'], ['outcome', 'Outcome']].map(([k, l]) => {
+    const done = { plan: !!plan, code: !!(it && (it.loop === 'ship' || it.runs.length)), run: !!last, result: !!res, outcome: !!res }[k];
+    return `<span class="step ${k === step ? 'on' : done ? 'done' : ''}"${tip('wf.' + k)}>${l}${done ? ' ✓' : ''}</span>`; }).join('<span class="muted">›</span>');
+  const levels = tg.levels, nextLvl = last && last.status === 'passed' ? levels[levels.indexOf(last.level) + 1] : null;
+  const runs = it ? it.tests.map(r => `<tr><td class="small">${esc(ago(r.when))}</td><td>${esc(r.target)}</td><td>${esc(r.level)}</td><td>${chip(r.status, r.status === 'passed' ? 's-done' : 's-blocked')}</td><td class="small">${r.passed} passed · ${r.failed} failed · ${r.errors} errors</td></tr>`).join('') : '';
+  return `<h1>Tests</h1>
+  <div class="row" style="margin-bottom:10px"><label class="muted small" for="testSel">Work item</label><select id="testSel" data-ch="testSel">${cands.map(i => `<option value="${i.uuid}" ${i.uuid === T.sel ? 'selected' : ''}>${i.uuid} · ${esc(i.title)}</option>`).join('')}</select>
+    <a href="#" class="small" data-act="help" data-s="tests">How testing works</a></div>
+  ${it ? `<div class="wf">${wf}</div>
+  <div class="grid">
+    <div class="card"><div class="lbl">Test plan</div>${plan ? `<div><code class="small">${esc(evidencePath(it, 'test'))}</code></div><div class="small muted">${esc(plan.fields.type)} · ${esc(plan.fields.status)}</div>
+      <div class="row" style="margin-top:8px"><button class="b sm" data-act="openDoc" data-uuid="${it.uuid}" data-stage="test" data-go="documents">Open</button></div>`
+      : `<div class="muted small">No test plan yet.</div><div class="row" style="margin-top:8px"><button class="b sm p" data-act="testPlan">Write test plan with planner</button></div>`}</div>
+    <div class="card"><div class="kv">
+      <label class="muted" for="testTarget">Target</label><select id="testTarget" data-ch="testTarget">${S.config.testTargets.map(x => `<option ${x.name === tg.name ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>
+      <label class="muted" for="testLevel">Level</label><select id="testLevel" data-in="tests.level">${levels.map(l => `<option ${l === T.level ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>
+      <span class="muted">Commands</span><span class="small">${['prepare', 'run', 'collect'].filter(k => tg[k]).map(k => `${k}: <code>${esc(tg[k])}</code>`).join('<br>')}</span>
+      <span class="muted">Simulated outcome</span><span class="row"><label><input type="radio" name="toc" value="pass" data-in="tests.outcome" ${T.outcome === 'pass' ? 'checked' : ''}> pass</label><label><input type="radio" name="toc" value="fail" data-in="tests.outcome" ${T.outcome === 'fail' ? 'checked' : ''}> fail</label></span></div>
+      <div class="row" style="margin-top:10px"><button class="b p" data-act="runTests" ${run && run.status === 'running' || S.engine.status === 'running' ? 'disabled' : ''}${tip('btn.runTests')}>Run tests</button>${nextLvl ? `<span class="small muted">Next level: ${esc(nextLvl)}</span>` : ''}</div>
+      <div class="note">${S.engine.status === 'running' ? 'The engine is running; tests wait until it finishes. ' : ''}A test run you start may write outside ai/ (for example .pytest_cache) and on the device; the GUI itself does not. “Simulated outcome” is a prototype control.</div></div>
+  </div>
+  ${run && run.uuid === it.uuid ? `<h2>Run output ${run.status === 'running' ? chip('running', 's-run') : chip(run.status, run.status === 'passed' ? 's-done' : 's-blocked')}</h2>
+    <div class="log" id="log" style="height:200px">${run.log.map(l => `<div class="${l.cls || ''}">${esc(l.text)}</div>`).join('')}</div>
+    ${run.status !== 'running' ? `<div class="row" style="margin-top:8px"><button class="b p" data-act="testResult">Propose result document (T05)</button>${run.status === 'failed' ? '<button class="b" data-act="testIssue">Create issue with planner</button><button class="b" data-act="testAsk">Ask planner about the failures</button>' : ''}</div>` : ''}` : ''}
+  <h2>Test runs</h2><div class="card">${runs ? `<table><thead><tr><th>When</th><th>Target</th><th>Level</th><th>Status</th><th>Summary</th></tr></thead><tbody>${runs}</tbody></table>` : '<div class="muted small">No test runs.</div>'}</div>` : '<div class="muted">No work item has documents to test yet.</div>'}`;
+}
+function vLogs() {
+  const L = S.logs, files = Object.keys(L.files), lines = (L.files[L.sel] || []).filter(l => !L.filter || l.toLowerCase().includes(L.filter.toLowerCase()));
+  const collects = S.config.testTargets.filter(t => t.collect);
+  return `<div class="fill"><h1>Logs</h1>
+  <div class="row" style="margin-bottom:8px"><select data-ch="logSel">${files.map(f => `<option ${f === L.sel ? 'selected' : ''}>${esc(f)}</option>`).join('')}</select>
+    <input id="logFilter" data-in="logs.filter" data-live="1" value="${esc(L.filter)}" placeholder="Filter lines" style="width:180px">
+    <label class="small"><input type="checkbox" data-ch="logFollow" ${L.follow ? 'checked' : ''}> Follow</label>
+    ${collects.map(t => `<button class="b sm" data-act="logCollect" data-t="${esc(t.name)}">Collect from ${esc(t.name)}</button>`).join('')}
+    <button class="b sm" data-act="logAsk">Ask planner about these lines</button></div>
+  <div class="log grow" id="log" style="height:auto">${lines.map(l => `<div class="${/ERROR/.test(l) ? 'err' : /WARN/.test(l) ? 'warn' : ''}">${esc(l)}</div>`).join('') || '<span class="dim">No lines.</span>'}</div>
+  <div class="note">Files matching the log patterns in Settings (${S.config.logPatterns.map(p => `<code>${esc(p)}</code>`).join(', ')}), within the readable paths. “Collect” runs the target's collect command.</div></div>`;
+}
+const GUIDES = [
+  { id: 'webui', title: 'Web GUI guide', path: 'ai/webui/doc/guide-web-gui.md', exists: false, sections: [
+    ['dashboard', 'Dashboard', 'Start here. “Waiting for you” lists every decision only you can make, each with one button. Notices are information. The pipeline counts open Work items filtered by stage.'],
+    ['items', 'Work items', 'A work item is one unit of governed work. Its stages come from the governance model. “Next action” says who acts next. Write documents and approve stages from the Details panel.'],
+    ['documents', 'Documents and proposals', 'The planner proposes; you accept, edit or reject. The GUI writes the file after a linter check. “Edit directly” is the fallback when no model is available.'],
+    ['tasks', 'Task register', 'Facts are set automatically; decisions (plan, defer, park, drop, resume) are buttons and ask for a reason where needed.'],
+    ['engine', 'Engine', 'Start a run for a work item that is ready. The log streams live; gates must pass. On BLOCKED, return to the stage named by the governance model.'],
+    ['tests', 'Tests', 'Follow the five steps: plan, test code, run, result, outcome. See the testing guide for test types and targets.'],
+    ['audits', 'Audits', 'Every finding needs a disposition before the audit can be closed.'],
+    ['logs', 'Logs', 'Read project logs and logs collected from devices; ask the planner about selected lines.'],
+    ['git', 'Git', 'Commit by work item; let the planner draft the message. A rejected push offers pull and rebase.'],
+    ['settings', 'Settings', 'Edit, then save: all values are validated together before ai/config.yaml is written.']] },
+  { id: 'testing', title: 'Testing guide (for operators)', path: 'ai/governance/software-engineering/doc/guide-testing.md', exists: false, sections: [
+    ['tests', 'Test types', 'Unit tests check one function or module with its dependencies replaced; they run locally. Integration tests check components together. System tests check the whole application on the target platform. On-target testing runs on the device the software is built for; hardware-in-the-loop testing exercises real attached hardware.'],
+    ['tests-progressive', 'Progressive validation', 'Run the targeted tests first, then integration tests, then the full suite (governance P15.15). Device targets run system tests.'],
+    ['tests-targets', 'Test targets', 'A target is a named sequence of the project’s own commands: prepare (for example deploy), run, collect (for example pull logs). Define targets in Settings → Testing.']] },
+  { id: 'engine', title: 'Engine operations', path: 'ai/engine/doc/guide-engine-operations.md', exists: true, sections: [['engine-ops', 'Running the engine', 'How runs, gates, state files and BLOCKED work (existing guide).']] },
+  { id: 'audit', title: 'Audit loop', path: 'ai/governance/software-engineering/doc/guide-audit-loop.md', exists: true, sections: [['audits-loop', 'Audit loop', 'How audit runs and findings work (existing guide).']] }
+];
+function vHelp() {
+  const q = S.helpQ.trim().toLowerCase();
+  const secs = GUIDES.map(g => { const ss = g.sections.filter(([, t, x]) => !q || (t + ' ' + x).toLowerCase().includes(q));
+    return ss.length ? `<div class="card" style="margin-bottom:10px"><div class="row between"><strong>${esc(g.title)}</strong><code class="small">${esc(g.path)}</code></div>
+      ${g.exists ? '' : '<div class="small warnc">To be written (dependency); sample text shown.</div>'}
+      ${ss.map(([id, t, x]) => `<div class="hsec ${id === S.helpSel ? 'sel' : ''}" id="h-${id}"><h3>${esc(t)}</h3><div class="small">${esc(x)}</div></div>`).join('')}</div>` : ''; }).join('') || '<div class="muted">No section matches.</div>';
+  return `<div class="row between"><h1>Help</h1><label class="small"><input type="checkbox" data-ch="tips" ${S.tips ? 'checked' : ''}> Show mouse-over tips</label></div>
+  <div class="row" style="margin-bottom:10px"><input id="helpQ" data-in="helpQ" data-live="1" value="${esc(S.helpQ)}" placeholder="Search the guides" style="flex:1">
+    <button class="b" data-act="helpAsk">Ask the planner</button></div>
+  ${secs}<div class="note">Guides ship in ai/ with the GUI, the engine and the governance model. The planner can read them with its read-only tools.</div>`;
 }
 
 function vEngine() {
@@ -649,13 +785,13 @@ function vEngine() {
       <span class="muted">Simulated outcome</span><span class="row">
         <label><input type="radio" name="oc" value="SHIP" data-in="engine.outcome" ${e.outcome === 'SHIP' ? 'checked' : ''}> SHIP</label>
         <label><input type="radio" name="oc" value="BLOCKED" data-in="engine.outcome" ${e.outcome === 'BLOCKED' ? 'checked' : ''}> BLOCKED</label></span></div>
-      <div class="row" style="margin-top:12px"><button class="b p" data-act="startRun" ${running || !ready.length ? 'disabled' : ''}>Start run</button>
-      <button class="b" data-act="stopEngine" ${running ? '' : 'disabled'}>Stop</button><button class="b" data-act="resetEngine" ${running ? 'disabled' : ''}>Reset</button></div>
+      <div class="row" style="margin-top:12px"><button class="b p" data-act="startRun" ${running || !ready.length ? 'disabled' : ''}${tip('btn.startRun')}>Start run</button>
+      <button class="b" data-act="stopEngine" ${running ? '' : 'disabled'}${tip('btn.stop')}>Stop</button><button class="b" data-act="resetEngine" ${running ? 'disabled' : ''}${tip('btn.reset')}>Reset</button></div>
       <div class="note">Model choices here override the Settings roles for one run (<code>--worker-model</code>, <code>--reviewer-model</code>). Stop ends the run and keeps its state; it needs engine support that does not exist yet. Reset clears the state (<code>--mode reset</code>). “Simulated outcome” is a prototype control.</div></div>
   </div>
   ${outcome}
   <div class="row between" style="margin-top:18px"><h2 style="margin:0">${view ? `Run ${esc(ago(view.when))} · <span class="uuid">${view.uuid}</span> ${chip(view.outcome)}` : 'Current run'}</h2>
-    <div class="row">${it && src.gates.length ? `<button class="b sm" data-act="askRun">Ask planner about this run</button>` : ''}${view ? '<button class="b sm" data-act="viewRun" data-id="">Back to current run</button>' : ''}</div></div>
+    <div class="row">${it && src.gates.length ? `<button class="b sm" data-act="askRun"${tip('btn.ask')}>Ask planner about this run</button>` : ''}${view ? '<button class="b sm" data-act="viewRun" data-id="">Back to current run</button>' : ''}</div></div>
   <h2>Gates</h2><div class="card">${gtable}</div>
   <div class="row between"><h2>Log <span class="muted small">${view ? 'archived log' : 'ai/state/engine_*.LOG (streamed)'}</span></h2>
     <div class="seg sm">${[['all', 'All'], ['worker', 'Worker'], ['reviewer', 'Reviewer'], ['gate', 'Gates']].map(([k, l]) => `<button data-act="logFilter" data-f="${k}" class="${f === k ? 'on' : ''}">${l}</button>`).join('')}</div></div>
@@ -736,13 +872,16 @@ function cfgValidate(c) {
   Object.entries(c.loop).forEach(([k, v]) => posInt(v, `loop.${k}`));
   if (!(+c.webui.port >= 1024 && +c.webui.port <= 65535)) e.push('webui.port must be between 1024 and 65535');
   Object.entries(c.gates).forEach(([g, v]) => { if (!String(v).includes('{targets}')) e.push(`gates.${g}: the command must contain {targets}`); });
+  const names = c.testTargets.map(t => t.name.trim());
+  c.testTargets.forEach((t, i) => { if (!t.name.trim()) e.push(`test target ${i + 1}: name is empty`); if (!t.run.trim()) e.push(`test target ${t.name || i + 1}: run command is empty`); });
+  if (new Set(names).size !== names.length) e.push('test target names must be unique');
   c.readable.forEach(p => { if (p.startsWith('/') || p.includes('..') || p.startsWith('ai/')) e.push(`readable path ${p}: must be relative, inside the project and outside ai/`); });
   return e;
 }
 const sessBytes = s => JSON.stringify(s.msgs).length;
 const kb = n => n < 1024 ? `${n} B` : `${(n / 1024).toFixed(1)} KB`;
 function vSettings() {
-  const tabs = [['providers', 'Providers'], ['roles', 'Roles'], ['gates', 'Gates'], ['loop', 'Loop'], ['access', 'Access'], ['webui', 'Web GUI'], ['data', 'Stored data'], ['release', 'Release'], ['screens', 'Screens']];
+  const tabs = [['providers', 'Providers'], ['roles', 'Roles'], ['gates', 'Gates'], ['loop', 'Loop'], ['access', 'Access'], ['tests', 'Testing'], ['webui', 'Web GUI'], ['data', 'Stored data'], ['release', 'Release'], ['screens', 'Screens']];
   if (!S.cfgDraft) S.cfgDraft = clone(Object.assign({}, S.config, { release: undefined }));
   const c = S.cfgDraft, dirty = JSON.stringify(c) !== JSON.stringify(clone(Object.assign({}, S.config, { release: undefined })));
   const roleSel = role => `<select data-ch="roleProvider" data-role="${role}">${PROVIDERS.map(p => `<option value="${p.id}" ${p.id === c[role].provider ? 'selected' : ''} ${p.ok ? '' : 'disabled'}>${esc(p.name)}${p.ok ? '' : ' (not configured)'}</option>`).join('')}</select>
@@ -765,11 +904,24 @@ function vSettings() {
       <div class="lbl" style="margin-top:10px">Read only (outside ai/)</div>
       ${c.readable.map((p, i) => `<div class="row" style="margin:4px 0"><code>${esc(p)}</code><button class="b sm" data-act="rmPath" data-i="${i}">Remove</button></div>`).join('')}
       <div class="row" style="margin-top:6px"><input id="newPath" placeholder="e.g. docs/"><button class="b" data-act="addPath">Add</button></div>
-      <div class="note">Files matched by .gitignore are excluded unless listed. Only the engine writes outside ai/, within each task's write scope.</div>`,
+      <div class="lbl" style="margin-top:10px">Log patterns (within the readable paths)</div>
+      <input data-in="cfgDraft.logPatternsText" data-dirty="1" value="${esc(c.logPatternsText ?? c.logPatterns.join(', '))}" style="width:100%">
+      <div class="note">Files matched by .gitignore are excluded unless listed. Only the engine writes outside ai/, within each task's write scope; test runs you start are the exception (Testing).</div>`,
+    tests: `${c.testTargets.map((t, i) => `<div class="card" style="margin-bottom:8px"><div class="kv">
+        <label class="muted">Name</label><input data-in="cfgDraft.testTargets.${i}.name" data-dirty="1" value="${esc(t.name)}">
+        <label class="muted">Location</label><input data-in="cfgDraft.testTargets.${i}.location" data-dirty="1" value="${esc(t.location)}">
+        <label class="muted">Prepare</label><input data-in="cfgDraft.testTargets.${i}.prepare" data-dirty="1" value="${esc(t.prepare)}" placeholder="e.g. bin/deploy.sh --stage">
+        <label class="muted">Run</label><input data-in="cfgDraft.testTargets.${i}.run" data-dirty="1" value="${esc(t.run)}">
+        <label class="muted">Collect</label><input data-in="cfgDraft.testTargets.${i}.collect" data-dirty="1" value="${esc(t.collect)}" placeholder="e.g. bin/pull_logs.sh">
+        <span class="muted">Levels</span><span class="small">${esc(t.levels.join(', '))}</span></div>
+        <div class="row" style="margin-top:6px"><button class="b sm" data-act="rmTarget" data-i="${i}">Remove target</button></div></div>`).join('')}
+      <button class="b sm" data-act="addTarget">Add target</button>
+      <div class="note">A test target is a named sequence of the project’s own commands. The GUI stores no SSH keys or passwords; it uses your SSH configuration. A test run you start may write outside ai/ and on the device.</div>`,
     webui: `<div class="kv"><label class="muted">Port</label><input type="number" min="1024" max="65535" data-in="cfgDraft.webui.port" data-dirty="1" value="${c.webui.port}" style="width:100px">
       <span class="muted">Address</span><span><code>http://127.0.0.1:${S.config.webui.port}/</code> <span class="muted small">(localhost only; a new port applies at the next start)</span></span>
       <span class="muted">Start</span><span><code>ai/webui/start</code> <span class="muted small">(runs in the foreground, opens the browser)</span></span>
-      <span class="muted">Stop</span><span>Ctrl-C in that terminal</span></div>
+      <span class="muted">Stop</span><span>Ctrl-C in that terminal</span>
+      <span class="muted">Mouse-over tips</span><label class="small"><input type="checkbox" data-ch="tips" ${S.tips ? 'checked' : ''}> show (applies at once)</label></div>
       <div class="note">If the port is taken, the next free port is used and the address is printed at startup. One GUI per project; no project switching. Engine runs are separate processes: they keep running when the GUI stops, and the GUI loads the current run state when it starts again.</div>`,
     data: `<div class="lbl">ai/local/chat/ <span class="muted small">(project-owned; not changed by propagation)</span></div>
       <table><tbody><tr><td><code>ai/local/chat/profiles.yaml</code><div class="muted small">${S.chat.profiles.length} profile(s); committed to git</div></td><td class="small">${kb(JSON.stringify(S.chat.profiles).length)}</td><td></td><td></td><td></td></tr>${sess}</tbody></table>
@@ -794,9 +946,12 @@ registerScreen({ id: 'items', label: 'Work items', source: 'core', render: vItem
 registerScreen({ id: 'documents', label: 'Documents', source: 'core', render: vDocuments, badge: () => { const n = pendingCount(); return n ? [n, true] : null; } });
 registerScreen({ id: 'tasks', label: 'Task register', source: 'core', render: vTasks });
 registerScreen({ id: 'engine', label: 'Engine', source: 'core', render: vEngine, badge: () => ({ running: ['●', false], blocked: ['!', true], ship: ['✓', false] })[S.engine.status] || null });
+registerScreen({ id: 'tests', label: 'Tests', source: 'core', render: vTests, badge: () => S.tests.run && S.tests.run.status === 'running' ? ['●', false] : null });
 registerScreen({ id: 'audits', label: 'Audits', source: 'core', render: vAudits });
+registerScreen({ id: 'logs', label: 'Logs', source: 'core', render: vLogs });
 registerScreen({ id: 'git', label: 'Git', source: 'core', render: vGit, badge: () => S.git.changes.length ? [S.git.changes.length, false] : null });
 registerScreen({ id: 'settings', label: 'Settings', source: 'core', render: vSettings });
+registerScreen({ id: 'help', label: 'Help', source: 'core', render: vHelp });
 
 /* ---------- chat ---------- */
 const SAMPLING = {
@@ -861,10 +1016,10 @@ function plannerTurn(text) {
   }, 600);
 }
 function reviewFor(uuid, stage) {
-  ensureSession(uuid); const it = item(uuid), s = curSess(), ev = STAGE(stage).evidence;
+  ensureSession(uuid); const it = item(uuid), s = curSess(), ev = evOf(stage);
   const lint = ev ? lintDoc(stage, it.docs[stage]) : [];
   const text = ev ? `Review of the ${stage} document against ${TPL[stage].tpl}: ${lint.length ? lint.length + ' linter finding(s).' : 'no linter findings.'} The content matches the work item. I recommend approval. (simulated)`
-    : `The last run ended ${it.runs[0] ? it.runs[0].outcome : '—'} after ${it.runs[0] ? it.runs[0].iterations : 0} iteration(s). Review the diff in Git before accepting. (simulated)`;
+    : `The last run ended ${it.runs[0] ? it.runs[0].outcome : '—'} after ${it.runs[0] ? it.runs[0].iterations : 0} iteration(s). Tests: ${it.tests[0] ? `${it.tests[0].status} (${it.tests[0].level} on ${it.tests[0].target})` : 'none run'}${it.docs.result ? '; result document present' : ''}. Review the diff in Git before accepting. (simulated)`;
   s.msgs.push({ role: 'assistant', text, review: { uuid, stage, state: 'open', lint } }); s.used = Date.now();
   if (ev) { S.doc = { kind: 'doc', uuid, stage }; S.screen = 'documents'; } else { S.selItem = uuid; S.screen = 'items'; }
 }
@@ -974,6 +1129,15 @@ function chatReply(text, s) {
     m.tools.push({ call: `read_text_file(ai/governance/software-engineering/templates/${TPL[stage].tpl}.md)`, res: 'template' });
     m.text = `Here is a first draft of the ${stage} document. It is open above for review. The work item is created when you accept it.`;
     m.proposal = Object.assign({ id: hex8(), op: 'create', stage, uuid: null, path: s.path, title, state: 'pending' }, sampleDoc(stage, null, text, stage === 'prompt' ? {} : { title }));
+  } else if (it && /test plan/.test(t)) {
+    if (!it.docs.test) { m.tools.push({ call: 'read_text_file(ai/governance/software-engineering/templates/T04-test.md)', res: 'template' });
+      m.text = `Here is a test plan for ${it.uuid}. It is open above for review.`;
+      m.proposal = Object.assign({ id: hex8(), op: 'create', stage: 'test', uuid: it.uuid, path: it.path, title: it.title, state: 'pending' }, sampleDoc('test', it));
+    } else { m.text = 'Proposed revision of the test cases.'; m.proposal = groupProposal(it, 'test', 'test_cases', v => v + '; TC-04 reconnect after network loss'); }
+  } else if (/\b(how do i|how to|what is|what are|explain|help)\b/.test(t)) {
+    const hits = GUIDES.flatMap(g => g.sections.filter(([, ti, x]) => t.split(/\W+/).some(w => w.length > 4 && (ti + ' ' + x).toLowerCase().includes(w))).map(sx => [g, sx])).slice(0, 2);
+    m.tools.push(...hits.map(([g]) => ({ call: `read_text_file(${g.path})`, res: 'guide' })));
+    m.text = hits.length ? hits.map(([g, sx]) => `${sx[1]} (${g.title}): ${sx[2]}`).join('\n\n') : 'I found nothing in the guides on that. (simulated)';
   } else if (it && /\b(draft|write|propose|prepare|create)\b/.test(t)) {
     const cur = currentStage(it);
     if (cur && STAGE(cur).evidence && !it.docs[cur]) {
@@ -1120,6 +1284,31 @@ function resetEngine() {
   act('Engine state reset (orchestrator.py --mode reset)'); toast('orchestrator.py --mode reset');
 }
 
+function runTestsSim() {
+  const T = S.tests, it = item(T.sel), tg = S.config.testTargets.find(x => x.name === T.target), pass = T.outcome === 'pass';
+  const L = [], add = (text, cls = '') => L.push({ text, cls });
+  if (tg.prepare) { add(`$ ${tg.prepare}`, 'dim'); add('built solax_modbus-0.4.0-py3-none-any.whl; staged on device', 'dim'); }
+  add(`$ ${tg.run.replace('{python}', 'python').replace('{targets}', T.level === 'targeted' ? 'tests/test_registers.py' : T.level === 'integration' ? 'tests/integration/' : 'tests/')}`, 'dim');
+  if (tg.levels.includes('system')) { add('[check] service running ......... PASS', 'ok'); add('[check] registers readable ...... PASS', 'ok'); add(pass ? '[check] reconnect after drop ... PASS' : '[check] reconnect after drop ... FAIL (no data after 30 s)', pass ? 'ok' : 'err'); }
+  else { add('tests/test_registers.py::test_split_by_model PASSED', 'ok'); add('tests/test_registers.py::test_unknown_model_default PASSED', 'ok'); add(pass ? 'tests/test_client.py::test_retry_backoff PASSED' : 'tests/test_client.py::test_retry_backoff FAILED', pass ? 'ok' : 'err'); }
+  if (tg.collect) { add(`$ ${tg.collect}`, 'dim'); add('collected logs/device/solax-pi.log', 'dim'); }
+  const n = tg.levels.includes('system') ? 3 : 3, f = pass ? 0 : 1;
+  add(`${n - f} passed, ${f} failed`, pass ? 'ok' : 'err');
+  T.run = { uuid: it.uuid, status: 'running', log: [], queue: L, target: tg.name, level: T.level, passed: n - f, failed: f, collect: !!tg.collect };
+  T.timer = setInterval(testTick, 300);
+}
+function testTick() {
+  const r = S.tests.run, l = r && r.queue.shift();
+  if (!l) { clearInterval(S.tests.timer); S.tests.timer = null; if (r && r.status === 'running') finishTests(); return; }
+  r.log.push(l); if (S.screen === 'tests') renderMain();
+}
+function finishTests() {
+  const r = S.tests.run, it = item(r.uuid); r.status = r.failed ? 'failed' : 'passed';
+  it.tests.unshift({ id: hex8(), when: Date.now(), target: r.target, level: r.level, passed: r.passed, failed: r.failed, errors: 0, status: r.status, log: r.log.slice() });
+  if (r.collect) S.logs.files['logs/device/solax-pi.log'] = ['2026-11-30 08:20:11 INFO  gateway started', '2026-11-30 08:20:40 WARNING network drop detected', r.failed ? '2026-11-30 08:21:10 ERROR no data after reconnect' : '2026-11-30 08:20:52 INFO  reconnected'];
+  touch(it); act(`Tests ${r.status} for ${it.uuid} (${r.level} on ${r.target})`); toast(`Tests ${r.status}`); render();
+}
+
 /* ---------- actions ---------- */
 const ACT = {
   go: d => { S.screen = d.id; },
@@ -1177,7 +1366,7 @@ const ACT = {
     if (it.docs[d.stage]) { S.doc = { kind: 'doc', uuid: d.uuid, stage: d.stage }; S.screen = 'documents'; renderChat(); return; }
     plannerTurn(`Draft the ${d.stage} document.`); },
   askRevise: d => { ensureSession(d.uuid); plannerTurn(`Revise ${d.g} in the ${d.stage} document.`); },
-  openDoc: d => { S.doc = { kind: 'doc', uuid: d.uuid, stage: d.stage }; S.docEdit = null; },
+  openDoc: d => { S.doc = { kind: 'doc', uuid: d.uuid, stage: d.stage }; S.docEdit = null; if (d.go) S.screen = d.go; },
   docClose: () => { S.doc = null; S.docEdit = null; },
   docEditStart: () => { S.docEdit = { uuid: S.doc.uuid, stage: S.doc.stage, doc: clone(item(S.doc.uuid).docs[S.doc.stage]), lint: null }; },
   docEditCancel: () => { S.docEdit = null; },
@@ -1200,7 +1389,7 @@ const ACT = {
     if (p.lint.some(f => f.l === 'ERROR')) { toast('Linter errors: not written'); renderChat(); return; }
     if (!it) {
       const uuid = hex8(), title = p.fields.title || p.title;
-      it = { uuid, name: slug(title), title, path: p.path, docs: {}, approvals: {}, loop: null, updated: Date.now(), runs: [], related: [] };
+      it = { uuid, name: slug(title), title, path: p.path, docs: {}, approvals: {}, loop: null, updated: Date.now(), runs: [], related: [], tests: [] };
       const s = S.chat.sessions[sKey], tr = s.fromTask && S.tasks.find(x => x === s.fromTask);
       S.items.push(it);
       if (tr) { tr.id = uuid; tr.status = 'Active'; addChange('ai/task.md', 'M', `-| — | ${tr.text} |\n+| ${uuid} | ${tr.text} | Active |`); }
@@ -1348,6 +1537,27 @@ const ACT = {
     s.msgs.push({ role: 'assistant', text: `Project summary (from the stage report; no model call)\n\nWork items: ${S.items.length} · ${byStage}\nWaiting for you: ${w.length}\nEngine: ${S.engine.status}${S.engine.uuid ? ' (' + S.engine.uuid + ')' : ''}\nGit: ${S.git.changes.length} uncommitted, ${S.git.ahead} not pushed\n\nAsk me about any of these for an assessment.` });
     s.used = Date.now(); renderChat(); return false;
   },
+  testPlan: () => { ensureSession(S.tests.sel); plannerTurn('Draft the test plan.'); },
+  runTests: () => { if (S.engine.status === 'running') { toast('The engine is running'); return false; } runTestsSim(); },
+  testResult: () => {
+    const r = S.tests.run, it = item(r.uuid); ensureSession(it.uuid); const s = curSess();
+    const doc = sampleDoc('result', it, `${r.target} (${r.level})`, { status: r.status });
+    doc.groups.summary = { total_cases: String(r.passed + r.failed), passed: String(r.passed), failed: String(r.failed) };
+    doc.groups.execution.duration = `${(r.log.length * 0.3).toFixed(1)} s`;
+    doc.groups.failures = { details: r.failed ? r.log.filter(l => /FAIL/.test(l.text)).map(l => l.text).join('; ') : 'none' };
+    doc.groups.recommendations = { text: r.failed ? 'Raise an issue for the failing case.' : 'none' };
+    s.msgs.push({ role: 'assistant', text: 'Proposed test result document from the run output. It is open above.', proposal: Object.assign({ id: hex8(), op: 'create', stage: 'result', uuid: it.uuid, path: it.path, title: it.title, state: 'pending' }, doc) });
+    S.doc = { kind: 'proposal', sess: it.uuid, i: s.msgs.length - 1 }; S.screen = 'documents'; renderChat();
+  },
+  testIssue: () => { const r = S.tests.run, it = item(r.uuid), fl = r.log.filter(l => /FAIL/.test(l.text)).map(l => l.text).join('; ');
+    ACT.newItem(); const s = curSess(); s.title = `New work item from failing tests of ${it.uuid}`; plannerTurn(`Test failure in ${it.uuid} (${r.level} on ${r.target}): ${fl}`); return false; },
+  testAsk: () => { const r = S.tests.run; ensureSession(r.uuid); plannerTurn(`Explain these test failures: ${r.log.filter(l => /FAIL/.test(l.text)).map(l => l.text).join('; ')}`); },
+  logCollect: d => { const tg = S.config.testTargets.find(x => x.name === d.t); S.logs.files['logs/device/solax-pi.log'] = ['2026-11-30 08:30:02 INFO  gateway running', '2026-11-30 08:30:05 INFO  poll ok'];
+    S.logs.sel = 'logs/device/solax-pi.log'; toast(`Ran ${tg.collect} (simulated)`); },
+  logAsk: () => { const L = S.logs, lines = (L.files[L.sel] || []).filter(l => !L.filter || l.toLowerCase().includes(L.filter.toLowerCase())).slice(-20);
+    S.chat.session = 'project'; S.chatOpen = true; plannerTurn(`Explain these lines from ${L.sel}:\n${lines.join('\n')}`); return false; },
+  help: d => { S.screen = 'help'; S.helpSel = d.s; S.helpQ = ''; setTimeout(() => { const n = $('h-' + d.s); if (n && n.scrollIntoView) n.scrollIntoView(); }, 0); },
+  helpAsk: () => { const q = S.helpQ.trim() || 'How do I use this screen?'; S.chat.session = 'project'; S.chatOpen = true; plannerTurn(/\b(how|what|explain|help)\b/i.test(q) ? q : 'How do I ' + q + '?'); return false; },
   gitSel: d => { S.git.sel = d.path; S.git.selCommit = null; },
   gitCommit: d => { S.git.selCommit = d.h; },
   commit: () => {
@@ -1395,8 +1605,12 @@ const ACT = {
   rmPath: d => { S.cfgDraft.readable.splice(+d.i, 1); S.cfgErrors = []; },
   cfgSave: () => {
     const e = cfgValidate(S.cfgDraft); S.cfgErrors = e; if (e.length) { toast('Settings not saved: see the errors'); return; }
-    const rel = S.config.release; S.config = Object.assign(clone(S.cfgDraft), { release: rel }); S.cfgDraft = null; cfgChanged(); toast('ai/config.yaml saved');
+    const rel = S.config.release, dr = clone(S.cfgDraft);
+    if (dr.logPatternsText !== undefined) { dr.logPatterns = dr.logPatternsText.split(',').map(x => x.trim()).filter(Boolean); delete dr.logPatternsText; }
+    S.config = Object.assign(dr, { release: rel }); S.cfgDraft = null; cfgChanged(); toast('ai/config.yaml saved');
   },
+  addTarget: () => { S.cfgDraft.testTargets.push({ name: 'new target', location: 'ssh: host-alias', prepare: '', run: '', collect: '', levels: ['system'] }); },
+  rmTarget: d => { S.cfgDraft.testTargets.splice(+d.i, 1); },
   cfgDiscard: () => { S.cfgDraft = null; S.cfgErrors = []; },
   archiveSess: d => { const s = S.chat.sessions[d.s]; if (!s) return;
     addChange(`ai/workspace/trace/session-${d.s}.md`, 'A', `+# Planner session ${s.title}\n+${s.msgs.length} messages`, s.uuid);
@@ -1414,6 +1628,11 @@ function cfgChanged() {
   renderNav();
 }
 const CH = {
+  testSel: el => { S.tests.sel = el.value; renderMain(); },
+  testTarget: el => { S.tests.target = el.value; const tg = S.config.testTargets.find(x => x.name === el.value); S.tests.level = tg.levels[0]; renderMain(); },
+  logSel: el => { S.logs.sel = el.value; renderMain(); },
+  logFollow: el => { S.logs.follow = el.checked; },
+  tips: el => { S.tips = el.checked; render(); },
   showClosed: el => { S.showClosed = el.checked; renderMain(); },
   itemFilter: el => { S.itemFilter = el.value; renderMain(); },
   chatModel: el => { const [pv, m] = el.value.split('|'); if (!prov(pv).ok) return; S.chat.provider = pv; S.chat.model = m; renderChat(); },
@@ -1433,7 +1652,7 @@ function setPath(path, v) {
 function renderNav() {
   $('nav').innerHTML = SCREENS.map(s => {
     const b = s.badge && s.badge();
-    return `<button data-act="go" data-id="${s.id}" class="${S.screen === s.id ? 'active' : ''}"><span>${esc(s.label)}</span>${b ? `<span class="badge ${b[1] ? 'hot' : ''}">${esc(b[0])}</span>` : ''}</button>`;
+    return `<button data-act="go" data-id="${s.id}" class="${S.screen === s.id ? 'active' : ''}"${tip('screen.' + s.id)}><span>${esc(s.label)}</span>${b ? `<span class="badge ${b[1] ? 'hot' : ''}">${esc(b[0])}</span>` : ''}</button>`;
   }).join('');
   $('proj').textContent = S.project;
   $('hdrAddr').textContent = `127.0.0.1:${S.config.webui.port}`;
@@ -1441,7 +1660,7 @@ function renderNav() {
 }
 function renderMain() {
   const s = SCREENS.find(x => x.id === S.screen) || SCREENS[0];
-  $('main').innerHTML = s.render();
+  $('main').innerHTML = (s.id !== 'help' ? `<button class="b helpq" data-act="help" data-s="${s.id}" title="Help for this screen">?</button>` : '') + s.render();
   const lg = $('log'); if (lg) lg.scrollTop = lg.scrollHeight;
 }
 function render() { renderNav(); renderMain(); }
@@ -1503,6 +1722,11 @@ document.addEventListener('pointerdown', e => {
 });
 
 render(); renderChat();
+setInterval(() => {
+  const L = S.logs; if (S.screen !== 'logs' || !L.follow || L.sel !== 'logs/solax.log') return;
+  L.files['logs/solax.log'].push(`${new Date().toISOString().slice(0, 19).replace('T', ' ')} INFO  poll cycle start`);
+  if (document.activeElement && document.activeElement.id === 'logFilter') return; renderMain();
+}, 3000);
 }
 </script>
 </body>

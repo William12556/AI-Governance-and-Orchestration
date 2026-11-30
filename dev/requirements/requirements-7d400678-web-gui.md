@@ -3,7 +3,7 @@
 Created: 2026 November 30
 
 **UUID:** `7d400678`
-**Status:** Draft 2026-11-30.
+**Status:** Draft 2026-11-30 (v0.2).
 **Proposal:** `dev/proposals/proposal-5bcd46ad-ai-go-pivot.md` v0.12, §7.0 Phase 3 (D-17)
 **Prototype:** `dev/mockups/webui-prototype.html` (interactive, simulated data)
 **Superseded for the GUI:** `dev/requirements/requirements-0c6aedee-project-overwatch.md` CON-07 (read-only) and the static-HTML, no-server architecture (D-17)
@@ -47,8 +47,10 @@ In scope:
 - Monitoring: dashboard, work-item state, engine runs and logs, notices.
 - Operation: starting, stopping and resetting engine runs; approvals; audits; git commit and push.
 - Authoring: governance documents, the task register and commit messages, written with the planner through proposals the operator accepts.
+- Testing: test plans, test runs on local and device targets, and test results; project and device logs.
+- Help: mouse-over tips and guides.
 - A built-in client for chatting with a planner model on oMLX or the Mistral API.
-- Settings stored in `ai/config.yaml`, and the GUI's project data in `ai/local/`.
+- Settings stored in `ai/config.yaml`, and the GUI's project data in `ai/chat/`.
 - Project Overwatch is absorbed: its monitoring panel becomes part of the Dashboard and Engine screens.
 
 The GUI serves downstream projects only. Development of AI-G&O itself continues in `dev/` with a chat client.
@@ -66,11 +68,11 @@ The GUI serves downstream projects only. Development of AI-G&O itself continues 
 | CON-03 | Downstream projects only. The GUI does not support the framework repository's `dev/` layout. | Operator decision |
 | CON-04 | The GUI listens on localhost only. | Operator decision |
 | CON-05 | The GUI has write access. This supersedes Overwatch CON-07 and its static-HTML, no-server architecture for the GUI. | D-17 |
-| CON-06 | Access rule: the GUI reads and writes anything in `ai/`. Outside `ai/` it reads only the paths listed in `ai/config.yaml`; files matched by `.gitignore` are excluded unless listed. Only the engine writes outside `ai/`, within each task's write scope. | Operator decision |
+| CON-06 | Access rule: the GUI reads and writes anything in `ai/`. Outside `ai/` it reads only the paths listed in `ai/config.yaml`; files matched by `.gitignore` are excluded unless listed. Only the engine writes outside `ai/`, within each task's write scope. Exception: a test run the operator starts (FR-15) may write outside `ai/` and on its test target; the GUI itself does not. | Operator decisions |
 | CON-07 | Governance-model content (stages, paths, gates, run types, templates, task-register keywords and actions) is read from the installed model's manifest. It is not hard-coded in the GUI. | D-17 |
 | CON-08 | The planner never approves. Approvals are operator actions that run `approve.py`. | Governance; design-63c98596 D20 |
 | CON-09 | The planner chat has read-only tools. Every write is performed by the GUI after the operator accepts it. | Operator decision |
-| CON-10 | Project data of the GUI (chat profiles, sessions) is kept in `ai/local/`, the project-owned area that propagation never changes. | Operator decision; DEP-03 |
+| CON-10 | Project data of the GUI is kept in `ai/chat/`, a project-owned folder that propagation never changes: profiles are committed, sessions are ignored by git. The planner profile shipped with the governance model stays in `ai/governance/<name>/` and is read-only. | Operator decisions; DEP-03, DEP-05 |
 | CON-11 | The GUI does not update itself. It reports a new release and shows the update command. | Operator decision |
 | CON-12 | The ownership boundary holds: `ai/webui/` and `ai/core/` are framework-owned and replaced by propagation. | Proposal §5.0 |
 
@@ -113,11 +115,11 @@ The GUI serves downstream projects only. Development of AI-G&O itself continues 
 | FR-03-05 | The composer offers a model picker grouped by provider, a profile picker, a reasoning level and a context-usage indicator. |
 | FR-03-06 | Messages show the model's reasoning (collapsible), tool calls and statistics (prompt tokens, generated tokens, tokens per second, duration). Operator messages can be edited and deleted; planner messages can be copied, regenerated and deleted. Editing a message removes it and the messages after it and returns its text to the input. |
 | FR-03-07 | A settings drawer has three tabs: Profile, Model and Chat. |
-| FR-03-08 | Profile tab: the profiles System Default (model settings), the governance model's planner profile (read-only), project profiles (add, rename, delete) and Custom Parameters (this session only). A profile holds a system prompt and sampling values. Only the sampling fields the selected provider accepts are shown. Save is enabled only when there are unsaved edits. |
+| FR-03-08 | Profile tab: the profiles System Default (model settings), the governance model's planner profile (one per governance model; read-only), project profiles (add, rename, delete) and Custom Parameters (this session only). A profile holds a system prompt and sampling values. Only the sampling fields the selected provider accepts are shown. Save is enabled only when there are unsaved edits. |
 | FR-03-09 | Model tab: provider, endpoint, key source, model, context window and its source, the session's context use and whether the model is bound to an engine role. For oMLX models it shows the load state with Load and Unload; Unload is refused while a running engine uses the model. Per-model settings remain in the oMLX admin pages. |
 | FR-03-10 | Chat tab: the read-only tools offered to the planner and the maximum number of tool rounds. |
 | FR-03-11 | New sessions start with the default planner model from Settings (FR-13-03). |
-| FR-03-12 | Profiles and sessions are stored in `ai/local/chat/`: profiles in one file, each session in its own file. |
+| FR-03-12 | Project profiles are stored in `ai/chat/profiles.yaml` (committed); each session in its own file in `ai/chat/sessions/` (ignored by git). |
 
 ### 4.4 FR-04 Proposals
 
@@ -224,13 +226,14 @@ The GUI serves downstream projects only. Development of AI-G&O itself continues 
 
 | ID | Requirement |
 |---|---|
-| FR-13-01 | Tabs: Providers, Roles, Gates, Loop, Access, Web GUI, Stored data, Release, Screens. |
+| FR-13-01 | Tabs: Providers, Roles, Gates, Loop, Access, Testing, Web GUI, Stored data, Release, Screens. |
 | FR-13-02 | Settings are edited directly, not through the planner. Changes are kept as a draft across tabs; Save validates all values together and writes `ai/config.yaml` once, or lists every error and writes nothing; Discard drops the draft. |
 | FR-13-03 | Roles: worker, reviewer and default planner, each a provider and model. Planner profiles are managed only in the chat drawer. |
 | FR-13-04 | Validation covers at least: each role's provider is configured and offers the model; loop values are whole numbers of at least 1; the port is between 1024 and 65535; gate commands contain `{targets}`; readable paths are relative, inside the project and outside `ai/`. |
-| FR-13-05 | Stored data: the files in `ai/local/chat/` with their sizes and last use. Sessions of completed work items can be archived, one at a time or all at once, to `ai/workspace/trace/`. |
+| FR-13-05 | Stored data: the files in `ai/chat/` with their sizes and last use. Sessions of completed work items can be archived, one at a time or all at once, to `ai/workspace/trace/`. |
 | FR-13-06 | Release: the installed version, a release check and the update command to run in a terminal (CON-11). |
 | FR-13-07 | Screens: the screen registry. |
+| FR-13-08 | Access also holds the log patterns (FR-16-01); Testing holds the test targets (FR-15-04); Web GUI holds the tips switch (FR-17-02), which applies at once and is not part of the draft. |
 
 ### 4.14 FR-14 Overwatch Absorption
 
@@ -238,6 +241,38 @@ The GUI serves downstream projects only. Development of AI-G&O itself continues 
 |---|---|
 | FR-14-01 | The monitoring of Overwatch FR-01 (engine state, context budget, compliance alerts, phase) is provided by the Dashboard and Engine screens. |
 | FR-14-02 | The disposition of the parked Overwatch requirements FR-02 to FR-10 is recorded in §10.0. |
+
+### 4.15 FR-15 Tests
+
+| ID | Requirement |
+|---|---|
+| FR-15-01 | A Tests screen follows the governance model's testing workflow for a chosen work item, shown as five steps: test plan (T04), test code, run, result (T05) and outcome. |
+| FR-15-02 | The test plan is a T04 document written with the planner through proposals (FR-04). |
+| FR-15-03 | Test code is written by the engine's worker during implementation (manifest writable path `tests/`). |
+| FR-15-04 | Test targets are defined in Settings. A target has a name, a location (this machine, or a device reached with the operator's SSH configuration), the levels it supports, and the project's own commands for prepare (for example deploy), run and collect (for example pull logs). The GUI stores no SSH keys or passwords. |
+| FR-15-05 | A run uses a target and a level. Local levels follow progressive validation: targeted, integration, full suite; device targets run system tests. After a pass, the next level is suggested. Output streams while the run is in progress. |
+| FR-15-06 | A test run is refused while an engine run is in progress. |
+| FR-15-07 | After a run, the planner proposes the T05 result document from the run output. On failure, the operator can create an issue with the planner or ask the planner about the failures. |
+| FR-15-08 | Test runs are listed per work item. The acceptance review card states the latest test result (FR-07-05). |
+
+### 4.16 FR-16 Logs
+
+| ID | Requirement |
+|---|---|
+| FR-16-01 | A Logs screen lists the files matching the log patterns in Settings, within the readable paths (CON-06). |
+| FR-16-02 | A file is shown with a text filter and can be followed while it grows. |
+| FR-16-03 | A test target's collect command can be run from the Logs screen; the collected files are listed. |
+| FR-16-04 | "Ask planner about these lines" sends the filtered lines to the project session or a work item's session. |
+
+### 4.17 FR-17 Help and Tips
+
+| ID | Requirement |
+|---|---|
+| FR-17-01 | Controls, statuses and chips have mouse-over tips. The texts come from one help catalogue; the governance model supplies the explanations of its own terms (stages, statuses, keywords). |
+| FR-17-02 | Tips can be switched off. |
+| FR-17-03 | A Help screen shows the guides shipped in `ai/` (GUI, engine, governance model), searchable by text. |
+| FR-17-04 | Each screen has a help button that opens the matching section. |
+| FR-17-05 | The planner can answer questions about using the GUI from the guides, read with its read-only tools. |
 
 [Return to Table of Contents](#table-of-contents)
 
@@ -247,7 +282,7 @@ The GUI serves downstream projects only. Development of AI-G&O itself continues 
 
 | ID | Category | Requirement |
 |---|---|---|
-| NFR-01 | Security | Requests that change state are accepted only with a localhost Host header, a matching Origin header and a per-session token (protection against cross-site requests and DNS rebinding). Confirmation pending (OQ-01). |
+| NFR-01 | Security | Requests that change state are accepted only with a localhost Host header, a matching Origin header and a per-session token (protection against cross-site requests and DNS rebinding). |
 | NFR-02 | Security | API keys never appear in chat sessions, logs, state files or committed files. |
 | NFR-03 | Extensibility | Screens are registered, not hard-wired; the plugin concept is decided in the design (D-17). Governance-model content comes from the manifest (CON-07); providers come from the configuration. |
 | NFR-04 | Transparency | Every write by the GUI is attributable: proposals record their origin, commits drafted by the planner carry a co-author line, and approvals record their documents' content (`approve.py`). |
@@ -269,11 +304,14 @@ Changes outside the GUI that these requirements need. Each is raised as its own 
 |---|---|---|
 | DEP-01 | Engine: a Stop that ends a run and keeps its state (for example a stop marker checked between iterations). The engine has no such mechanism today. | FR-09-03 |
 | DEP-02 | Manifest: template metadata for each governance template (fields, groups, generated fields). | FR-05-01, CON-07 |
-| DEP-03 | Framework: `ai/local/` replaces `ai-local/` as the project-owned area inside `ai/` (`dev/task.md` row). | CON-10, FR-03-12 |
+| DEP-03 | Framework: `ai/chat/` is declared project-owned, so propagation never changes it; its `.gitignore` rule ignores `ai/chat/sessions/` and keeps `ai/chat/profiles.yaml`. Separately, `ai/deprecated/` replaces `ai-local/` for quarantined files (`dev/task.md` row); the GUI does not use it. | CON-10, FR-03-12 |
 | DEP-04 | Manifest: the task register's keywords, initial and linked statuses, pausing statuses and allowed actions per status. | FR-10-02 to FR-10-05 |
-| DEP-05 | Governance model: a planner profile (system prompt and sampling values), shipped with the model. | FR-03-08 |
+| DEP-05 | Governance model: one planner profile (system prompt and sampling values), shipped in `ai/governance/<name>/`. | FR-03-08 |
 | DEP-06 | `ai/core/`: the provider, MCP client and parsing code moved there from `ai/engine/src/` and `ai/webui/src/overwatch.py`. | NFR-07 |
 | DEP-07 | Governance P00.20: the "planner" that maintains the task register is read as the planning side (operator, GUI and planner model). Recorded here; a governance text change is not required now. | FR-10 |
+| DEP-08 | A Web GUI guide for operators, shipped in `ai/webui/doc/`. | FR-17-03 |
+| DEP-09 | An operator testing guide, shipped with the governance model in `ai/governance/<name>/doc/`: test types, on-target and hardware-in-the-loop testing, progressive validation, test targets. `docs/guide-software-testing.md` is not propagated to downstream projects. | FR-15, FR-17-03 |
+| DEP-10 | Manifest: explanations of the governance model's terms (stages, statuses, keywords) for tips. | FR-17-01 |
 
 [Return to Table of Contents](#table-of-contents)
 
@@ -290,6 +328,8 @@ Changes outside the GUI that these requirements need. Each is raised as its own 
 | V-05 | Settings with invalid values are not written; valid settings are written once | Automated test | FR-13-02, FR-13-04 |
 | V-06 | No API key appears in sessions, logs or committed files after a run and a chat | Automated scan | NFR-02 |
 | V-07 | Status, summaries and Waiting for you are correct with no provider reachable | Test with providers stopped | NFR-06 |
+| V-08 | A test run on a device target runs the project's prepare, run and collect commands and lists the collected logs | Manual test with GTach on its Raspberry Pi | FR-15-04, FR-15-05, FR-16-03 |
+| V-09 | Tips and help texts for stages and statuses change with the manifest without a GUI code change | Test with a modified manifest | FR-17-01 |
 
 [Return to Table of Contents](#table-of-contents)
 
@@ -310,6 +350,7 @@ Deferred items are to be considered for later phases.
 | Self-update of the GUI | Excluded (CON-11) |
 | Propagation and release (`bin/propagate.sh`, `bin/release.sh`) | Excluded: framework repository only |
 | Development of AI-G&O itself (`dev/`) | Excluded (CON-03) |
+| Testing as a stage of the SE manifest | Deferred: T04 and T05 are linked to the work item and shown at acceptance (FR-15-08) |
 | Multiple projects in one GUI | Excluded (CON-02) |
 | LM Studio as a provider | Excluded for now (proposal OQ-06) |
 
@@ -321,13 +362,13 @@ Deferred items are to be considered for later phases.
 
 | ID | Question | Bearing |
 |---|---|---|
-| OQ-01 | Confirm the protection of state-changing requests (NFR-01). | NFR-01 |
-| OQ-02 | Which sampling parameters does the Mistral API accept? The prototype assumes temperature, max_tokens, top_p and presence_penalty; not verified. | FR-03-08 |
-| OQ-03 | Git treatment of `ai/local/`: profiles are to be committed and sessions not, but governance 12.11 adds the current `ai-local/` to `.gitignore`. The ignore rule for `ai/local/` must allow the profiles file. | FR-03-12, DEP-03 |
-| OQ-04 | Running tests outside an engine run, and viewing the downstream application's logs (readable paths, CON-06): which screens offer them? Not covered by the prototype. | CON-06 |
+| OQ-01 | Confirm the protection of state-changing requests (NFR-01). **Resolved 2026-11-30:** confirmed. | Resolved |
+| OQ-02 | Which sampling parameters does the Mistral API accept? The prototype assumes temperature, max_tokens, top_p and presence_penalty; not verified. To be resolved in testing. | FR-03-08 |
+| OQ-03 | Git treatment of the GUI's project data. **Resolved 2026-11-30:** the quarantine folder (`ai-local/`, to become `ai/deprecated/`) and the GUI's data are separated; the data goes to `ai/chat/` with profiles committed and sessions ignored (CON-10, DEP-03). | Resolved |
+| OQ-04 | Running tests outside an engine run, and viewing the downstream application's logs. **Resolved 2026-11-30:** Tests and Logs screens (FR-15, FR-16) with test targets; narrow CON-06 exception for test runs. | Resolved |
 | OQ-05 | Disposition of `ai/webui/src/overwatch.py`, `overwatch.html` and `ai/dashboard-alerts.md` once the GUI replaces Overwatch. | FR-14 |
-| OQ-06 | Technology, server structure, storage formats for sessions and archives, and the plugin mechanism. | Design |
-| OQ-07 | Is the planner's default profile per governance model enough, or does each stage need its own (for example a review profile for approvals)? | FR-03-08, DEP-05 |
+| OQ-06 | Technology, server structure, storage formats for sessions and archives, and the plugin mechanism. **Resolved 2026-11-30:** left to the design. | Design |
+| OQ-07 | Is the planner's default profile per governance model enough, or does each stage need its own? **Resolved 2026-11-30:** one planner profile per governance model. | Resolved |
 
 [Return to Table of Contents](#table-of-contents)
 
@@ -344,6 +385,9 @@ Deferred items are to be considered for later phases.
 | Operator decisions, block 3 (planner collaboration, template skeletons, approvals) | FR-04, FR-05, FR-07 |
 | Operator decisions, block 4 (git) | FR-12 |
 | Operator decisions, block 5 (dashboard, engine, task register, audits, settings) | FR-08 to FR-11, FR-13 |
+| Operator decisions, block 6 (tests, logs, help, tips) | FR-15 to FR-17 |
+| Governance testing workflow (T04, T05, P15 as referenced in `docs/guide-software-testing.md`) | FR-15 |
+| GTach provisioning and on-device verification scripts (`bin/`) | FR-15-04 |
 | Governance P00.20 task register | FR-10, DEP-07 |
 | Governance P02.10, P02.11 audit classes and low findings | FR-11 |
 | Overwatch FR-01 monitoring panel | FR-14-01 |
@@ -353,7 +397,8 @@ Deferred items are to be considered for later phases.
 | Overwatch FR-07 task kanban view | FR-10 (as a table; no kanban) |
 | Overwatch FR-08 document diff viewer | FR-05-03, FR-12-01 |
 | Overwatch FR-09 guided next-step advisor | FR-06-02 (next action), FR-08-02 |
-| Overwatch FR-02 explain-this overlay, FR-03 decision-tree navigator, FR-10 first-run wizard | Not covered; candidates for later phases |
+| Overwatch FR-02 explain-this overlay | FR-17 |
+| Overwatch FR-03 decision-tree navigator, FR-10 first-run wizard | Not covered; candidates for later phases |
 | oMLX chat structure [1] | FR-03-03 to FR-03-10 |
 
 Design, test and code traceability entries are added when those documents exist.
@@ -368,12 +413,17 @@ Design, test and code traceability entries are added when those documents exist.
 |---|---|
 | Context panel | The upper region in the over/under layout: the active screen |
 | Disposition | The decision recorded for an audit finding: issue, task register or no action |
+| Hardware-in-the-loop testing | On-target testing that exercises real hardware attached to the device |
+| Help catalogue | The single source of the GUI's tip texts; the governance model supplies the texts for its own terms |
 | Paused work item | A work item whose task-register row is deferred or parked; it cannot be run |
+| On-target testing | Running tests on the device the software is built for, for example a Raspberry Pi |
 | Planner session | A chat conversation with the planner model: project, work item or new |
 | Profile | A named system prompt with sampling values for the planner |
+| Progressive validation | Running targeted tests first, then integration tests, then the full suite |
 | Proposal | A change suggested by the planner, written only when the operator accepts it |
 | Review card | The chat card through which the operator approves a stage |
 | Screen registry | The list of screens from which the sidebar is built |
+| Test target | A named place to run tests, defined by the project's own prepare, run and collect commands |
 | Waiting for you | The Dashboard list of pending operator decisions |
 
 [Return to Table of Contents](#table-of-contents)
@@ -392,6 +442,7 @@ Design, test and code traceability entries are added when those documents exist.
 
 | Version | Date | Description |
 |---|---|---|
+| 0.2 | 2026-11-30 | OQ-01, OQ-03, OQ-04, OQ-06 and OQ-07 resolved; OQ-02 left to testing. CON-06 exception for test runs; CON-10, FR-03-12, FR-13-05 and DEP-03: GUI data in `ai/chat/`, quarantine separated (`ai/deprecated/`); DEP-05 one planner profile in the governance model folder. Added FR-15 Tests, FR-16 Logs, FR-17 Help and Tips, FR-13-08, DEP-08 to DEP-10, V-08, V-09, out-of-scope row for a testing stage, glossary terms; traceability for block 6 and Overwatch FR-02. |
 | 0.1 | 2026-11-30 | Initial draft from the requirements sessions of 2026-11-25 to 2026-11-30 and the prototype `dev/mockups/webui-prototype.html` |
 
 ---
