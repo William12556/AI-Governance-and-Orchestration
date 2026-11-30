@@ -84,7 +84,9 @@ pre.blk{font-family:var(--mono);font-size:12px;background:var(--panel);border-ra
 #toasts{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);display:flex;flex-direction:column;gap:6px;z-index:10;align-items:center}
 .toast{background:var(--fg);color:var(--bg);padding:7px 14px;border-radius:6px;font-size:13px;max-width:80vw}
 .note{font-size:12px;color:var(--muted);margin-top:8px}
-.tscroll{max-height:340px;overflow:auto}.tscroll thead th{position:sticky;top:0;background:var(--bg);z-index:1}
+.tscroll{max-height:340px;overflow:auto}
+.fill{display:flex;flex-direction:column;height:100%;min-height:0}.fill>*{flex:none}
+.fill>.grow{flex:0 1 auto;min-height:90px;max-height:none;overflow:auto}.tscroll thead th{position:sticky;top:0;background:var(--bg);z-index:1}
 /* layout: side by side (default grid) or over/under (body.stack) */
 .hdrR{margin-left:auto;display:flex;gap:6px;align-items:center}
 .seg.sm button{font-size:12px;padding:2px 9px}
@@ -111,13 +113,24 @@ details.think{font-size:12px;color:var(--muted);margin-bottom:6px}details.think 
 body.stack{grid-template-columns:190px minmax(0,1fr);grid-template-rows:46px minmax(0,1fr) auto}
 body.stack nav{grid-row:2;grid-column:1}
 body.stack main{grid-row:2;grid-column:2}
-body.stack aside{grid-row:3;grid-column:1/-1;width:auto;height:var(--ch,340px);border-left:0;display:grid;grid-template-columns:190px minmax(0,1fr) auto;grid-template-rows:6px minmax(0,1fr)}
+body.stack aside{grid-row:3;grid-column:1/-1;width:auto;height:var(--ch,calc((100vh - 52px) * .6));border-left:0;display:grid;grid-template-columns:190px minmax(0,1fr) auto;grid-template-rows:6px minmax(0,1fr)}
 body.stack aside.collapsed{height:36px;display:block}
 body.stack #split{display:block;grid-column:1/-1;cursor:row-resize;background:var(--border)}
 body.stack .cses{max-height:none;border-bottom:0;border-right:1px solid var(--border)}
 body.stack .drawer{max-height:none;width:290px;border-bottom:0;border-left:1px solid var(--border);grid-row:2;grid-column:3}
 body.stack .msgs .msg{max-width:860px}
 body.stack .vbtn{writing-mode:horizontal-tb;padding:8px 12px}
+.ydoc{font-family:var(--mono);font-size:12.5px}
+.yrow{display:grid;grid-template-columns:210px minmax(0,1fr);gap:8px;padding:2px 0 2px 16px;align-items:start}
+.yk{color:var(--muted)}.ygen{color:var(--muted);font-style:italic}
+.ygrp{margin-top:8px;padding:4px 6px;border-radius:4px}.ygrp .yhead{display:flex;justify-content:space-between;align-items:center}
+.prop{border-left:3px solid var(--accent);background:color-mix(in srgb,var(--accent) 9%,transparent)}
+.ydoc textarea,.ydoc select{width:100%;font-family:var(--mono);font-size:12.5px}
+.pcard{border:1px solid var(--accent);border-radius:6px;padding:6px 8px;margin-top:6px;background:var(--panel);white-space:normal}
+.macts button.pa{background:var(--accent);color:var(--accent-fg);border-color:var(--accent)}
+.cstat{color:var(--muted)}
+tr.grp td{background:var(--panel);font-weight:600;font-size:12px;padding:5px 8px}
+pre.cmsg{font-family:var(--mono);font-size:12px;white-space:pre-wrap;margin:4px 0}
 .uuid{font-family:var(--mono);font-weight:700;color:var(--accent)}
 td .uuid{font-size:12.5px}h2 .uuid{font-size:15px}
 .stale{color:var(--warn)}
@@ -163,22 +176,60 @@ const MANIFEST = {
     design_sourced: { detect: 'prompt', stages: ['prompt', 'implement', 'accept'] }
   },
   run_types: { loop: { worker: 'loop-work.yaml', reviewer: 'loop-review.yaml' }, audit: { worker: 'recipes/audit-work.yaml', reviewer: 'recipes/audit-review.yaml' } },
-  gates: { pytest: { command: '{python} -m pytest -q {targets}', timeout_seconds: 300 } }
+  gates: { pytest: { command: '{python} -m pytest -q {targets}', timeout_seconds: 300 } },
+  // Proposed manifest addition (web GUI requirements): task register keywords of this governance model.
+  task_register: {
+    statuses: ['Active', 'Planned', 'Open — not raised', 'Deferred', 'Parked'],
+    initial: 'Open — not raised', linked: 'Active', paused: ['Deferred', 'Parked'],
+    actions: { 'Open — not raised': ['plan', 'defer', 'park', 'drop', 'start'], Planned: ['defer', 'park', 'drop', 'start'],
+      Active: ['defer', 'park'], Deferred: ['resume'], Parked: ['resume'] } }
 };
 const STAGE = id => MANIFEST.stages.find(s => s.id === id);
 const LOOP_STAGE = MANIFEST.stages.find(s => s.owner === 'loop');
 
-const TEMPLATES = [
-  { id: 'T01-requirements', label: 'T01 Requirements', folder: 'requirements', prefix: 'requirements' },
-  { id: 'T02-design', label: 'T02 Design', folder: 'design', prefix: 'design' },
-  { id: 'T03-prompt', label: 'T03 Prompt', folder: 'prompt', prefix: 'prompt', stage: 'prompt' },
-  { id: 'T04-test', label: 'T04 Test', folder: 'test', prefix: 'test' },
-  { id: 'T05-result', label: 'T05 Result', folder: 'test/result', prefix: 'result' },
-  { id: 'T06-issue', label: 'T06 Issue', folder: 'issues', prefix: 'issue', stage: 'issue' },
-  { id: 'T07-change', label: 'T07 Change', folder: 'change', prefix: 'change', stage: 'change' },
-  { id: 'T08-audit', label: 'T08 Audit', folder: 'audit', prefix: 'audit' }
-];
-const tplForStage = st => TEMPLATES.find(t => t.stage === st);
+/* Template metadata: a simplified subset of T06, T07 and T03 (fields and YAML groups). */
+const TPL = {
+  issue: { tpl: 'T06-issue', root: 'issue_info',
+    fields: [['title', null], ['status', ['open', 'investigating', 'resolved', 'verified', 'closed', 'deferred']], ['severity', ['critical', 'high', 'medium', 'low']], ['type', ['bug', 'defect', 'error', 'performance', 'security', 'enhancement', 'requirement_change']]],
+    groups: { source: ['origin', 'description'], reproduction: ['steps', 'frequency'], behavior: ['expected', 'actual'] } },
+  change: { tpl: 'T07-change', root: 'change_info',
+    fields: [['title', null], ['status', ['proposed', 'approved', 'implemented', 'verified', 'rejected']], ['priority', ['critical', 'high', 'medium', 'low']]],
+    groups: { scope: ['summary'], rational: ['problem_statement', 'proposed_solution'], technical_details: ['current_behavior', 'proposed_behavior', 'implementation_approach'] } },
+  prompt: { tpl: 'T03-prompt', root: 'prompt_info',
+    fields: [['task_type', ['code_generation', 'debug', 'refactor', 'optimization']], ['target_profile', ['engine', 'claude_code', 'claude_omlx', 'mistral_vibe']]],
+    groups: { context: ['purpose', 'integration'], specification: ['description'], deliverable: ['files'], tactical_brief: ['brief'] } }
+};
+function genFields(stage, uuid, it) {
+  const g = { id: `${stage}-${uuid || '<assigned on accept>'}`, date: '2026-11-27', iteration: 1 };
+  if (stage === 'change' && it && it.docs.issue) g['coupled_docs.issue_ref'] = `issue-${uuid}`;
+  if (stage === 'prompt') g.source_ref = it && it.docs.change ? `change-${uuid}` : 'design-<uuid>';
+  return g;
+}
+function sampleDoc(stage, it, text, fields) {
+  const t = it ? it.title : 'New work item', x = text || t;
+  const G = {
+    issue: { source: { origin: 'user_report', description: x }, reproduction: { steps: 'Run the poll loop against the inverter and watch the log.', frequency: 'intermittent' }, behavior: { expected: 'Values refresh on every poll.', actual: 'Stale values after a read error.' } },
+    change: { scope: { summary: t }, rational: { problem_statement: x, proposed_solution: 'Handle the condition in the client and cover it with tests.' }, technical_details: { current_behavior: 'Not handled.', proposed_behavior: 'Handled and logged.', implementation_approach: 'Small change in the client module plus unit tests.' } },
+    prompt: { context: { purpose: t, integration: 'Client module of the project.' }, specification: { description: x }, deliverable: { files: 'src/solax/client.py, tests/test_client.py' }, tactical_brief: { brief: 'Modify the listed files only. Add unit tests. Success: pytest passes.' } }
+  }[stage];
+  const F = { issue: { title: t, status: 'open', severity: 'medium', type: 'bug' }, change: { title: t, status: 'proposed', priority: 'medium' }, prompt: { task_type: 'code_generation', target_profile: 'engine' } }[stage];
+  return { fields: Object.assign(F, fields || {}), groups: G };
+}
+function yamlOf(stage, doc, uuid, it) {
+  const m = TPL[stage], L = [`${m.root}:`];
+  Object.entries(genFields(stage, uuid, it)).forEach(([k, v]) => L.push(`  ${k}: ${v}`));
+  m.fields.forEach(([k]) => L.push(`  ${k}: ${doc.fields[k] ?? ''}`));
+  Object.entries(m.groups).forEach(([g, keys]) => { L.push(`${g}:`); keys.forEach(k => L.push(`  ${k}: ${(doc.groups[g] || {})[k] ?? ''}`)); });
+  return L.join('\n');
+}
+function lintDoc(stage, doc) {
+  const m = TPL[stage], ev = STAGE(stage).evidence, f = [];
+  if (m.fields.some(([k]) => k === 'title') && !String(doc.fields.title || '').trim()) f.push({ l: 'ERROR', m: `${m.root}.title is empty` });
+  Object.entries(m.groups).forEach(([g, keys]) => keys.forEach(k => { if (!String((doc.groups[g] || {})[k] || '').trim()) f.push({ l: 'ERROR', m: `${g}.${k} is empty` }); }));
+  if (ev.status_field && !ev.complete_statuses.includes(doc.fields.status) && doc.fields.status !== 'proposed') f.push({ l: 'WARNING', m: `${ev.status_field} is "${doc.fields.status}": the stage stays incomplete` });
+  return f;
+}
+const clone = o => JSON.parse(JSON.stringify(o));
 
 const PROVIDERS = [
   { id: 'omlx', name: 'oMLX (local)', kind: 'openai-compatible', url: 'http://127.0.0.1:8000/v1', key: 'literal (local endpoint)', ok: true,
@@ -191,7 +242,7 @@ const prov = id => PROVIDERS.find(p => p.id === id);
 /* ---------- application state (sample data) ---------- */
 const ago_ = hours => Date.now() - hours * 3600e3;
 const S = {
-  project: 'solax-modbus', screen: 'dashboard', chatOpen: true, layout: 'stack', itemSearch: '', showClosed: false, selItem: 'a3f2c1d9', selAudit: null, settingsTab: 'providers', draft: null,
+  project: 'solax-modbus', screen: 'dashboard', doc: null, docEdit: null, cfgDraft: null, cfgErrors: [], chatOpen: true, layout: 'stack', itemSearch: '', showClosed: false, selItem: 'a3f2c1d9', selAudit: null, settingsTab: 'providers',
   items: [
     { uuid: 'a3f2c1d9', name: 'modbus-timeout-handling', title: 'Modbus timeout handling', path: 'full',
       docs: { issue: { status: 'open', title: 'Modbus read timeout is not retried' }, change: { status: 'approved', title: 'Retry Modbus reads with backoff' } }, approvals: {}, loop: null,
@@ -213,24 +264,36 @@ const S = {
   itemFilter: 'all',
   tasks: [
     { id: 'a3f2c1d9', text: 'Modbus timeout handling', status: 'Active' },
-    { id: '7be01c44', text: 'Register map refactor', status: 'Active' },
     { id: '51d9e0aa', text: 'Configurable logging levels', status: 'Active' },
-    { id: 'c08e7b21', text: 'Battery SOC polling', status: 'Active' },
+    { id: 'c08e7b21', text: 'Battery SOC polling', status: 'Deferred', note: 'until the battery firmware update is released', prev: 'Active' },
     { id: 'e4a19f35', text: 'MQTT topic naming', status: 'Active' },
     { id: '9d27c6b0', text: 'Inverter firmware version check', status: 'Active' },
-    { id: '—', text: 'Review README after the register map split', status: 'Deferred' }
+    { id: '—', text: 'Review README after the register map split', status: 'Deferred', note: 'post-release', prev: 'Open — not raised' },
+    { id: '—', text: 'Support the Solax X3-Ultra register set', status: 'Open — not raised' },
+    { id: '—', text: 'Add a Grafana dashboard example', status: 'Planned' }
   ],
   audits: [
-    { id: 'audit-3e4f5a6b', cls: 'verification', target: 'change-9c1d22f0', status: 'closed', auditor: 'mistral:mistral-medium-2604',
-      findings: { H: 0, M: 1, L: 2 }, autonomy: 'hold' }
+    { id: 'audit-3e4f5a6b', cls: 'verification', target: 'change-9c1d22f0', status: 'closed', auditor: 'mistral:mistral-medium-2604', autonomy: null,
+      findings: [{ id: 'M-01', sev: 'medium', origin: 'implementation', text: 'The retry loop has no test for the final failure.', disp: 'issue', ref: '9c1d22f0' },
+        { id: 'L-01', sev: 'low', origin: 'plan', text: 'The change document names the wrong module in scope.summary.', disp: 'none', reason: 'Corrected in the same change.' }] },
+    { id: 'audit-5f6e7d8c', cls: 'verification', target: 'change-7be01c44', status: 'complete', auditor: 'mistral:mistral-medium-2604', autonomy: 'hold',
+      findings: [{ id: 'M-01', sev: 'medium', origin: 'implementation', text: 'register_map() returns the default map for unknown models without logging it.', disp: null },
+        { id: 'L-01', sev: 'low', origin: 'implementation', text: 'Two register names differ in case from the vendor documentation.', disp: null },
+        { id: 'L-02', sev: 'low', origin: 'unknown', text: 'tests/test_registers.py repeats fixture code that could be shared.', disp: null }] }
   ],
-  engine: { status: 'idle', uuid: null, iteration: 0, log: [], gates: [], budget: 0, outcome: 'SHIP', timer: null, blocked: null, queue: [] },
-  git: { branch: 'main', ahead: 0, msg: '', sel: 'ai/context.md',
-    changes: [{ path: 'ai/context.md', st: 'M', on: true, diff: '@@ ## 2.0 Technology Stack\n- Python 3.11\n+ Python 3.11 (Homebrew)\n+ pymodbus 3.x' }],
-    log: [{ h: 'c41e9a2', m: 'docs(ai): update context.md stack section' }, { h: '8f02b7d', m: 'feat: inverter polling interval option' }] },
+  engine: { status: 'idle', uuid: null, iteration: 0, log: [], gates: [], budget: 0, outcome: 'SHIP', timer: null, blocked: null, queue: [],
+    filter: 'all', viewRun: null, override: { worker: '', reviewer: '' }, models: null, runId: null },
+  runs: [],
+  git: { branch: 'main', ahead: 0, msg: '', byPlanner: false, sel: 'ai/context.md', selCommit: null, pushError: null, rebase: null, simConflict: false,
+    remote: { behind: 1, fetched: false, commit: { h: '9a3e1f0', m: 'docs: update README from another device', files: ['README.md'], diff: '@@ ## 1.0 Overview\n+ Runs on the Raspberry Pi 4 as well.' } },
+    changes: [{ path: 'ai/context.md', st: 'M', on: true, uuid: null, diff: '@@ ## 2.0 Technology Stack\n- Python 3.11\n+ Python 3.11 (Homebrew)\n+ pymodbus 3.x' }],
+    log: [{ h: 'c41e9a2', m: 'docs(ai): update context.md stack section', files: ['ai/context.md'], diff: '@@ ## 2.0 Technology Stack\n+ pymodbus 2.5', pushed: true },
+      { h: '7d1b2a9', m: 'approve: 7be01c44 prompt', files: ['ai/approvals.yaml'], diff: '+  - uuid: 7be01c44\n+    stage: prompt', pushed: true, approval: true },
+      { h: '8f02b7d', m: 'feat: inverter polling interval option', files: ['src/solax/poll.py'], diff: '+POLL_INTERVAL = 10', pushed: true }] },
   config: {
     worker: { provider: 'omlx', model: 'mistralai_Devstral-Small-2-24B-Instruct-2512-MLX-8Bit' },
     reviewer: { provider: 'mistral', model: 'mistral-medium-2604' },
+    planner: { provider: 'omlx', model: 'mistralai_Devstral-Small-2-24B-Instruct-2512-MLX-8Bit' },
     loop: { max_iterations: 5, phase_max_iterations: 20, mcp_error_threshold: 3 },
     gates: { pytest: '{python} -m pytest -q {targets}' },
     readable: ['src/', 'tests/', 'logs/'], release: null,
@@ -238,6 +301,7 @@ const S = {
   },
   chat: { provider: 'omlx', model: 'mistralai_Devstral-Small-2-24B-Instruct-2512-MLX-8Bit', session: 'project', search: '',
     drawer: true, drawerTab: 'profile', reasoning: 'auto', maxToolRounds: 10,
+    loaded: { 'mistralai_Devstral-Small-2-24B-Instruct-2512-MLX-8Bit': true, 'Magistral-Small-2509-MLX-6bit': false },
     tools: { read_text_file: true, list_directory: true, search: true, work_status: true },
     profiles: [
       { name: 'System Default', kind: 'default' },
@@ -248,9 +312,9 @@ const S = {
     ],
     edit: null,
     sessions: {
-      project: { title: 'Project (general)', profile: 'planner', custom: {}, customPrompt: '', used: Date.now() - 20 * 60e3,
-        msgs: [{ role: 'assistant', text: 'Project session. Read-only tools are enabled. Ask about the project, or have me draft text and insert it into the open document.' }] },
-      a3f2c1d9: { title: 'a3f2c1d9 Modbus timeout handling', profile: 'planner', custom: {}, customPrompt: '', used: Date.now() - 2 * 3600e3,
+      project: { kind: 'project', title: 'Project (general)', profile: 'planner', custom: {}, customPrompt: '', used: Date.now() - 20 * 60e3,
+        msgs: [{ role: 'assistant', text: 'Project session. Read-only tools are enabled. Ask about the project. Documents are drafted in work-item sessions; start one with “New work item” or from a work item’s Details.' }] },
+      a3f2c1d9: { kind: 'item', uuid: 'a3f2c1d9', title: 'a3f2c1d9 Modbus timeout handling', profile: 'planner', custom: {}, customPrompt: '', used: Date.now() - 2 * 3600e3,
         msgs: [{ role: 'user', text: 'Summarise the issue for a3f2c1d9.' },
           { role: 'assistant', think: 'The issue document states the symptom; the change document proposes retries.', tools: [{ call: 'read_text_file(ai/workspace/issues/issue-a3f2c1d9-modbus-timeout-handling.md)', res: '1 document' }],
             text: 'Modbus reads that time out are not retried; the poll cycle then reports stale values.', stat: '1.8k prompt tok · 42 gen tok · 38 tok/s · 1.4 s' }] }
@@ -258,6 +322,12 @@ const S = {
   activity: [{ t: clock(), m: 'GUI started on http://127.0.0.1:8731/' }]
 };
 const item = u => S.items.find(i => i.uuid === u);
+S.items.forEach(it => it.runs.forEach(r => S.runs.push({ id: hex8(), uuid: it.uuid, when: r.when, outcome: r.outcome, iterations: r.iterations,
+  worker: 'omlx:mistralai_Devstral-Small-2-24B-Instruct-2512-MLX-8Bit', reviewer: 'mistral:mistral-medium-2604',
+  log: [{ text: `engine run for prompt-${it.uuid} (archived log, ai/logs/)`, cls: 'dim' }, { text: `${r.outcome} after ${r.iterations} iteration(s)`, cls: r.outcome === 'SHIP' ? 'ok' : 'err' }], gates: [] })));
+S.runs.sort((a, b) => b.when - a.when);
+S.items.forEach(it => Object.keys(it.docs).forEach(st => { const d = it.docs[st];
+  if (!d.fields) it.docs[st] = sampleDoc(st, it, d.title, Object.assign(d.status ? { status: d.status } : {}, st !== 'prompt' ? { title: d.title } : {})); }));
 
 /* ---------- stage derivation (manifest-driven) ---------- */
 function stageState(it, id) {
@@ -269,7 +339,8 @@ function stageState(it, id) {
   }
   const d = it.docs[id];
   if (!d) return 'missing';
-  if (st.evidence.status_field && !st.evidence.complete_statuses.includes(d.status)) return 'incomplete';
+  const status = d.fields ? d.fields.status : d.status;
+  if (st.evidence.status_field && !st.evidence.complete_statuses.includes(status) && !(st.approval && status === 'proposed')) return 'incomplete';
   if (st.approval && !it.approvals[id]) return 'awaiting';
   return 'done';
 }
@@ -294,7 +365,7 @@ function evidencePath(it, id) {
 const bar = (pct) => `<div class="bar ${pct >= 80 ? 'w' : ''}"><div style="width:${Math.min(100, pct)}%"></div></div>`;
 function engineChip() {
   const e = S.engine;
-  return { idle: chip('idle'), running: chip('running', 's-run'), ship: chip('SHIP', 's-done'), blocked: chip('BLOCKED', 's-blocked') }[e.status];
+  return { idle: chip('idle'), running: chip('running', 's-run'), ship: chip('SHIP', 's-done'), blocked: chip('BLOCKED', 's-blocked'), stopped: chip('stopped', 's-await') }[e.status];
 }
 
 /* ---------- feedback ---------- */
@@ -303,10 +374,27 @@ function toast(m) {
   $('toasts').appendChild(t); setTimeout(() => t.remove(), 3600);
 }
 function act(m) { S.activity.unshift({ t: clock(), m }); S.activity.length = Math.min(S.activity.length, 12); }
-function addChange(path, st, diff) {
+const uuidOf = p => (p.match(/-([0-9a-f]{8})-/) || [])[1] || null;
+function addChange(path, st, diff, uuid) {
   const c = S.git.changes.find(x => x.path === path);
   if (c) { if (diff) c.diff = diff; c.on = true; return; }
-  S.git.changes.push({ path, st, on: true, diff: diff || `+ (simulated change to ${path})` });
+  S.git.changes.push({ path, st, on: true, uuid: uuid || uuidOf(path), diff: diff || `+ (simulated change to ${path})` });
+}
+function draftMsg(files) {
+  const us = [...new Set(files.map(f => f.uuid).filter(Boolean))], scope = us.length === 1 ? us[0] : null;
+  const docs = files.filter(f => f.path.startsWith('ai/workspace/')), src = files.filter(f => !f.path.startsWith('ai/'));
+  const kinds = [...new Set(docs.map(f => f.path.split('/')[2]))];
+  const subj = src.length ? `implement ${scope && item(scope) ? item(scope).title.toLowerCase() : 'changes'}`
+    : docs.length ? `add or update ${kinds.join(' and ')} document${kinds.length > 1 || docs.length > 1 ? 's' : ''}`
+    : files.some(f => f.path === 'ai/task.md') ? 'update task register'
+    : files.some(f => f.path === 'ai/config.yaml') ? 'update project configuration' : 'update project files';
+  return `${src.length ? 'feat' : 'docs'}${scope ? `(${scope})` : ''}: ${subj}\n\n${files.map(f => '- ' + f.path).join('\n')}`;
+}
+function doCommit(msg, files, byPlanner) {
+  const g = S.git, trailer = byPlanner ? `\n\nCo-Authored-By: planner (${S.chat.provider}:${S.chat.model})` : '';
+  g.log.unshift({ h: hash7(), m: msg.trim() + trailer, files: files.map(f => f.path), diff: files.map(f => `### ${f.path}\n${f.diff}`).join('\n'), pushed: false });
+  g.ahead++; const paths = new Set(files.map(f => f.path)); g.changes = g.changes.filter(c => !paths.has(c.path));
+  act(`Committed ${files.length} file(s): ${msg.split('\n')[0]}`);
 }
 function modal(html) { $('overlay').innerHTML = `<div class="modal">${html}</div>`; $('overlay').hidden = false; }
 function closeModal() { $('overlay').hidden = true; $('overlay').innerHTML = ''; }
@@ -316,46 +404,65 @@ const SCREENS = [];
 const registerScreen = s => SCREENS.push(s);
 
 /* ---------- screens ---------- */
-function alerts() {
-  const a = [];
-  if (S.engine.status === 'blocked') a.push({ l: 'error', m: `Engine BLOCKED on ${S.engine.uuid}: return to stage ${LOOP_STAGE.on_blocked}` });
+function waiting() {
+  const w = [], g = S.git;
+  for (const [k, s] of Object.entries(S.chat.sessions)) s.msgs.forEach((m, i) => {
+    const who = s.uuid ? `<span class="uuid">${s.uuid}</span>` : '<span class="muted">new work item</span>';
+    if (m.proposal && m.proposal.state === 'pending') w.push({ html: `${who} Proposal: ${m.proposal.op === 'create' ? 'create ' + esc(m.proposal.stage) : 'revise ' + esc(Object.keys(m.proposal.groups).join(', '))}`, btn: 'Show', act: `data-act="dashProp" data-s="${esc(k)}" data-i="${i}"` });
+    if (m.review && m.review.state === 'open') w.push({ html: `${who} Review open: approve ${esc(m.review.stage)}`, btn: 'Open', act: `data-act="dashReview" data-s="${esc(k)}" data-uuid="${m.review.uuid}" data-stage="${esc(m.review.stage)}"` });
+    if (m.task && m.task.state === 'pending') w.push({ html: 'Task register entry proposed', btn: 'Open chat', act: `data-act="session" data-s="${esc(k)}"` });
+    if (m.commit && m.commit.state === 'pending') w.push({ html: `${who} Commit message proposed`, btn: 'Open chat', act: `data-act="session" data-s="${esc(k)}"` });
+  });
+  const openReview = (u, st) => Object.values(S.chat.sessions).some(s => s.msgs.some(m => m.review && m.review.state === 'open' && m.review.uuid === u && m.review.stage === st));
   for (const it of S.items) {
     const cur = currentStage(it); if (!cur) continue;
-    const s = stageState(it, cur);
-    if (s === 'awaiting') a.push({ l: 'warn', m: `${it.uuid}: ${cur} awaits approval` });
-    if (s === 'missing' || s === 'incomplete') a.push({ l: 'info', m: `${it.uuid}: ${cur} ${LABEL[s]}` });
+    const st = stageState(it, cur), tag = `<span class="uuid">${it.uuid}</span> ${esc(it.title)}:`;
+    if (st === 'awaiting' && !openReview(it.uuid, cur)) w.push({ html: `${tag} approve ${esc(cur)}`, btn: 'Review and approve', act: `data-act="approve" data-uuid="${it.uuid}" data-stage="${esc(cur)}"` });
+    if (st === 'blocked') w.push({ html: `${tag} run BLOCKED`, btn: `Return to ${esc(LOOP_STAGE.on_blocked)}`, act: `data-act="returnTo" data-uuid="${it.uuid}"` });
+    if (st === 'ready' && !isPaused(it.uuid)) w.push({ html: `${tag} ready to run`, btn: 'Start run', act: `data-act="runFor" data-uuid="${it.uuid}"` });
   }
-  if (S.engine.budget >= 80) a.push({ l: 'warn', m: `Context budget at ${S.engine.budget}%` });
-  if (S.git.changes.length) a.push({ l: 'info', m: `${S.git.changes.length} uncommitted change(s)` });
-  if (S.git.ahead) a.push({ l: 'info', m: `${S.git.ahead} commit(s) not pushed` });
-  return a;
+  for (const a of S.audits) if (a.status === 'complete') { const n = openFindings(a).length;
+    w.push({ html: `Audit <code>${esc(a.id)}</code>: ${n ? n + ' finding(s) without disposition' : 'ready to close'}`, btn: 'Open', act: `data-act="selAudit" data-id="${esc(a.id)}" data-go="audits"` }); }
+  if (g.rebase) w.push({ html: 'Git: rebase stopped on a conflict', btn: 'Open Git', act: 'data-act="go" data-id="git"' });
+  else if (g.pushError) w.push({ html: 'Git: push rejected', btn: 'Open Git', act: 'data-act="go" data-id="git"' });
+  if (g.changes.length) w.push({ html: `Git: ${g.changes.length} uncommitted change(s)`, btn: 'Commit', act: 'data-act="go" data-id="git"' });
+  if (g.ahead && !g.pushError && !g.rebase) w.push({ html: `Git: ${g.ahead} commit(s) not pushed`, btn: 'Push', act: 'data-act="go" data-id="git"' });
+  return w;
+}
+function notices() {
+  const n = [];
+  if (S.engine.budget >= 80) n.push(`Engine context budget at ${S.engine.budget}%`);
+  for (const it of S.items) {
+    const cur = currentStage(it); if (!cur) continue;
+    if (Date.now() - it.updated > 7 * 864e5) n.push(`${it.uuid} ${it.title}: no activity for ${ago(it.updated).replace(' ago', '')}`);
+    const s = stageState(it, cur); if (s === 'incomplete') n.push(`${it.uuid}: ${cur} document status incomplete`);
+  }
+  if (S.chat.provider === 'omlx' && !S.chat.loaded[S.chat.model]) n.push(`Planner model ${S.chat.model} is not loaded`);
+  ['worker', 'reviewer'].forEach(r => { const b = S.config[r]; if (b.provider === 'omlx' && S.chat.loaded[b.model] === false) n.push(`Engine ${r} model ${b.model} is not loaded (oMLX loads it on first use)`); });
+  return n;
 }
 
 function vDashboard() {
-  const e = S.engine, al = alerts();
-  const rows = MANIFEST.stages.map(st => {
-    const its = S.items.filter(i => currentStage(i) === st.id);
-    const ctl = [st.approval ? 'approval' : '', st.gates ? 'gates: ' + st.gates.join(', ') : ''].filter(Boolean).join(' · ');
-    return `<tr><td>${esc(st.id)}</td><td class="muted">${esc(st.owner)}</td><td class="muted small">${esc(ctl)}</td><td>${its.map(i => `<a href="#" data-act="openItem" data-uuid="${i.uuid}"><code>${i.uuid}</code></a>`).join(' ') || '<span class="muted">—</span>'}</td></tr>`;
-  }).join('');
-  const done = S.items.filter(i => !currentStage(i));
+  const e = S.engine, w = waiting(), nt = notices(), c = S.chat, pv = prov(c.provider);
+  const counts = [...MANIFEST.stages.map(s => s.id), null].map(st => { const n = S.items.filter(i => currentStage(i) === st).length;
+    return `<button class="b sm" data-act="filterStage" data-st="${esc(String(st))}">${esc(st || 'complete')} <strong>${n}</strong></button>`; }).join('<span class="muted">›</span>');
   return `<h1>Dashboard</h1>
   <div class="grid">
     <div class="card"><div class="lbl">Engine</div><div class="big">${engineChip()}</div>
       <div class="muted small">${e.uuid ? 'prompt-' + e.uuid + ' · iteration ' + e.iteration : 'No run'}</div>
       <div class="row" style="margin-top:8px"><button class="b sm" data-act="go" data-id="engine">Open engine</button></div></div>
-    <div class="card"><div class="lbl">Context budget</div><div class="big">${e.budget}%</div>${bar(e.budget)}<div class="muted small">warn 80% · abort 95%</div></div>
+    <div class="card"><div class="lbl">Engine context budget</div><div class="big">${e.budget}%</div>${bar(e.budget)}<div class="muted small">warn 80% · abort 95%</div></div>
     <div class="card"><div class="lbl">Git (${esc(S.git.branch)})</div><div class="big">${S.git.changes.length} changed</div>
       <div class="muted small">${S.git.ahead} commit(s) not pushed</div>
       <div class="row" style="margin-top:8px"><button class="b sm" data-act="go" data-id="git">Open git</button></div></div>
-    <div class="card"><div class="lbl">Governance model</div><div class="big">${esc(MANIFEST.model.name)}</div>
-      <div class="muted small">version ${esc(MANIFEST.model.version)} · framework v0.3.0</div></div>
+    <div class="card"><div class="lbl">Planner</div><div class="small"><code>${esc(c.model)}</code></div>
+      <div class="muted small">${esc(pv.name)}${c.provider === 'omlx' ? ' · ' + (c.loaded[c.model] ? 'loaded' : 'not loaded') : ''}</div>
+      <div class="row" style="margin-top:8px"><button class="b sm p" data-act="summarise">Summarise the project</button></div></div>
   </div>
-  <h2>Pipeline</h2>
-  <div class="card"><table><thead><tr><th>Stage</th><th>Owner</th><th>Controls</th><th>Work items at this stage</th></tr></thead>
-  <tbody>${rows}<tr><td>complete</td><td></td><td></td><td>${done.map(i => `<code>${i.uuid}</code>`).join(' ') || '<span class="muted">—</span>'}</td></tr></tbody></table>
-  <div class="note">Stages, owners, approvals and gates are read from the governance model manifest.</div></div>
-  <h2>Alerts</h2>${al.map(x => `<div class="alert ${x.l}">${esc(x.m)}</div>`).join('') || '<div class="muted">No alerts.</div>'}
+  <h2>Waiting for you <span class="muted small">${w.length}</span></h2>
+  <div class="card">${w.length ? `<table><tbody>${w.map(x => `<tr><td>${x.html}</td><td style="text-align:right"><button class="b sm" ${x.act}>${esc(x.btn)}</button></td></tr>`).join('')}</tbody></table>` : '<div class="muted">Nothing is waiting for you.</div>'}</div>
+  <h2>Pipeline</h2><div class="card"><div class="row">${counts}</div><div class="note">Counts of work items by current stage. Select a stage to open Work items filtered to it.</div></div>
+  <h2>Notices</h2><div class="card small">${nt.length ? nt.map(x => `<div>${esc(x)}</div>`).join('') : '<span class="muted">No notices.</span>'}</div>
   <h2>Activity</h2><div class="card small">${S.activity.map(x => `<div><span class="muted">${x.t}</span> ${esc(x.m)}</div>`).join('')}</div>`;
 }
 
@@ -364,8 +471,17 @@ function ago(t) {
   return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`;
 }
 const touch = it => { it.updated = Date.now(); };
+const TR = () => MANIFEST.task_register;
+const taskOf = u => S.tasks.find(t => t.id === u);
+const isPaused = u => { const t = taskOf(u); return !!t && TR().paused.includes(t.status); };
+function syncTasks() { S.tasks.forEach(t => { if (t.id !== '—' && item(t.id) && !TR().paused.includes(t.status)) t.status = TR().linked; }); }
+function taskRefs(t) {
+  if (t.id !== '—' && item(t.id)) return Object.keys(item(t.id).docs).map(st => `${st}-${t.id}`).join(', ');
+  return t.refs || '';
+}
 function nextAction(it) {
   const cur = currentStage(it); if (!cur) return ['', 'complete'];
+  if (isPaused(it.uuid) && stageState(it, cur) === 'ready') return ['', `paused (${taskOf(it.uuid).status})`];
   const s = stageState(it, cur);
   return {
     awaiting: ['operator', `approve ${cur}`], missing: ['planner', `write ${cur}`], incomplete: ['planner', `complete ${cur} status`],
@@ -394,22 +510,22 @@ function vItems() {
     }).join('') || '<tr><td colspan="6" class="muted">No matching work items.</td></tr>';
   const opts = groups.map(g => { const n = S.items.filter(i => currentStage(i) === g).length; return `<option value="${esc(String(g))}" ${S.itemFilter === String(g) ? 'selected' : ''}>${esc(g || 'complete')} (${n})</option>`; }).join('');
   const it = item(S.selItem);
-  return `<div class="row between"><h1>Work items</h1><div class="row">
+  return `<div class="fill"><div class="row between"><h1>Work items</h1><div class="row">
     <input id="itemSearch" data-in="itemSearch" data-live="1" value="${esc(S.itemSearch)}" placeholder="Search UUID or title" style="width:190px">
     <label class="muted small" for="itemFilter">Stage</label><select id="itemFilter" data-ch="itemFilter"><option value="all">all (${S.items.length})</option>${opts}</select>
     <label class="small"><input type="checkbox" data-ch="showClosed" ${S.showClosed ? 'checked' : ''}> Show closed</label>
     <button class="b p" data-act="newItem">New work item</button></div></div>
-  <div class="card tscroll"><table><thead><tr><th>UUID</th><th>Title</th><th>Stages</th><th>Next action</th><th>Planner session</th><th>Last activity</th></tr></thead><tbody>${rows}</tbody></table></div>
+  <div class="card tscroll grow"><table><thead><tr><th>UUID</th><th>Title</th><th>Stages</th><th>Next action</th><th>Planner session</th><th>Last activity</th></tr></thead><tbody>${rows}</tbody></table></div>
   <div class="note">Sorted by current stage in manifest order, then by last activity. Closed (complete) items are hidden unless shown. Last activity over 7 days is highlighted.</div>
-  ${it ? itemDetail(it) : ''}`;
+  ${it ? `<div class="grow" style="min-height:120px">${itemDetail(it)}</div>` : ''}</div>`;
 }
 function itemDetail(it) {
   const cur = currentStage(it);
   const rows = MANIFEST.paths[it.path].stages.map(id => {
     const st = STAGE(id), s = stageState(it, id), isCur = id === cur, a = [];
-    if (st.evidence) a.push(`<button class="b sm" data-act="author" data-uuid="${it.uuid}" data-stage="${id}">${it.docs[id] ? 'Edit' : 'Write'} ${esc(tplForStage(id).label)}</button>`);
-    if (s === 'awaiting' && isCur) a.push(`<button class="b sm p" data-act="approve" data-uuid="${it.uuid}" data-stage="${id}">Approve</button>`);
-    if (st.owner === 'loop' && isCur && s === 'ready') a.push(`<button class="b sm p" data-act="runFor" data-uuid="${it.uuid}">Start run</button>`);
+    if (st.evidence) a.push(`<button class="b sm" data-act="author" data-uuid="${it.uuid}" data-stage="${id}">${it.docs[id] ? 'Open' : 'Write with planner'}</button>`);
+    if (s === 'awaiting' && isCur) a.push(`<button class="b sm p" data-act="approve" data-uuid="${it.uuid}" data-stage="${id}">Review and approve</button>`);
+    if (st.owner === 'loop' && isCur && s === 'ready') a.push(isPaused(it.uuid) ? `<span class="muted small">paused (${esc(taskOf(it.uuid).status)}): resume in the task register</span>` : `<button class="b sm p" data-act="runFor" data-uuid="${it.uuid}">Start run</button>`);
     if (st.owner === 'loop' && (s === 'running' || s === 'blocked')) a.push(`<button class="b sm" data-act="go" data-id="engine">Open engine</button>`);
     const ev = st.evidence ? `<code class="small">${esc(evidencePath(it, id))}</code>`
       : st.gates ? `<span class="muted small">gates: ${esc(st.gates.join(', '))} · on BLOCKED → ${esc(st.on_blocked)}</span>`
@@ -424,7 +540,7 @@ function itemDetail(it) {
     `<tr><td class="small">${esc(ago(r.when))}</td><td>${chip(r.outcome, r.outcome === 'SHIP' ? 's-done' : 's-blocked')}</td><td>${r.iterations}</td></tr>`).join('')}</tbody></table>` : '<div class="muted small">No engine runs.</div>';
   return `<h2>Details: <span class="uuid">${it.uuid}</span> ${esc(it.title)} <span class="muted small">· path ${esc(it.path)}</span></h2>
   <div class="card"><table><thead><tr><th>Stage</th><th>Owner</th><th>Evidence / controls</th><th>State</th><th></th></tr></thead><tbody>${rows}</tbody></table>
-  ${cur ? `<div class="note">Current stage: <strong>${esc(cur)}</strong>. Approve calls <code>approve.py ${it.uuid} &lt;stage&gt;</code>, which records and commits the approval.</div>` : '<div class="note ok">All stages complete.</div>'}</div>
+  ${cur ? `<div class="note">Current stage: <strong>${esc(cur)}</strong>. “Review and approve” opens a review in the item's planner session; only you can approve (<code>approve.py</code>).</div>` : '<div class="note ok">All stages complete.</div>'}</div>
   <div class="grid" style="margin-top:12px">
     <div class="card"><div class="lbl">Documents</div>${docs || '<div class="muted small">No stage documents yet.</div>'}
       <div class="lbl" style="margin-top:8px">Related</div>${rel || '<div class="muted small">None.</div>'}
@@ -433,168 +549,249 @@ function itemDetail(it) {
   </div>`;
 }
 
-function buildMd(d) {
-  const t = TEMPLATES.find(x => x.id === d.tpl);
-  let y = `${t.prefix}_info:\n  id: ${t.prefix}-${d.uuid || d.tmp}\n  title: ${d.title}` + (d.status ? `\n  status: ${d.status}` : '');
-  if (t.id === 'T03-prompt') y += '\ndeliverable:\n  files:\n' + String(d.deliverables).split(/[,\n]/).map(s => s.trim()).filter(Boolean).map(p => `    - path: ${p}`).join('\n');
-  return `# ${d.title || 'Untitled'}\n\nCreated: 2026 11 26\n\n\`\`\`yaml\n${y}\n\`\`\`\n\n## Table of Contents\n\n- [1.0 Description](#10-description)\n- [Version History](#version-history)\n\n---\n\n## 1.0 Description\n\n${d.body || '…'}\n\n[Return to Table of Contents](#table-of-contents)\n\n---\n\n## Version History\n\n| Version | Date | Change |\n|---|---|---|\n| 0.1 | 2026-11-26 | Initial |\n\n---\n\nCopyright (c) 2026 William Watson. MIT License.\n`;
+function propOf(ref) { const s = ref && S.chat.sessions[ref.sess]; return s && s.msgs[ref.i] && s.msgs[ref.i].proposal; }
+function pendingCount() { return Object.values(S.chat.sessions).reduce((n, s) => n + s.msgs.filter(m => m.proposal && m.proposal.state === 'pending').length, 0); }
+function docHtml(stage, doc, uuid, it, o) {
+  const m = TPL[stage];
+  const val = (path, v, opts) => !o.editing ? `<span>${esc(v)}</span>`
+    : opts ? `<select data-pv="${o.bind}:${path}">${opts.map(x => `<option ${x === v ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select>`
+    : `<textarea rows="${String(v || '').length > 70 ? 3 : 1}" data-pv="${o.bind}:${path}">${esc(v)}</textarea>`;
+  const gen = Object.entries(genFields(stage, uuid, it)).map(([k, v]) => `<div class="yrow"><span class="yk">${esc(k)}:</span><span class="ygen">${esc(v)} · generated</span></div>`).join('');
+  const flds = m.fields.map(([k, opts]) => `<div class="yrow"><span class="yk">${esc(k)}:</span>${val('fields.' + k, doc.fields[k] ?? '', opts)}</div>`).join('');
+  const grps = Object.entries(m.groups).map(([g, keys]) => {
+    const hi = o.hiAll || (o.hi && o.hi.includes(g));
+    return `<div class="ygrp ${hi ? 'prop' : ''}"><div class="yhead"><span class="yk">${esc(g)}:</span>${o.askable ? `<button class="b sm" data-act="askRevise" data-uuid="${uuid}" data-stage="${stage}" data-g="${g}">Ask planner to revise</button>` : ''}</div>
+      ${keys.map(k => `<div class="yrow"><span class="yk">${esc(k)}:</span>${val(`groups.${g}.${k}`, (doc.groups[g] || {})[k] ?? '', null)}</div>`).join('')}</div>`;
+  }).join('');
+  return `<div class="card ydoc"><div class="yk">${esc(m.root)}:</div>${gen}<div class="${o.hiAll ? 'prop' : ''}">${flds}</div>${grps}
+    <div class="note">Table of Contents, Version History and copyright are generated by the GUI. Template fields shown: simplified subset of ${esc(m.tpl)}.</div></div>`;
 }
-function draftPath(d) {
-  const t = TEMPLATES.find(x => x.id === d.tpl), it = d.uuid && item(d.uuid);
-  return `ai/workspace/${t.folder}/${t.prefix}-${d.uuid || d.tmp}-${it && t.stage ? it.name : slug(d.title)}.md`;
-}
-function openAuthoring(uuid, stage, body) {
-  const it = item(uuid), st = STAGE(stage), doc = it.docs[stage] || {};
-  S.draft = { tpl: tplForStage(stage).id, uuid, stage, mode: 'form', title: doc.title || it.title,
-    status: doc.status || (st.evidence.status_field ? 'draft' : ''), body: body || doc.body || '',
-    deliverables: doc.deliverables || 'src/', md: null, mdEdited: false, lint: null, tmp: hex8() };
-  S.screen = 'authoring';
-}
-function vAuthoring() {
-  const d = S.draft;
-  if (!d) return `<h1>Authoring</h1><div class="card"><div class="kv">
-    <label class="muted" for="newTpl">Template</label><select id="newTpl">${TEMPLATES.map(t => `<option value="${t.id}">${esc(t.label)}</option>`).join('')}</select>
-    <label class="muted" for="newUuid">Work item</label><select id="newUuid"><option value="">(none)</option>${S.items.map(i => `<option value="${i.uuid}">${i.uuid} · ${esc(i.title)}</option>`).join('')}</select></div>
-    <div class="row" style="margin-top:12px"><button class="b p" data-act="newDraft">Start document</button></div>
-    <div class="note">Stage templates (issue, change, prompt) need a work item. Documents can also be opened from Work items. Any file under <code>ai/</code> is editable.</div></div>`;
-  const t = TEMPLATES.find(x => x.id === d.tpl), ev = d.stage && STAGE(d.stage).evidence;
-  const form = `<div class="kv">
-    <label class="muted" for="fTitle">Title</label><input id="fTitle" data-in="draft.title" value="${esc(d.title)}">
-    ${ev && ev.status_field ? `<label class="muted">Status <span class="small">${esc(ev.status_field)}</span></label><select data-in="draft.status">${['draft', ...ev.complete_statuses].map(s => `<option ${s === d.status ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select>` : ''}
-    ${t.id === 'T03-prompt' ? `<label class="muted">Deliverables</label><input data-in="draft.deliverables" value="${esc(d.deliverables)}" placeholder="src/module.py, tests/test_module.py">` : ''}
-    <label class="muted">Description</label><textarea rows="10" data-in="draft.body">${esc(d.body)}</textarea></div>`;
-  const md = `<textarea rows="26" data-in="draft.md">${esc(d.md ?? buildMd(d))}</textarea>`;
-  const lint = d.lint ? `<h2>Linter <span class="muted small">(linter.py, simulated)</span></h2><div class="card small">${d.lint.length
-    ? d.lint.map(f => `<div class="${f.l === 'ERROR' ? 'errc' : 'warnc'}">${f.l}: ${esc(f.m)}</div>`).join('') : '<div class="ok">PASS: no findings</div>'}</div>` : '';
-  return `<div class="row between"><h1>${esc(t.label)}${d.uuid ? ' · ' + d.uuid : ''}</h1>
-    <div class="row"><div class="seg"><button data-act="mode" data-m="form" class="${d.mode === 'form' ? 'on' : ''}">Form</button><button data-act="mode" data-m="md" class="${d.mode === 'md' ? 'on' : ''}">Markdown</button></div>
-    <button class="b" data-act="lint">Run linter</button><button class="b p" data-act="save">Save</button><button class="b" data-act="closeDraft">Close</button></div></div>
-  <div class="muted small" style="margin-bottom:10px"><code>${esc(draftPath(d))}</code></div>
-  <div class="card">${d.mode === 'form' ? form : md}</div>${lint}
-  <div class="note">The form edits the fields; the markdown view shows the full document. Switching from markdown back to form reads title and status from the YAML block.</div>`;
+const lintHtml = l => l ? `<h2>Linter <span class="muted small">(simulated)</span></h2><div class="card small">${l.length ? l.map(f => `<div class="${f.l === 'ERROR' ? 'errc' : 'warnc'}">${f.l}: ${esc(f.m)}</div>`).join('') : '<div class="ok">PASS: no findings</div>'}</div>` : '';
+function vDocuments() {
+  const d = S.doc;
+  if (!d) {
+    const rows = S.items.flatMap(it => Object.keys(it.docs).map(st => { const s = stageState(it, st);
+      return `<tr class="click" data-act="openDoc" data-uuid="${it.uuid}" data-stage="${st}"><td><span class="uuid">${it.uuid}</span></td><td>${esc(st)}</td><td><code class="small">${esc(evidencePath(it, st))}</code></td><td>${chip(LABEL[s], CLS[s] || '')}</td></tr>`; })).join('');
+    return `<h1>Documents</h1><div class="card tscroll"><table><thead><tr><th>UUID</th><th>Stage</th><th>Document</th><th>State</th></tr></thead><tbody>${rows}</tbody></table></div>
+      <div class="note">Documents are written with the planner. Proposals from the chat open here for review.</div>`;
+  }
+  if (d.kind === 'proposal') {
+    const p = propOf(d); if (!p) { S.doc = null; return vDocuments(); }
+    const it = p.uuid && item(p.uuid), base = p.op === 'group' ? it.docs[p.stage] : null;
+    const doc = p.op === 'create' ? { fields: p.fields, groups: p.groups } : { fields: base.fields, groups: Object.assign({}, base.groups, p.groups) };
+    const path = it ? evidencePath(it, p.stage) : `ai/workspace/${STAGE(p.stage).evidence.folder}/${p.stage}-<uuid>-${slug(p.fields.title || p.title)}.md`;
+    const pending = p.state === 'pending';
+    return `<div class="row between"><h1>Proposal: ${p.op === 'create' ? 'create ' + esc(p.stage) : 'revise ' + esc(Object.keys(p.groups).join(', '))} ${pending ? '' : chip(p.state, p.state === 'accepted' ? 's-done' : 's-blocked')}</h1>
+      ${pending ? `<div class="row"><button class="b p" data-act="propAccept">Accept</button><button class="b" data-act="propEdit">${p.editing ? 'Stop editing' : 'Edit, then accept'}</button><button class="b" data-act="propReject">Reject</button></div>` : ''}</div>
+      <div class="muted small" style="margin-bottom:8px">${it ? `<span class="uuid">${it.uuid}</span> ` : '<span class="muted">new work item · </span>'}<code>${esc(path)}</code></div>
+      ${pending ? `<div class="row" style="margin-bottom:8px"><input id="rejReason" placeholder="Reason for rejecting (sent to the planner)" style="flex:1"></div>` : ''}
+      ${docHtml(p.stage, doc, p.uuid, it, { hiAll: p.op === 'create', hi: p.op === 'group' ? Object.keys(p.groups) : null, editing: pending && p.editing, bind: 'p' })}
+      ${lintHtml(p.lint)}`;
+  }
+  const it = item(d.uuid), doc = it.docs[d.stage];
+  const ed = S.docEdit && S.docEdit.uuid === d.uuid && S.docEdit.stage === d.stage ? S.docEdit : null;
+  return `<div class="row between"><h1>Document: <span class="uuid">${it.uuid}</span> ${esc(d.stage)} <span class="muted small">${esc(it.title)}</span></h1>
+    <div class="row">${ed ? '<button class="b p" data-act="docEditSave">Save</button><button class="b" data-act="docEditCancel">Cancel</button>' : '<button class="b" data-act="docEditStart">Edit directly</button>'}<button class="b" data-act="docClose">Close</button></div></div>
+    <div class="muted small" style="margin-bottom:8px"><code>${esc(evidencePath(it, d.stage))}</code> · ${chip(LABEL[stageState(it, d.stage)], CLS[stageState(it, d.stage)] || '')}</div>
+    ${docHtml(d.stage, ed ? ed.doc : doc, it.uuid, it, { editing: !!ed, bind: 'd', askable: !ed })}
+    ${ed ? lintHtml(ed.lint) : ''}
+    <div class="note">“Edit directly” is the fallback when no model is available. A saved change resets the stage's approval.</div>`;
 }
 
 function vTasks() {
-  const rows = S.tasks.map((t, i) => `<tr><td><code>${esc(t.id)}</code></td><td>${esc(t.text)}</td>
-    <td><select data-ch="taskStatus" data-i="${i}">${['Active', 'Deferred', 'Parked', 'Done'].map(s => `<option ${s === t.status ? 'selected' : ''}>${s}</option>`).join('')}</select></td></tr>`).join('');
-  return `<h1>Task register <span class="muted small">ai/task.md</span></h1>
-  <div class="card"><table><thead><tr><th>Work item</th><th>Task</th><th>Status</th></tr></thead><tbody>${rows}</tbody></table>
-  <div class="row" style="margin-top:10px"><input id="newTask" placeholder="New task" style="flex:1"><button class="b" data-act="addTask">Add</button></div></div>`;
+  syncTasks();
+  const L = { plan: 'Plan', defer: 'Defer', park: 'Park', drop: 'Drop', start: 'Start work item', resume: 'Resume' };
+  const rows = S.tasks.map((t, i) => {
+    const linked = t.id !== '—' && item(t.id), acts = (TR().actions[t.status] || []).filter(a => !(a === 'start' && linked));
+    return `<tr><td>${linked ? `<a href="#" data-act="openItem" data-uuid="${t.id}"><span class="uuid">${t.id}</span></a>` : '<span class="muted">—</span>'}</td><td>${esc(t.text)}</td>
+    <td>${chip(t.status, t.status === 'Active' ? 's-current' : TR().paused.includes(t.status) ? 's-await' : '')}${t.note ? ` <span class="muted small">— ${esc(t.note)}</span>` : ''}${linked && t.status === 'Active' ? ' <span class="muted small">(automatic)</span>' : ''}</td>
+    <td class="small"><code>${esc(taskRefs(t))}</code></td>
+    <td style="text-align:right"><div class="row" style="justify-content:flex-end">${acts.map(a => `<button class="b sm" data-act="taskAct" data-i="${i}" data-a="${a}">${L[a]}</button>`).join('')}</div></td></tr>`;
+  }).join('');
+  return `<div class="fill"><h1>Task register <span class="muted small">ai/task.md</span></h1>
+  <div class="card tscroll grow"><table><thead><tr><th>ID</th><th>Item</th><th>Status</th><th>References</th><th style="text-align:right">Actions</th></tr></thead><tbody>${rows}</tbody></table></div>
+  <div class="card" style="margin-top:10px"><div class="row"><input id="newTask" placeholder="New task, or a rough idea for the planner to word" style="flex:1">
+    <button class="b" data-act="addTask">Add</button><button class="b" data-act="taskAsk">Ask planner to word it</button></div>
+    <div class="note">ID, Item, Status and References are the columns of <code>ai/task.md</code> (governance P00.20); Actions is the GUI's column. Facts are set automatically: a new row is “${esc(TR().initial)}”, a row with a work item in progress is “${esc(TR().linked)}”, and a row is removed when its work item is accepted. Decisions are actions, offered only where the governance model allows them; Defer, Park and Drop record your reason after the keyword. A deferred or parked work item cannot be run; its documents can still be written and approved.</div></div></div>`;
 }
 
 function vEngine() {
-  const e = S.engine, it = e.uuid && item(e.uuid), running = e.status === 'running';
-  const ready = S.items.filter(i => currentStage(i) === LOOP_STAGE.id && stageState(i, LOOP_STAGE.id) === 'ready');
-  const w = S.config.worker, r = S.config.reviewer;
-  const gateCols = LOOP_STAGE.gates;
-  const its = [...new Set(e.gates.map(g => g.it))];
+  const e = S.engine, running = e.status === 'running';
+  const view = e.viewRun && S.runs.find(r => r.id === e.viewRun);
+  const src = view || e, uuid = view ? view.uuid : e.uuid, it = uuid && item(uuid);
+  const ready = S.items.filter(i => currentStage(i) === LOOP_STAGE.id && stageState(i, LOOP_STAGE.id) === 'ready' && !isPaused(i.uuid));
+  const mopts = (role, cur) => `<select data-in="engine.override.${role}" ${running ? 'disabled' : ''}><option value="">${esc(S.config[role].provider + ':' + S.config[role].model)} (Settings)</option>${PROVIDERS.filter(p => p.ok).flatMap(p => p.models.map(m => `${p.id}:${m}`)).map(v => `<option value="${esc(v)}" ${v === cur ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select>`;
+  const gateCols = LOOP_STAGE.gates, its = [...new Set(src.gates.map(g => g.it))];
   const gtable = its.length ? `<table><thead><tr><th>Iteration</th>${gateCols.map(g => `<th>${esc(g)}</th>`).join('')}</tr></thead><tbody>${its.map(n =>
-    `<tr><td>${n}</td>${gateCols.map(g => { const x = e.gates.find(y => y.it === n && y.name === g); return `<td>${x ? chip(x.res, /PASS|SHIP/.test(x.res) ? 's-done' : 's-blocked') : '<span class="muted">—</span>'}</td>`; }).join('')}</tr>`).join('')}</tbody></table>` : '<div class="muted small">No gate results yet.</div>';
+    `<tr><td>${n}</td>${gateCols.map(g => { const x = src.gates.find(y => y.it === n && y.name === g); return `<td>${x ? chip(x.res, /PASS|SHIP/.test(x.res) ? 's-done' : 's-blocked') : '<span class="muted">—</span>'}</td>`; }).join('')}</tr>`).join('')}</tbody></table>` : '<div class="muted small">No gate results.</div>';
   let outcome = '';
-  if (e.status === 'ship' && it) outcome = `<div class="card" style="margin-top:12px"><strong class="ok">SHIP.</strong> Stage <strong>accept</strong> awaits operator approval.
-    <div class="row" style="margin-top:8px"><button class="b p" data-act="approve" data-uuid="${it.uuid}" data-stage="accept">Approve accept</button><button class="b" data-act="go" data-id="git">Review changes in git</button></div></div>`;
-  if (e.status === 'blocked' && it) outcome = `<div class="card" style="margin-top:12px"><strong class="errc">BLOCKED.</strong> <span class="muted small">ai/state/BLOCKED.md</span><pre class="blk">${esc(e.blocked)}</pre>
+  if (!view && e.status === 'ship' && it) outcome = `<div class="card" style="margin-top:12px"><strong class="ok">SHIP.</strong> Stage <strong>accept</strong> awaits operator approval.
+    <div class="row" style="margin-top:8px"><button class="b p" data-act="approve" data-uuid="${it.uuid}" data-stage="accept">Review and approve</button><button class="b" data-act="go" data-id="git">Review changes in git</button></div></div>`;
+  if (!view && e.status === 'blocked' && it) outcome = `<div class="card" style="margin-top:12px"><strong class="errc">BLOCKED.</strong> <span class="muted small">ai/state/BLOCKED.md</span><pre class="blk">${esc(e.blocked)}</pre>
     <div class="row"><button class="b p" data-act="returnTo" data-uuid="${it.uuid}">Return to stage: ${esc(LOOP_STAGE.on_blocked)}</button></div></div>`;
+  const f = e.filter, keep = l => f === 'all' || (f === 'gate' ? l.text.startsWith('[gate]') : l.text.startsWith(`[${f}]`));
+  const hist = S.runs.slice(0, 10).map(r => `<tr class="click ${r.id === e.viewRun ? 'sel' : ''}" data-act="viewRun" data-id="${r.id}"><td class="small">${esc(ago(r.when))}</td><td>${r.uuid === 'project' ? '<span class="muted">project</span>' : `<span class="uuid">${r.uuid}</span>`}</td>
+    <td>${chip(r.outcome, r.outcome === 'SHIP' || r.outcome === 'AUDIT' ? 's-done' : r.outcome === 'STOPPED' ? 's-await' : 's-blocked')}</td><td>${r.iterations}</td><td class="small"><code>${esc(r.worker.split(':')[1] || r.worker)}</code> / <code>${esc(r.reviewer.split(':')[1] || r.reviewer)}</code></td></tr>`).join('');
   return `<h1>Engine</h1>
   <div class="grid">
     <div class="card"><div class="kv">
       <span class="muted">Status</span><span>${engineChip()}</span>
-      <span class="muted">Task</span><span>${it ? `<code>prompt-${it.uuid}</code>` : '—'}</span>
+      <span class="muted">Task</span><span>${e.uuid ? `<code>prompt-${e.uuid}</code>` : '—'}</span>
       <span class="muted">Iteration</span><span>${e.iteration || '—'} / ${S.config.loop.max_iterations}</span>
-      <span class="muted">Worker</span><span class="small"><code>${esc(w.provider + ':' + w.model)}</code></span>
-      <span class="muted">Reviewer</span><span class="small"><code>${esc(r.provider + ':' + r.model)}</code></span></div>
+      <span class="muted">Worker</span><span class="small"><code>${esc((e.models || runModels()).worker)}</code></span>
+      <span class="muted">Reviewer</span><span class="small"><code>${esc((e.models || runModels()).reviewer)}</code></span></div>
       <div class="lbl" style="margin-top:10px">Context budget ${e.budget}%</div>${bar(e.budget)}</div>
     <div class="card"><div class="kv">
       <label class="muted" for="runTask">Task</label><select id="runTask" ${running ? 'disabled' : ''}>${ready.map(i => `<option value="${i.uuid}">prompt-${i.uuid} · ${esc(i.title)}</option>`).join('') || '<option value="">No work item is ready</option>'}</select>
-      <span class="muted">Run type</span><span>loop <span class="muted small">(${esc(MANIFEST.run_types.loop.worker)} / ${esc(MANIFEST.run_types.loop.reviewer)})</span></span>
+      <span class="muted">Run type</span><span>${S.engine.runType === 'audit' ? 'audit (running)' : 'loop'} <span class="muted small">(${esc(MANIFEST.run_types.loop.worker)} / ${esc(MANIFEST.run_types.loop.reviewer)}; audits start from the Audits screen)</span></span>
+      <span class="muted">Worker</span>${mopts('worker', e.override.worker)}
+      <span class="muted">Reviewer</span>${mopts('reviewer', e.override.reviewer)}
       <span class="muted">Simulated outcome</span><span class="row">
         <label><input type="radio" name="oc" value="SHIP" data-in="engine.outcome" ${e.outcome === 'SHIP' ? 'checked' : ''}> SHIP</label>
         <label><input type="radio" name="oc" value="BLOCKED" data-in="engine.outcome" ${e.outcome === 'BLOCKED' ? 'checked' : ''}> BLOCKED</label></span></div>
       <div class="row" style="margin-top:12px"><button class="b p" data-act="startRun" ${running || !ready.length ? 'disabled' : ''}>Start run</button>
-      <button class="b" data-act="resetEngine">Reset</button></div>
-      <div class="note">“Simulated outcome” is a prototype control only.</div></div>
+      <button class="b" data-act="stopEngine" ${running ? '' : 'disabled'}>Stop</button><button class="b" data-act="resetEngine" ${running ? 'disabled' : ''}>Reset</button></div>
+      <div class="note">Model choices here override the Settings roles for one run (<code>--worker-model</code>, <code>--reviewer-model</code>). Stop ends the run and keeps its state; it needs engine support that does not exist yet. Reset clears the state (<code>--mode reset</code>). “Simulated outcome” is a prototype control.</div></div>
   </div>
   ${outcome}
+  <div class="row between" style="margin-top:18px"><h2 style="margin:0">${view ? `Run ${esc(ago(view.when))} · <span class="uuid">${view.uuid}</span> ${chip(view.outcome)}` : 'Current run'}</h2>
+    <div class="row">${it && src.gates.length ? `<button class="b sm" data-act="askRun">Ask planner about this run</button>` : ''}${view ? '<button class="b sm" data-act="viewRun" data-id="">Back to current run</button>' : ''}</div></div>
   <h2>Gates</h2><div class="card">${gtable}</div>
-  <h2>Log <span class="muted small">ai/state/engine_*.LOG (streamed)</span></h2>
-  <div class="log" id="log">${e.log.map(l => `<div class="${l.cls || ''}">${esc(l.text)}</div>`).join('') || '<span class="dim">Engine idle.</span>'}</div>`;
+  <div class="row between"><h2>Log <span class="muted small">${view ? 'archived log' : 'ai/state/engine_*.LOG (streamed)'}</span></h2>
+    <div class="seg sm">${[['all', 'All'], ['worker', 'Worker'], ['reviewer', 'Reviewer'], ['gate', 'Gates']].map(([k, l]) => `<button data-act="logFilter" data-f="${k}" class="${f === k ? 'on' : ''}">${l}</button>`).join('')}</div></div>
+  <div class="log" id="log">${src.log.filter(keep).map(l => `<div class="${l.cls || ''}">${esc(l.text)}</div>`).join('') || '<span class="dim">No log lines.</span>'}</div>
+  <h2>Run history</h2><div class="card">${hist ? `<table><thead><tr><th>When</th><th>Work item</th><th>Outcome</th><th>Iterations</th><th>Worker / reviewer</th></tr></thead><tbody>${hist}</tbody></table>` : '<div class="muted small">No runs yet.</div>'}</div>`;
 }
 
+const fcount = a => a.findings ? ['high', 'medium', 'low'].map(s => `${s[0].toUpperCase()} ${a.findings.filter(f => f.sev === s).length}`).join(' · ') : '—';
+const openFindings = a => (a.findings || []).filter(f => !f.disp || f.disp === 'task (proposed)');
 function vAudits() {
   const a = S.audits.find(x => x.id === S.selAudit);
+  const st = x => ({ stopped: chip('stopped', 's-blocked'), running: chip('running', 's-run'), complete: chip(openFindings(x).length ? 'triage' : 'ready to close', 's-await'), closed: chip('closed', 's-done') })[x.status];
   const rows = S.audits.map(x => `<tr class="click ${x.id === S.selAudit ? 'sel' : ''}" data-act="selAudit" data-id="${x.id}"><td><code>${esc(x.id)}</code></td><td>${esc(x.cls)}</td><td><code>${esc(x.target)}</code></td>
-    <td>${x.status === 'running' ? chip('running', 's-run') : chip(x.status, 's-done')}</td>
-    <td>${x.findings ? `H ${x.findings.H} · M ${x.findings.M} · L ${x.findings.L}` : '—'}</td><td class="small">${esc(x.autonomy)}</td></tr>`).join('');
-  const detail = a && a.findings ? `<h2>${esc(a.id)}</h2><div class="card small">
-    <div class="kv"><span class="muted">Class</span><span>${esc(a.cls)}</span><span class="muted">Auditor</span><span><code>${esc(a.auditor)}</code></span>
-    <span class="muted">Report</span><span><code>ai/workspace/audit/${esc(a.id)}-report.md</code></span><span class="muted">Autonomy recommendation</span><span>${esc(a.autonomy)}</span></div>
-    ${a.findings.M ? '<div class="alert warn">M-01: error path of the retry loop is not covered by a test.</div>' : ''}
-    ${Array.from({ length: a.findings.L }, (_, i) => `<div class="alert info">L-0${i + 1}: documentation wording (sample finding).</div>`).join('')}</div>` : '';
+    <td>${st(x)}</td><td>${fcount(x)}</td></tr>`).join('');
+  const disp = f => f.disp === 'issue' ? chip('issue' + (f.ref ? ' ' + f.ref : ' (in planner session)'), 's-done')
+    : f.disp === 'task' ? chip('task register', 's-done') : f.disp === 'task (proposed)' ? chip('task proposed', 's-await')
+    : f.disp === 'none' ? `${chip('no action', 's-done')} <span class="muted small">${esc(f.reason)}</span>` : '';
+  const frows = a && a.findings ? a.findings.map((f, i) => `<tr><td><code>${esc(f.id)}</code></td><td>${esc(f.sev)}</td><td class="muted small">${esc(f.origin)}</td><td>${esc(f.text)}</td>
+    <td>${f.disp ? disp(f) : a.status === 'complete' ? `<div class="row"><button class="b sm" data-act="dispIssue" data-i="${i}">Create issue with planner</button><button class="b sm" data-act="dispTask" data-i="${i}">Add to task register</button></div>
+      <div class="row" style="margin-top:4px"><input id="reason-${i}" placeholder="Reason for no action" style="flex:1"><button class="b sm" data-act="dispNone" data-i="${i}">No action</button></div>` : ''}</td></tr>`).join('') : '';
+  const detail = a ? `<div class="row between" style="margin-top:18px"><h2 style="margin:0">${esc(a.id)}</h2>
+      <div class="row">${a.findings ? `<button class="b sm" data-act="askAudit">Ask planner about this audit</button>` : ''}${a.status === 'complete' ? `<button class="b sm p" data-act="closeAudit" ${openFindings(a).length ? 'disabled' : ''}>Close audit</button>` : ''}</div></div>
+    <div class="card small"><div class="kv"><span class="muted">Class</span><span>${esc(a.cls)}</span><span class="muted">Target</span><code>${esc(a.target)}</code>
+      <span class="muted">Auditor</span><code>${esc(a.auditor)}</code><span class="muted">Report</span><code>ai/workspace/audit/${a.status === 'closed' ? 'closed/' : ''}${esc(a.id)}-report.md</code>
+      ${a.autonomy ? `<span class="muted">Autonomy recommendation</span><span>${esc(a.autonomy)} <span class="muted">(read-only; not acted on until the recursive governance cycle exists)</span></span>` : ''}</div></div>
+    ${a.findings ? `<div class="card" style="margin-top:10px"><table><thead><tr><th>Finding</th><th>Severity</th><th>Origin</th><th>Text</th><th>Disposition</th></tr></thead><tbody>${frows}</tbody></table>
+      <div class="note">Every finding needs a disposition before the audit can be closed. Dispositions are recorded in the audit report. Low findings that are not security-relevant normally go to the task register (governance P02.11).</div></div>`
+      : '<div class="muted small" style="margin-top:8px">The audit is running; see the Engine screen for its log.</div>'}` : '';
+  const auditors = PROVIDERS.filter(p => p.ok).flatMap(p => p.models.map(m => `${p.id}:${m}`));
   return `<h1>Audits</h1>
   <div class="card"><div class="row">
     <label class="muted" for="audTarget">Target</label><select id="audTarget"><option value="project">whole project</option>${S.items.map(i => `<option value="change-${i.uuid}">work item ${i.uuid}</option>`).join('')}</select>
-    <label class="muted" for="audBy">Auditor</label><select id="audBy">${PROVIDERS.filter(p => p.ok).flatMap(p => p.models.map(m => `<option value="${p.id}:${esc(m)}">${esc(p.name)} · ${esc(m)}</option>`)).join('')}</select>
-    <button class="b p" data-act="startAudit">Start ad-hoc audit</button></div>
-    <div class="note">Runs the engine's <code>audit</code> run type (${esc(MANIFEST.run_types.audit.worker)}) as a separate session.</div></div>
-  <h2>Reports</h2><div class="card"><table><thead><tr><th>Audit</th><th>Class</th><th>Target</th><th>Status</th><th>Findings</th><th>Autonomy</th></tr></thead><tbody>${rows}</tbody></table></div>${detail}`;
+    <label class="muted" for="audBy">Auditor</label><select id="audBy">${auditors.map(v => `<option value="${esc(v)}" ${v === 'mistral:mistral-medium-2604' ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select>
+    <button class="b p" data-act="startAudit" ${S.engine.status === 'running' ? 'disabled' : ''}>Start ad-hoc audit</button></div>
+    <div class="note">An audit is an engine run of type <code>audit</code> (${esc(MANIFEST.run_types.audit.worker)}) in a separate session; it appears in the Engine's run history. The auditor defaults to the strongest available model.${S.engine.status === 'running' ? ' The engine is busy.' : ''}</div></div>
+  <h2>Reports</h2><div class="card"><table><thead><tr><th>Audit</th><th>Class</th><th>Target</th><th>Status</th><th>Findings</th></tr></thead><tbody>${rows}</tbody></table></div>${detail}`;
 }
 
 function vGit() {
-  const g = S.git, sel = g.changes.find(c => c.path === g.sel) || g.changes[0];
-  const list = g.changes.map(c => `<tr class="click ${sel && c.path === sel.path ? 'sel' : ''}" data-act="gitSel" data-path="${esc(c.path)}">
-    <td style="width:28px"><input type="checkbox" data-ch="gitToggle" data-path="${esc(c.path)}" ${c.on ? 'checked' : ''} aria-label="Include in commit"></td>
-    <td style="width:24px"><code>${c.st}</code></td><td><code>${esc(c.path)}</code></td></tr>`).join('');
-  const diff = sel ? sel.diff.split('\n').map(l => `<div class="${l.startsWith('+') ? 'add' : l.startsWith('-') ? 'del' : 'hdr'}">${esc(l)}</div>`).join('') : '<span class="hdr">No changes.</span>';
+  const g = S.git, R = g.remote;
+  const groups = {}; g.changes.forEach(c => { const k = c.uuid || 'other'; (groups[k] = groups[k] || []).push(c); });
+  const keys = Object.keys(groups).sort((a, b) => (a === 'other') - (b === 'other'));
+  const sel = !g.selCommit && (g.changes.find(c => c.path === g.sel) || g.changes[0]);
+  const com = g.selCommit && g.log.find(c => c.h === g.selCommit);
+  const list = keys.map(k => `<tr class="grp"><td style="width:28px"><input type="checkbox" data-ch="gitGroup" data-g="${k}" ${groups[k].every(c => c.on) ? 'checked' : ''} aria-label="Select group"></td>
+      <td colspan="2">${k === 'other' ? 'Other' : `<span class="uuid">${k}</span> ${esc(item(k) ? item(k).title : '')}`} · ${groups[k].length}</td></tr>`
+    + groups[k].map(c => `<tr class="click ${sel && c.path === sel.path ? 'sel' : ''}" data-act="gitSel" data-path="${esc(c.path)}">
+      <td><input type="checkbox" data-ch="gitToggle" data-path="${esc(c.path)}" ${c.on ? 'checked' : ''} aria-label="Include in commit"></td>
+      <td style="width:24px"><code>${c.st}</code></td><td><code>${esc(c.path)}</code></td></tr>`).join('')).join('');
+  const dtext = com ? com.diff || '' : sel ? sel.diff : '';
+  const diff = dtext ? dtext.split('\n').map(l => `<div class="${l.startsWith('+') ? 'add' : l.startsWith('-') ? 'del' : 'hdr'}">${esc(l)}</div>`).join('') : '<span class="hdr">No changes.</span>';
   const n = g.changes.filter(c => c.on).length;
-  return `<h1>Git <span class="muted small">branch ${esc(g.branch)} · ${g.ahead} ahead of origin</span></h1>
+  const hist = g.log.slice(0, 12).map((c, i) => `<tr class="click ${c.h === g.selCommit ? 'sel' : ''}" data-act="gitCommit" data-h="${c.h}"><td><code>${c.h}</code></td><td>${esc(c.m.split('\n')[0])}</td>
+    <td>${c.approval ? chip('approval', 's-await') : ''} ${c.remote ? chip('from remote') : ''} ${c.pushed ? '' : chip('not pushed', 's-current')}</td></tr>`).join('');
+  return `<h1>Git <span class="muted small">branch ${esc(g.branch)}</span></h1>
   <div class="grid">
-    <div class="card"><div class="lbl">Changes</div><table><tbody>${list || '<tr><td class="muted">Working tree clean.</td></tr>'}</tbody></table>
-      <div style="margin-top:10px"><input data-in="git.msg" value="${esc(g.msg)}" placeholder="feat: … / docs: … / fix: …" style="width:100%"></div>
-      <div class="row" style="margin-top:8px"><button class="b p" data-act="commit" ${n ? '' : 'disabled'}>Commit ${n} file(s)</button>
-      <button class="b" data-act="push" ${g.ahead ? '' : 'disabled'}>Push ${g.ahead || ''}</button></div></div>
-    <div class="card"><div class="lbl">Diff ${sel ? '· ' + esc(sel.path) : ''}</div><div class="diff">${diff}</div></div>
+    <div class="card"><div class="lbl">Changes, grouped by work item</div><table><tbody>${list || '<tr><td class="muted">Working tree clean.</td></tr>'}</tbody></table>
+      <div style="margin-top:10px"><textarea rows="3" data-in="git.msg" placeholder="Commit message (Conventional Commits)">${esc(g.msg)}</textarea></div>
+      <div class="row" style="margin-top:8px"><button class="b" data-act="draftCommit" ${n ? '' : 'disabled'}>Draft message with planner</button>
+      <button class="b p" data-act="commit" ${n ? '' : 'disabled'}>Commit ${n} file(s)</button></div>
+      ${g.byPlanner ? '<div class="note">Drafted by the planner: a Co-Authored-By line is added.</div>' : ''}</div>
+    <div class="card"><div class="lbl">Diff ${com ? '· commit ' + esc(com.h) : sel ? '· ' + esc(sel.path) : ''}</div>
+      ${com ? `<pre class="cmsg">${esc(com.m)}</pre>` : ''}<div class="diff">${diff}</div></div>
   </div>
-  <h2>Recent commits</h2><div class="card small">${g.log.slice(0, 8).map((c, i) => `<div><code>${c.h}</code> ${esc(c.m)} ${i < g.ahead ? '<span class="warnc">· not pushed</span>' : ''}</div>`).join('')}</div>`;
+  <h2>Remote</h2>
+  <div class="card"><div class="row between"><span>origin/${esc(g.branch)} · ${g.ahead} ahead${R.fetched ? ' · ' + R.behind + ' behind' : ''}</span>
+    <div class="row"><button class="b" data-act="fetch">Fetch</button><button class="b p" data-act="push" ${g.ahead && !g.rebase ? '' : 'disabled'}>Push ${g.ahead || ''}</button></div></div>
+    ${g.pushError ? `<div class="alert error" style="margin-top:8px">${esc(g.pushError)}<div class="row" style="margin-top:6px"><button class="b sm p" data-act="pull">Pull (rebase), then push</button></div></div>` : ''}
+    ${g.rebase ? `<div class="alert warn" style="margin-top:8px">Rebase stopped: conflict in ${g.rebase.files.map(f => `<code>${esc(f)}</code>`).join(', ')}. Resolve the conflict outside the GUI (editor or terminal), then continue.
+      <div class="row" style="margin-top:6px"><button class="b sm p" data-act="continueRebase">Continue rebase, then push</button><button class="b sm" data-act="abortRebase">Abort rebase</button></div></div>` : ''}
+    <label class="small muted" style="display:block;margin-top:8px"><input type="checkbox" data-in="git.simConflict" ${g.simConflict ? 'checked' : ''}> Prototype control: simulate a conflict on pull</label></div>
+  <h2>History</h2><div class="card"><table><tbody>${hist}</tbody></table></div>`;
 }
 
+function cfgValidate(c) {
+  const e = [], posInt = (v, n) => { if (!Number.isInteger(+v) || +v < 1) e.push(`${n} must be a whole number of at least 1`); };
+  ['worker', 'reviewer', 'planner'].forEach(r => { const p = prov(c[r].provider); if (!p || !p.ok) e.push(`${r}: provider ${c[r].provider} is not configured`); else if (!p.models.includes(c[r].model)) e.push(`${r}: model ${c[r].model} is not offered by ${p.name}`); });
+  Object.entries(c.loop).forEach(([k, v]) => posInt(v, `loop.${k}`));
+  if (!(+c.webui.port >= 1024 && +c.webui.port <= 65535)) e.push('webui.port must be between 1024 and 65535');
+  Object.entries(c.gates).forEach(([g, v]) => { if (!String(v).includes('{targets}')) e.push(`gates.${g}: the command must contain {targets}`); });
+  c.readable.forEach(p => { if (p.startsWith('/') || p.includes('..') || p.startsWith('ai/')) e.push(`readable path ${p}: must be relative, inside the project and outside ai/`); });
+  return e;
+}
+const sessBytes = s => JSON.stringify(s.msgs).length;
+const kb = n => n < 1024 ? `${n} B` : `${(n / 1024).toFixed(1)} KB`;
 function vSettings() {
-  const tabs = [['providers', 'Providers'], ['roles', 'Roles'], ['gates', 'Gates'], ['loop', 'Loop'], ['access', 'Access'], ['webui', 'Web GUI'], ['release', 'Release'], ['screens', 'Screens']];
-  const c = S.config;
+  const tabs = [['providers', 'Providers'], ['roles', 'Roles'], ['gates', 'Gates'], ['loop', 'Loop'], ['access', 'Access'], ['webui', 'Web GUI'], ['data', 'Stored data'], ['release', 'Release'], ['screens', 'Screens']];
+  if (!S.cfgDraft) S.cfgDraft = clone(Object.assign({}, S.config, { release: undefined }));
+  const c = S.cfgDraft, dirty = JSON.stringify(c) !== JSON.stringify(clone(Object.assign({}, S.config, { release: undefined })));
   const roleSel = role => `<select data-ch="roleProvider" data-role="${role}">${PROVIDERS.map(p => `<option value="${p.id}" ${p.id === c[role].provider ? 'selected' : ''} ${p.ok ? '' : 'disabled'}>${esc(p.name)}${p.ok ? '' : ' (not configured)'}</option>`).join('')}</select>
-    <select data-in="config.${role}.model" data-cfg="1">${prov(c[role].provider).models.map(m => `<option ${m === c[role].model ? 'selected' : ''}>${esc(m)}</option>`).join('')}</select>`;
+    <select data-in="cfgDraft.${role}.model" data-dirty="1">${prov(c[role].provider).models.map(m => `<option ${m === c[role].model ? 'selected' : ''}>${esc(m)}</option>`).join('')}</select>`;
+  const sess = Object.entries(S.chat.sessions).map(([k, s]) => { const it = s.uuid && item(s.uuid), done = it && !currentStage(it);
+    return `<tr><td><code>ai/local/chat/sessions/${esc(k)}.jsonl</code><div class="muted small">${esc(s.title)}</div></td><td class="small">${kb(sessBytes(s))}</td><td class="small muted">${esc(ago(s.used))}</td>
+      <td>${done ? chip('work item complete', 's-done') : s.kind === 'project' ? chip('project') : ''}</td><td style="text-align:right">${done ? `<button class="b sm" data-act="archiveSess" data-s="${esc(k)}">Archive</button>` : ''}</td></tr>`; }).join('');
   const body = {
     providers: `<table><thead><tr><th>Provider</th><th>Kind</th><th>Endpoint</th><th>Key</th><th>Status</th></tr></thead><tbody>${PROVIDERS.map(p =>
       `<tr><td>${esc(p.name)}</td><td class="muted">${esc(p.kind)}</td><td><code>${esc(p.url)}</code></td><td class="small">${esc(p.key)}</td><td>${p.ok ? chip('ready', 's-done') : chip('not configured')}</td></tr>`).join('')}</tbody></table>`,
     roles: `<div class="kv"><span class="muted">Worker</span><span class="row">${roleSel('worker')}</span><span class="muted">Reviewer</span><span class="row">${roleSel('reviewer')}</span>
-      <span class="muted">Planner</span><span class="muted small">The chat panel. Provider and model are chosen there.</span></div>`,
+      <span class="muted">Planner (default)</span><span class="row">${roleSel('planner')}</span></div>
+      <div class="note">The planner default is used for new chat sessions; the model can still be changed in the chat composer. Planner profiles are managed in the chat drawer.</div>`,
     gates: `<div class="kv"><span class="muted">syntax</span><span class="muted small">built-in (py_compile)</span>
-      ${Object.keys(MANIFEST.gates).map(g => `<label class="muted">${esc(g)}</label><input data-in="config.gates.${g}" data-cfg="1" value="${esc(c.gates[g])}">`).join('')}
+      ${Object.keys(MANIFEST.gates).map(g => `<label class="muted">${esc(g)}</label><input data-in="cfgDraft.gates.${g}" data-dirty="1" value="${esc(c.gates[g])}">`).join('')}
       <span class="muted">reviewer</span><span class="muted small">bound to the reviewer role</span></div>
       <div class="note">Gate defaults come from the manifest; values here override them under <code>gates.&lt;name&gt;</code> in ai/config.yaml.</div>`,
-    loop: `<div class="kv">${Object.keys(c.loop).map(k => `<label class="muted">${esc(k)}</label><input type="number" min="1" data-in="config.loop.${k}" data-cfg="1" value="${c.loop[k]}" style="width:100px">`).join('')}</div>`,
+    loop: `<div class="kv">${Object.keys(c.loop).map(k => `<label class="muted">${esc(k)}</label><input type="number" min="1" data-in="cfgDraft.loop.${k}" data-dirty="1" value="${c.loop[k]}" style="width:100px">`).join('')}</div>`,
     access: `<div class="lbl">Read and write</div><div><code>ai/</code></div>
       <div class="lbl" style="margin-top:10px">Read only (outside ai/)</div>
       ${c.readable.map((p, i) => `<div class="row" style="margin:4px 0"><code>${esc(p)}</code><button class="b sm" data-act="rmPath" data-i="${i}">Remove</button></div>`).join('')}
       <div class="row" style="margin-top:6px"><input id="newPath" placeholder="e.g. docs/"><button class="b" data-act="addPath">Add</button></div>
       <div class="note">Files matched by .gitignore are excluded unless listed. Only the engine writes outside ai/, within each task's write scope.</div>`,
-    webui: `<div class="kv"><label class="muted">Port</label><input type="number" min="1024" max="65535" data-in="config.webui.port" data-cfg="1" value="${c.webui.port}" style="width:100px">
-      <span class="muted">Address</span><span><code>http://127.0.0.1:${c.webui.port}/</code> <span class="muted small">(localhost only)</span></span>
+    webui: `<div class="kv"><label class="muted">Port</label><input type="number" min="1024" max="65535" data-in="cfgDraft.webui.port" data-dirty="1" value="${c.webui.port}" style="width:100px">
+      <span class="muted">Address</span><span><code>http://127.0.0.1:${S.config.webui.port}/</code> <span class="muted small">(localhost only; a new port applies at the next start)</span></span>
       <span class="muted">Start</span><span><code>ai/webui/start</code> <span class="muted small">(runs in the foreground, opens the browser)</span></span>
       <span class="muted">Stop</span><span>Ctrl-C in that terminal</span></div>
       <div class="note">If the port is taken, the next free port is used and the address is printed at startup. One GUI per project; no project switching. Engine runs are separate processes: they keep running when the GUI stops, and the GUI loads the current run state when it starts again.</div>`,
-    release: `<div class="kv"><span class="muted">Installed</span><span>v0.3.0</span><span class="muted">Latest</span><span>${c.release ? esc(c.release.latest) + ' <span class="muted small">(sample)</span>' : '<span class="muted">not checked</span>'}</span></div>
+    data: `<div class="lbl">ai/local/chat/ <span class="muted small">(project-owned; not changed by propagation)</span></div>
+      <table><tbody><tr><td><code>ai/local/chat/profiles.yaml</code><div class="muted small">${S.chat.profiles.length} profile(s); committed to git</div></td><td class="small">${kb(JSON.stringify(S.chat.profiles).length)}</td><td></td><td></td><td></td></tr>${sess}</tbody></table>
+      <div class="row" style="margin-top:8px"><button class="b sm" data-act="archiveAll">Archive all sessions of completed work items</button></div>
+      <div class="note">Sessions are not committed (.gitignore). Archiving writes the session once to <code>ai/workspace/trace/</code>, which is committed, and removes it from <code>ai/local/chat/sessions/</code>.</div>`,
+    release: `<div class="kv"><span class="muted">Installed</span><span>v0.3.0</span><span class="muted">Latest</span><span>${S.config.release ? esc(S.config.release.latest) + ' <span class="muted small">(sample)</span>' : '<span class="muted">not checked</span>'}</span></div>
       <div class="row" style="margin-top:10px"><button class="b" data-act="releaseCheck">Check for release</button></div>
-      ${c.release ? `<div class="note">The GUI does not update itself. Run in a terminal:</div><pre class="blk">${esc(c.release.cmd)}</pre><button class="b sm" data-act="copy" data-text="${esc(c.release.cmd)}">Copy</button>` : ''}`,
+      ${S.config.release ? `<div class="note">The GUI does not update itself. Run in a terminal:</div><pre class="blk">${esc(S.config.release.cmd)}</pre><button class="b sm" data-act="copy" data-text="${esc(S.config.release.cmd)}">Copy</button>` : ''}`,
     screens: `<table><thead><tr><th>Screen</th><th>Label</th><th>Source</th></tr></thead><tbody>${SCREENS.map(s => `<tr><td><code>${esc(s.id)}</code></td><td>${esc(s.label)}</td><td class="muted">${esc(s.source)}</td></tr>`).join('')}</tbody></table>
       <div class="note">The sidebar is built from this registry. A plugin would add an entry here; the plugin design is not decided.</div>`
   }[S.settingsTab];
-  return `<h1>Settings <span class="muted small">ai/config.yaml</span></h1>
-  <div class="tabs">${tabs.map(([k, l]) => `<button data-act="tab" data-t="${k}" class="${S.settingsTab === k ? 'on' : ''}">${l}</button>`).join('')}</div><div class="card">${body}</div>`;
+  const editable = !['providers', 'data', 'release', 'screens'].includes(S.settingsTab);
+  return `<div class="row between"><h1>Settings <span class="muted small">ai/config.yaml</span></h1>
+    <div class="row"><span class="small ${dirty ? 'warnc' : 'muted'}" id="cfgState">${dirty ? 'Unsaved changes' : 'Saved'}</span><button class="b" data-act="cfgDiscard" ${dirty ? '' : 'disabled'}>Discard</button><button class="b p" data-act="cfgSave" ${dirty ? '' : 'disabled'}>Save</button></div></div>
+  <div class="tabs">${tabs.map(([k, l]) => `<button data-act="tab" data-t="${k}" class="${S.settingsTab === k ? 'on' : ''}">${l}</button>`).join('')}</div>
+  ${S.cfgErrors.length ? `<div class="alert error" style="margin-bottom:10px">Not saved:<br>${S.cfgErrors.map(esc).join('<br>')}</div>` : ''}
+  <div class="card">${body}</div>${editable ? '<div class="note">Changes are kept as a draft across tabs until you save. Save validates all values together and writes ai/config.yaml once.</div>' : ''}`;
 }
 
-registerScreen({ id: 'dashboard', label: 'Dashboard', source: 'core', render: vDashboard, badge: () => { const n = alerts().filter(a => a.l !== 'info').length; return n ? [n, true] : null; } });
+registerScreen({ id: 'dashboard', label: 'Dashboard', source: 'core', render: vDashboard, badge: () => { const n = waiting().length; return n ? [n, true] : null; } });
 registerScreen({ id: 'items', label: 'Work items', source: 'core', render: vItems, badge: () => { const n = S.items.filter(i => { const c = currentStage(i); return c && stageState(i, c) === 'awaiting'; }).length; return n ? [n, true] : null; } });
-registerScreen({ id: 'authoring', label: 'Authoring', source: 'core', render: vAuthoring, badge: () => S.draft ? ['1', false] : null });
+registerScreen({ id: 'documents', label: 'Documents', source: 'core', render: vDocuments, badge: () => { const n = pendingCount(); return n ? [n, true] : null; } });
 registerScreen({ id: 'tasks', label: 'Task register', source: 'core', render: vTasks });
 registerScreen({ id: 'engine', label: 'Engine', source: 'core', render: vEngine, badge: () => ({ running: ['●', false], blocked: ['!', true], ship: ['✓', false] })[S.engine.status] || null });
 registerScreen({ id: 'audits', label: 'Audits', source: 'core', render: vAudits });
@@ -614,7 +811,67 @@ function msgHtml(m, i) {
   if (m.role === 'user') return `<div class="msg user">${esc(m.text)}<div class="macts"><button data-act="msgEdit" data-i="${i}">Edit</button><button data-act="msgDel" data-i="${i}">Delete</button></div></div>`;
   return `<div class="msg">${m.think ? `<details class="think"><summary>Thought for ${m.thinkS || 2} s</summary>${esc(m.think)}</details>` : ''}${(m.tools || []).map(t => `<div class="tool ${t.refused ? 'ref' : ''}">${esc(t.call)} → ${esc(t.res)}</div>`).join('')}${esc(m.text)}
     ${m.stat ? `<div class="mstat">${esc(m.stat)}</div>` : ''}
-    <div class="macts"><button data-act="msgCopy" data-i="${i}">Copy</button><button data-act="msgRegen" data-i="${i}">Regenerate</button><button data-act="msgDel" data-i="${i}">Delete</button>${m.insert ? `<button data-act="insert" data-i="${i}">Insert into document</button>` : ''}</div></div>`;
+    ${m.proposal ? propCard(m.proposal, i) : ''}${m.review ? reviewCard(m.review, i) : ''}${m.commit ? commitCard(m.commit, i) : ''}${m.task ? taskCard(m.task, i) : ''}${m.dispo ? dispoCard(m.dispo, i) : ''}
+    <div class="macts"><button data-act="msgCopy" data-i="${i}">Copy</button><button data-act="msgRegen" data-i="${i}">Regenerate</button><button data-act="msgDel" data-i="${i}">Delete</button></div></div>`;
+}
+function propCard(p, i) {
+  const pending = p.state === 'pending';
+  return `<div class="pcard"><strong>Proposal:</strong> ${p.op === 'create' ? 'create ' + esc(p.stage) + ' (' + esc(TPL[p.stage].tpl) + ')' : 'revise ' + esc(Object.keys(p.groups).join(', '))} ${chip(p.state, p.state === 'accepted' ? 's-done' : p.state === 'rejected' ? 's-blocked' : 's-await')}
+    <div class="macts"><button data-act="showProp" data-i="${i}">Show above</button>${pending ? `<button class="pa" data-act="cardAccept" data-i="${i}">Accept</button><button data-act="showProp" data-i="${i}" data-reject="1">Reject…</button>` : ''}</div></div>`;
+}
+function dispoCard(d, i) {
+  const lbl = { issue: 'create issue', task: 'task register', none: 'no action' };
+  return `<div class="pcard"><strong>Suggested dispositions</strong> for ${esc(d.audit)} ${chip(d.state, d.state === 'applied' ? 's-done' : d.state === 'rejected' ? 's-blocked' : 's-await')}
+    ${d.sug.map(s => `<div class="small"><code>${esc(s.f)}</code> → ${esc(lbl[s.d])}${s.r ? ' <span class="muted">(' + esc(s.r) + ')</span>' : ''}</div>`).join('') || '<div class="small muted">No open findings.</div>'}
+    <div class="macts">${d.state === 'pending' ? `<button class="pa" data-act="dispoApply" data-i="${i}">Apply</button><button data-act="dispoReject" data-i="${i}">Reject</button>` : ''}</div></div>`;
+}
+function taskCard(t, i) {
+  return `<div class="pcard"><strong>Task register entry</strong> ${chip(t.state, t.state === 'accepted' ? 's-done' : t.state === 'rejected' ? 's-blocked' : 's-await')}
+    <div>${esc(t.text)} <span class="muted small">· ${esc(t.status)}${t.note ? ' — ' + esc(t.note) : ''}</span></div>
+    <div class="macts">${t.state === 'pending' ? `<button class="pa" data-act="taskAccept" data-i="${i}">Add to register</button><button data-act="taskReject" data-i="${i}">Reject</button>` : ''}</div></div>`;
+}
+function commitCard(c, i) {
+  const pending = c.state === 'pending';
+  return `<div class="pcard"><strong>Commit message</strong> for ${c.files.length} file(s) ${chip(c.state, c.state === 'committed' ? 's-done' : c.state === 'rejected' ? 's-blocked' : 's-await')}
+    <pre class="cmsg">${esc(c.msg)}</pre>
+    <div class="macts">${pending ? `<button class="pa" data-act="commitAccept" data-i="${i}">Accept and commit</button><button data-act="commitEdit" data-i="${i}">Edit</button><button data-act="commitReject" data-i="${i}">Reject</button>` : ''}</div></div>`;
+}
+const uncommittedDocs = (uuid, stage) => S.git.changes.filter(c => c.uuid === uuid && c.path.startsWith('ai/workspace/'));
+function reviewCard(r, i) {
+  const it = item(r.uuid), open = r.state === 'open', unc = uncommittedDocs(r.uuid, r.stage);
+  return `<div class="pcard"><strong>Approval:</strong> ${esc(r.stage)} for <span class="uuid">${r.uuid}</span> ${chip(r.state, r.state === 'approved' ? 's-done' : 's-await')}
+    ${r.lint && r.lint.length ? `<div class="small warnc">${r.lint.length} linter finding(s)</div>` : ''}
+    ${open && unc.length ? `<div class="small warnc">${unc.length} document change(s) for this work item are not committed.</div>` : ''}
+    <div class="macts">${open ? (unc.length ? `<button class="pa" data-act="doApprove" data-i="${i}" data-cf="1">Commit documents, then approve</button>` : '') + `<button class="${unc.length ? '' : 'pa'}" data-act="doApprove" data-i="${i}">Approve ${esc(r.stage)}${unc.length ? ' without commit' : ''}</button><button data-act="reviewLater" data-i="${i}">Not now</button>` : ''}</div>
+    <div class="small cstat">Runs <code>approve.py ${r.uuid} ${esc(r.stage)}</code>. The planner cannot approve.${it && it.docs[r.stage] && it.docs[r.stage].fields.status === 'proposed' ? ' Sets change_info.status to approved.' : ''}</div></div>`;
+}
+function ensureSession(uuid) {
+  const it = item(uuid);
+  if (!S.chat.sessions[uuid]) S.chat.sessions[uuid] = { kind: 'item', uuid, title: `${uuid} ${it.title}`, profile: 'planner', custom: {}, customPrompt: '', used: Date.now(), msgs: [] };
+  S.chat.session = uuid; S.chat.edit = null; S.chatOpen = true;
+}
+function plannerTurn(text) {
+  const k = S.chat.session, s = curSess();
+  s.msgs.push({ role: 'user', text }); s.used = Date.now(); renderChat();
+  setTimeout(() => {
+    const m = chatReply(text, s); s.msgs.push(m);
+    const key = Object.keys(S.chat.sessions).find(x => S.chat.sessions[x] === s) || k;
+    if (m.proposal) { S.doc = { kind: 'proposal', sess: key, i: s.msgs.length - 1 }; S.screen = 'documents'; }
+    render(); renderChat();
+  }, 600);
+}
+function reviewFor(uuid, stage) {
+  ensureSession(uuid); const it = item(uuid), s = curSess(), ev = STAGE(stage).evidence;
+  const lint = ev ? lintDoc(stage, it.docs[stage]) : [];
+  const text = ev ? `Review of the ${stage} document against ${TPL[stage].tpl}: ${lint.length ? lint.length + ' linter finding(s).' : 'no linter findings.'} The content matches the work item. I recommend approval. (simulated)`
+    : `The last run ended ${it.runs[0] ? it.runs[0].outcome : '—'} after ${it.runs[0] ? it.runs[0].iterations : 0} iteration(s). Review the diff in Git before accepting. (simulated)`;
+  s.msgs.push({ role: 'assistant', text, review: { uuid, stage, state: 'open', lint } }); s.used = Date.now();
+  if (ev) { S.doc = { kind: 'doc', uuid, stage }; S.screen = 'documents'; } else { S.selItem = uuid; S.screen = 'items'; }
+}
+function groupProposal(it, stage, g, change) {
+  const vals = clone(it.docs[stage].groups[g] || {}); const k = TPL[stage].groups[g][0];
+  vals[k] = change ? change(vals[k] || '') : (vals[k] || '') + ' (revised)';
+  return { id: hex8(), op: 'group', stage, uuid: it.uuid, state: 'pending', groups: { [g]: vals } };
 }
 function ctxUse(sess) {
   const p = profileOf(sess.profile), chars = sess.msgs.reduce((n, m) => n + (m.text || '').length + (m.think || '').length, 0) + ((p && p.prompt) || sess.customPrompt || '').length + 6000;
@@ -623,7 +880,24 @@ function ctxUse(sess) {
 }
 function drawerHtml() {
   const c = S.chat, sess = curSess(), tab = c.drawerTab;
-  const tabs = `<div class="row between"><div class="seg sm"><button data-act="dtab" data-t="profile" class="${tab === 'profile' ? 'on' : ''}">Profile</button><button data-act="dtab" data-t="chat" class="${tab === 'chat' ? 'on' : ''}">Chat</button></div><button class="b sm" data-act="drawer">Close</button></div>`;
+  const tabs = `<div class="row between"><div class="seg sm"><button data-act="dtab" data-t="profile" class="${tab === 'profile' ? 'on' : ''}">Profile</button><button data-act="dtab" data-t="model" class="${tab === 'model' ? 'on' : ''}">Model</button><button data-act="dtab" data-t="chat" class="${tab === 'chat' ? 'on' : ''}">Chat</button></div><button class="b sm" data-act="drawer">Close</button></div>`;
+  if (tab === 'model') {
+    const pv = prov(c.provider), u = ctxUse(sess), win = CTX[c.model] || 32768;
+    const src = { omlx: 'oMLX admin API (max_context_window)', mistral: 'ai/config.yaml context.model_context_windows', anthropic: 'ai/config.yaml context.model_context_windows' }[c.provider];
+    const roles = ['worker', 'reviewer'].filter(r => S.config[r].provider === c.provider && S.config[r].model === c.model);
+    const isLocal = c.provider === 'omlx', loaded = !!c.loaded[c.model];
+    return tabs + `<div class="kv small" style="grid-template-columns:110px minmax(0,1fr)">
+      <span class="muted">Provider</span><span>${esc(pv.name)} <span class="muted">(${esc(pv.kind)})</span></span>
+      <span class="muted">Endpoint</span><code>${esc(pv.url)}</code>
+      <span class="muted">API key</span><span>${esc(pv.key)}</span>
+      <span class="muted">Model</span><code>${esc(c.model)}</code>
+      <span class="muted">Context window</span><span>${win.toLocaleString('en')} tokens<br><span class="muted">source: ${esc(src)}</span></span>
+      <span class="muted">This session</span><span>${u.tok.toLocaleString('en')} tokens · ${u.pct}%</span>
+      ${isLocal ? `<span class="muted">Status</span><span>${loaded ? chip('loaded', 's-done') : chip('not loaded')}</span>` : ''}
+      <span class="muted">Engine roles</span><span>${roles.length ? roles.map(r => chip(r, 's-current')).join(' ') : '<span class="muted">none</span>'}</span></div>
+      ${isLocal ? `<div class="row"><button class="b sm" data-act="modelLoad" ${loaded ? 'disabled' : ''}>Load</button><button class="b sm" data-act="modelUnload" ${loaded ? '' : 'disabled'}>Unload</button></div>` : ''}
+      <div class="note">${isLocal ? 'Per-model settings (context window, thinking budget, reasoning parser) are edited in the oMLX admin pages at <code>http://127.0.0.1:8000/admin</code>.' : 'Model settings are managed by the provider.'}${roles.length ? ' This model is also bound to an engine role; unloading it affects runs.' : ''}</div>`;
+  }
   if (tab === 'chat') return tabs + `<div class="lbl">Tools (read-only)</div>
     <div class="tools">${Object.keys(c.tools).map(k => `<label class="chip"><input type="checkbox" data-in="chat.tools.${k}" ${c.tools[k] ? 'checked' : ''}> ${esc(k)}</label>`).join('')}</div>
     <div class="samp" style="margin-top:6px"><label>Max tool rounds</label><input type="number" min="1" max="100" data-in="chat.maxToolRounds" value="${c.maxToolRounds}"></div>
@@ -648,6 +922,12 @@ function drawerHtml() {
     <div class="note">${{ default: 'Uses the model or provider defaults.', model: 'Shipped with the governance model; read-only. Add a profile to customise a copy.', project: 'Blank fields use the model default. Save writes ai/chat/profiles.yaml.', custom: 'Applies to this session only.' }[mode]}${c.provider === 'mistral' ? ' Mistral field list not yet verified.' : ''}</div>
     ${mode === 'project' ? `<button class="b sm p" data-act="saveProfile" ${c.edit.dirty ? '' : 'disabled'} style="align-self:flex-start">Save</button>` : ''}`;
 }
+function statusStrip(sess) {
+  if (sess.kind === 'new') return `<label class="cstat">· path <select data-in="chat.sessions.${S.chat.session}.path">${Object.keys(MANIFEST.paths).map(k => `<option ${k === sess.path ? 'selected' : ''}>${k}</option>`).join('')}</select></label>`;
+  const it = sess.uuid && item(sess.uuid); if (!it) return '';
+  const cur = currentStage(it), [who, what] = nextAction(it);
+  return `<span class="cstat">· stage ${esc(cur || 'complete')} · next: ${who ? esc(who) + ': ' : ''}${esc(what)}</span>`;
+}
 function renderChat() {
   const c = S.chat, el = $('chat'), stack = S.layout === 'stack';
   document.body.classList.toggle('stack', stack);
@@ -669,7 +949,7 @@ function renderChat() {
     <div class="sess">${list}</div>
   </div>
   <div class="cmain">
-    <div class="cbar"><strong>${esc(sess.title)}</strong><span class="muted">· profile ${esc(sess.profile === '__custom__' ? 'Custom Parameters' : sess.profile)}</span>
+    <div class="cbar"><strong>${esc(sess.title)}</strong>${statusStrip(sess)}<span class="muted">· profile ${esc(sess.profile === '__custom__' ? 'Custom Parameters' : sess.profile)}</span>
       <span style="margin-left:auto"></span><button class="b sm" data-act="drawer">${c.drawer ? 'Hide settings' : 'Settings'}</button></div>
     ${c.drawer && !stack ? `<div class="drawer">${drawerHtml()}</div>` : ''}
     <div class="msgs" id="msgs">${sess.msgs.map(msgHtml).join('')}</div>
@@ -684,33 +964,56 @@ function renderChat() {
   ${c.drawer && stack ? `<div class="drawer">${drawerHtml()}</div>` : ''}`;
   const ms = $('msgs'); ms.scrollTop = ms.scrollHeight;
 }
-function chatReply(text) {
+function chatReply(text, s) {
+  s = s || curSess();
   const t = text.toLowerCase(), on = S.chat.tools, m = { role: 'assistant', tools: [], text: '' };
-  const draft = 'Retry each Modbus read up to three times with exponential backoff (0.5 s, 1 s, 2 s). Log every retry at WARNING and raise ModbusTimeoutError after the final attempt.';
-  if (S.chat.reasoning !== 'off') { m.think = 'Check the open work item and the task register before answering. (simulated reasoning)'; m.thinkS = 1 + Math.floor(Math.random() * 4); }
-  if (/\b(write|create|save|edit|delete|commit)\b/.test(t)) {
-    m.tools.push({ call: 'write_file(ai/workspace/…)', res: 'refused: chat tools are read-only', refused: true });
-    m.text = 'I cannot write files from the chat. Here is a draft you can insert into the open document:\n\n' + draft; m.insert = draft;
-  } else if (/status|stage|progress|work item/.test(t) && on.work_status) {
-    const sum = S.items.map(i => `${i.uuid}: ${currentStage(i) || 'complete'}`).join('\n');
+  if (S.chat.reasoning !== 'off') { m.think = 'Check the work item, its documents and the template before answering. (simulated reasoning)'; m.thinkS = 1 + Math.floor(Math.random() * 4); }
+  const it = s.uuid && item(s.uuid);
+  if (s.kind === 'new' && !s.msgs.some(x => x.proposal && x.proposal.state === 'pending')) {
+    const stage = MANIFEST.paths[s.path].detect, title = text.split(/[.\n]/)[0].slice(0, 60);
+    m.tools.push({ call: `read_text_file(ai/governance/software-engineering/templates/${TPL[stage].tpl}.md)`, res: 'template' });
+    m.text = `Here is a first draft of the ${stage} document. It is open above for review. The work item is created when you accept it.`;
+    m.proposal = Object.assign({ id: hex8(), op: 'create', stage, uuid: null, path: s.path, title, state: 'pending' }, sampleDoc(stage, null, text, stage === 'prompt' ? {} : { title }));
+  } else if (it && /\b(draft|write|propose|prepare|create)\b/.test(t)) {
+    const cur = currentStage(it);
+    if (cur && STAGE(cur).evidence && !it.docs[cur]) {
+      m.tools.push({ call: `read_text_file(ai/governance/software-engineering/templates/${TPL[cur].tpl}.md)`, res: 'template' });
+      m.text = `Here is a draft of the ${cur} document for ${it.uuid}. It is open above for review.`;
+      m.proposal = Object.assign({ id: hex8(), op: 'create', stage: cur, uuid: it.uuid, path: it.path, title: it.title, state: 'pending' }, sampleDoc(cur, it));
+    } else m.text = `The ${cur || 'last'} stage already has its document. Ask me to revise a group, or use “Ask planner to revise” on the document.`;
+  } else if (it && /\b(revise|improve|fix|change)\b/.test(t)) {
+    const stages = MANIFEST.paths[it.path].stages.filter(x => it.docs[x]);
+    const stage = stages.find(x => t.includes(x + ' document')) || (S.doc && S.doc.uuid === it.uuid && S.doc.stage) || stages[stages.length - 1];
+    if (stage) {
+      const g = Object.keys(TPL[stage].groups).find(x => t.includes(x)) || Object.keys(TPL[stage].groups)[0];
+      m.text = `Proposed revision of ${g} in the ${stage} document. It is open above.`;
+      m.proposal = groupProposal(it, stage, g);
+    } else m.text = 'There is no document to revise yet.';
+  } else if (/status|stage|progress|next/.test(t) && on.work_status) {
     m.tools.push({ call: 'work_status()', res: `${S.items.length} work items` });
-    m.text = 'Current stages:\n' + sum;
-  } else if (on.read_text_file) {
-    m.tools.push({ call: 'read_text_file(ai/task.md)', res: `${S.tasks.length} rows` });
-    m.text = '(simulated reply) The register has ' + S.tasks.filter(x => x.status === 'Active').length + ' active tasks. Suggested description for the open item:\n\n' + draft; m.insert = draft;
-  } else m.text = '(simulated reply, no tools enabled)\n\n' + draft, m.insert = draft;
+    m.text = it ? `${it.uuid} is at stage ${currentStage(it) || 'complete'}; next: ${nextAction(it).join(': ')}.` : 'Current stages:\n' + S.items.map(i => `${i.uuid}: ${currentStage(i) || 'complete'}`).join('\n');
+  } else if (s.kind === 'new') {
+    m.text = 'The proposal above is waiting for your decision. Accept it, edit it, or reject it with a reason.';
+  } else {
+    if (on.read_text_file) m.tools.push({ call: 'read_text_file(ai/task.md)', res: `${S.tasks.length} rows` });
+    m.text = '(simulated reply) Ask me to draft the next document, revise a group, or report the status.';
+  }
   const g = 40 + Math.floor(Math.random() * 120), tps = 30 + Math.floor(Math.random() * 15);
-  m.stat = `${ctxUse(curSess()).tok} prompt tok · ${g} gen tok · ${tps} tok/s · ${(g / tps + 0.4).toFixed(1)} s`;
+  m.stat = `${ctxUse(s).tok} prompt tok · ${g} gen tok · ${tps} tok/s · ${(g / tps + 0.4).toFixed(1)} s`;
   return m;
 }
 
 /* ---------- engine simulation ---------- */
+function runModels() {
+  const o = S.engine.override, f = role => o[role] || `${S.config[role].provider}:${S.config[role].model}`;
+  return { worker: f('worker'), reviewer: f('reviewer') };
+}
 function runScript(uuid, outcome) {
-  const w = S.config.worker, r = S.config.reviewer, L = [];
+  const M = runModels(), L = [];
   const add = (text, cls = '', extra = {}) => L.push(Object.assign({ text, cls }, extra));
   const gate = (it, name, res, note, cls) => add(`[gate] ${name.padEnd(8)} ${res}${note ? '  ' + note : ''}`, cls, { gate: { it, name, res } });
   add(`${clock()} engine start  mode=loop  task=ai/workspace/prompt/prompt-${uuid}-${item(uuid).name}.md`, 'dim');
-  add(`worker   = ${w.provider}:${w.model}`, 'dim'); add(`reviewer = ${r.provider}:${r.model}`, 'dim');
+  add(`worker   = ${M.worker}${S.engine.override.worker ? '  (override for this run)' : ''}`, 'dim'); add(`reviewer = ${M.reviewer}${S.engine.override.reviewer ? '  (override for this run)' : ''}`, 'dim');
   add('pre-run check: prompt approval matches committed content', 'ok');
   add('── iteration 1 ──', 'sep', { iter: 1 });
   add('[worker] read_text_file ai/state/task.md'); add('[worker] read_text_file src/solax/registers.py', '', { budget: 22 });
@@ -737,8 +1040,9 @@ function runScript(uuid, outcome) {
 }
 function startRun(uuid) {
   const it = item(uuid); if (!it) return;
+  if (isPaused(uuid)) { toast(`${uuid} is ${taskOf(uuid).status.toLowerCase()}: resume it in the task register first`); return; }
   const e = S.engine;
-  Object.assign(e, { status: 'running', uuid, iteration: 0, log: [], gates: [], budget: 5, blocked: null, queue: runScript(uuid, e.outcome) });
+  Object.assign(e, { status: 'running', uuid, iteration: 0, log: [], gates: [], budget: 5, blocked: null, viewRun: null, models: runModels(), runId: hex8(), queue: runScript(uuid, e.outcome) });
   it.loop = 'running'; touch(it); act(`Engine run started for prompt-${uuid}`);
   S.screen = 'engine'; render();
   e.timer = setInterval(tick, 320);
@@ -751,17 +1055,41 @@ function tick() {
   if (l.gate) e.gates.push(l.gate);
   if (l.budget) e.budget = l.budget;
   if (l.end) finishRun(l.end);
-  if (S.screen === 'engine' || S.screen === 'dashboard') renderMain();
+  if (['engine', 'dashboard', 'audits'].includes(S.screen)) renderMain();
   renderNav();
 }
+function startAuditRun(a) {
+  const e = S.engine, L = [], add = (text, cls = '', x = {}) => L.push(Object.assign({ text, cls }, x));
+  add(`${clock()} engine start  mode=loop  run_type=audit  target=${a.target}`, 'dim'); add(`worker   = ${a.auditor}  (auditor)`, 'dim');
+  add('── iteration 1 ──', 'sep', { iter: 1 }); add('[worker] read_text_file ai/state/audit-index.md'); add('[worker] read_text_file src/solax/registers.py', '', { budget: 30 });
+  add('[worker] write ai/state/audit-report.md', '', { budget: 44 }); add('[reviewer] check audit-report.md against audit-index.md'); add('[gate] reviewer SHIP', 'ok', { gate: { it: 1, name: 'reviewer', res: 'SHIP' } });
+  add(`${clock()} audit complete: archived to ai/workspace/audit/`, 'ok', { end: 'AUDIT' });
+  const u = a.target.startsWith('change-') ? a.target.slice(7) : null;
+  Object.assign(e, { status: 'running', uuid: u, runType: 'audit', audit: a.id, iteration: 0, log: [], gates: [], budget: 5, blocked: null, viewRun: null, models: { worker: a.auditor, reviewer: S.config.reviewer.provider + ':' + S.config.reviewer.model }, runId: hex8(), queue: L });
+  e.timer = setInterval(tick, 320);
+}
+function finishAudit() {
+  const e = S.engine, a = S.audits.find(x => x.id === e.audit);
+  clearInterval(e.timer); e.timer = null;
+  a.status = 'complete'; a.autonomy = 'hold';
+  a.findings = [{ id: 'M-01', sev: 'medium', origin: 'implementation', text: 'An error path is not covered by a test. (sample finding)', disp: null },
+    { id: 'L-01', sev: 'low', origin: 'plan', text: 'A document names a component that no longer exists. (sample finding)', disp: null }];
+  S.runs.unshift({ id: e.runId, uuid: e.uuid || 'project', when: Date.now(), outcome: 'AUDIT', iterations: e.iteration, worker: e.models.worker, reviewer: e.models.reviewer, log: e.log.slice(), gates: e.gates.slice() });
+  addChange(`ai/workspace/audit/${a.id}-report.md`, 'A', `+# Audit ${a.id}\n+Findings: ${fcount(a)}`, e.uuid);
+  addChange(`ai/workspace/audit/${a.id}-index.md`, 'A', '+- [x] item 1', e.uuid);
+  Object.assign(e, { status: 'idle', runType: 'loop', audit: null });
+  act(`Audit ${a.id} complete`); toast(`Audit ${a.id} complete: ${a.findings.length} finding(s) to triage`);
+}
 function finishRun(res) {
+  if (res === 'AUDIT') return finishAudit();
   const e = S.engine, it = item(e.uuid);
   clearInterval(e.timer); e.timer = null;
   touch(it); it.runs.unshift({ when: Date.now(), outcome: res, iterations: e.iteration });
+  S.runs.unshift({ id: e.runId, uuid: e.uuid, when: Date.now(), outcome: res, iterations: e.iteration, worker: e.models.worker, reviewer: e.models.reviewer, log: e.log.slice(), gates: e.gates.slice() });
   if (res === 'SHIP') {
     e.status = 'ship'; it.loop = 'ship';
-    addChange('src/solax/registers.py', 'M', '@@ def register_map(model):\n-    return REGISTERS\n+    return REGISTERS_BY_MODEL.get(model, REGISTERS_DEFAULT)');
-    addChange('tests/test_registers.py', 'A', '+def test_split_by_model():\n+    assert register_map("X1-Hybrid")');
+    addChange('src/solax/registers.py', 'M', '@@ def register_map(model):\n-    return REGISTERS\n+    return REGISTERS_BY_MODEL.get(model, REGISTERS_DEFAULT)', e.uuid);
+    addChange('tests/test_registers.py', 'A', '+def test_split_by_model():\n+    assert register_map("X1-Hybrid")', e.uuid);
     act(`SHIP for ${e.uuid}: accept awaits approval`);
   } else {
     e.status = 'blocked'; it.loop = 'blocked';
@@ -769,11 +1097,26 @@ function finishRun(res) {
     act(`BLOCKED for ${e.uuid}`); toast('Run BLOCKED. See ai/state/BLOCKED.md');
   }
 }
+function stopEngine() {
+  const e = S.engine; if (e.status !== 'running') return;
+  clearInterval(e.timer); e.timer = null; e.queue = [];
+  e.log.push({ text: `${clock()} stopped by operator; state kept in ai/state/`, cls: 'warn' });
+  e.status = 'stopped'; const it = item(e.uuid); if (it && e.runType !== 'audit') { it.loop = null; touch(it); }
+  if (e.runType === 'audit') { const a = S.audits.find(x => x.id === e.audit); if (a) a.status = 'stopped'; e.runType = 'loop'; e.audit = null; }
+  S.runs.unshift({ id: e.runId, uuid: e.uuid, when: Date.now(), outcome: 'STOPPED', iterations: e.iteration, worker: e.models.worker, reviewer: e.models.reviewer, log: e.log.slice(), gates: e.gates.slice() });
+  act(`Engine run for ${e.uuid} stopped`); toast('Run stopped (needs engine support; see note)');
+}
+function runDigest(src, it) {
+  const fails = src.gates.filter(g => !/PASS|SHIP/.test(g.res)).map(g => `iteration ${g.it} ${g.name} ${g.res}`);
+  const notes = src.log.filter(l => /REVISE|BLOCKED|refused|FAIL/.test(l.text)).map(l => l.text.trim()).slice(0, 6);
+  return `Run of prompt-${it.uuid}: ${fails.length ? fails.join('; ') : 'no failed gates'}.\n${notes.join('\n')}`;
+}
 function resetEngine() {
   const e = S.engine;
   if (e.timer) clearInterval(e.timer);
-  if (e.uuid && e.status === 'running') item(e.uuid).loop = null;
-  Object.assign(e, { status: 'idle', uuid: null, iteration: 0, log: [], gates: [], budget: 0, timer: null, blocked: null, queue: [] });
+  if (e.status === 'running' && e.runType !== 'audit' && item(e.uuid)) item(e.uuid).loop = null;
+  if (e.runType === 'audit') { const a = S.audits.find(x => x.id === e.audit); if (a) a.status = 'stopped'; }
+  Object.assign(e, { status: 'idle', uuid: null, iteration: 0, log: [], gates: [], budget: 0, timer: null, blocked: null, queue: [], runType: 'loop', audit: null });
   act('Engine state reset (orchestrator.py --mode reset)'); toast('orchestrator.py --mode reset');
 }
 
@@ -785,9 +1128,14 @@ const ACT = {
   chatToggle: () => { S.chatOpen = !S.chatOpen; renderChat(); },
   layout: d => { S.layout = d.l; renderChat(); },
   session: d => { S.chat.session = d.s; S.chat.edit = null; renderChat(); return false; },
-  newSession: () => { const k = 's' + hex8().slice(0, 6), n = Object.keys(S.chat.sessions).length + 1;
-    S.chat.sessions[k] = { title: `Session ${n}`, profile: 'planner', custom: {}, customPrompt: '', used: Date.now(), msgs: [] }; S.chat.session = k; S.chat.edit = null; renderChat(); return false; },
+  newSession: () => { const k = 's' + hex8().slice(0, 6), n = Object.keys(S.chat.sessions).length + 1; usePlannerDefault();
+    S.chat.sessions[k] = { kind: 'project', title: `Session ${n}`, profile: 'planner', custom: {}, customPrompt: '', used: Date.now(), msgs: [] }; S.chat.session = k; S.chat.edit = null; renderChat(); return false; },
   drawer: () => { S.chat.drawer = !S.chat.drawer; renderChat(); return false; },
+  modelLoad: () => { S.chat.loaded[S.chat.model] = true; toast(`oMLX: ${S.chat.model} loaded (simulated)`); renderChat(); return false; },
+  modelUnload: () => {
+    const m = S.chat.model, inRun = S.engine.status === 'running' && ['worker', 'reviewer'].some(r => S.config[r].model === m);
+    if (inRun) { toast('Not unloaded: the running engine uses this model'); return false; }
+    S.chat.loaded[m] = false; toast(`oMLX: ${m} unloaded (simulated)`); renderChat(); return false; },
   dtab: d => { S.chat.drawerTab = d.t; renderChat(); return false; },
   pickProfile: d => { curSess().profile = d.n; S.chat.edit = null; renderChat(); return false; },
   delProfile: d => { S.chat.profiles = S.chat.profiles.filter(p => p.name !== d.n);
@@ -807,112 +1155,259 @@ const ACT = {
   msgEdit: d => { const ms = curSess().msgs, t = ms[+d.i].text; ms.splice(+d.i); renderChat(); $('chatIn').value = t; $('chatIn').focus(); return false; },
   msgRegen: d => { const ms = curSess().msgs, i = +d.i; let u = i - 1; while (u >= 0 && ms[u].role !== 'user') u--;
     ms[i] = chatReply(u >= 0 ? ms[u].text : ''); renderChat(); return false; },
-  openRelated: d => { toast(`Opens ${d.path} in Authoring (defined in block 3)`); return false; },
-  newItem: () => modal(`<h2 style="margin-top:0">New work item</h2><div class="kv">
-      <label class="muted" for="niTitle">Title</label><input id="niTitle" placeholder="Short title">
-      <label class="muted" for="niPath">Path</label><select id="niPath">${Object.entries(MANIFEST.paths).map(([k, v]) => `<option value="${k}">${esc(k)} (${esc(v.stages.join(' → '))})</option>`).join('')}</select></div>
-      <div class="row" style="margin-top:14px;justify-content:flex-end"><button class="b" data-act="closeModal">Cancel</button><button class="b p" data-act="createItem">Create</button></div>`),
+  openRelated: d => { toast(`Opens ${d.path} in Documents (simulated)`); return false; },
+  newItem: () => { const k = 'n' + hex8().slice(0, 6); usePlannerDefault();
+    S.chat.sessions[k] = { kind: 'new', path: 'full', title: 'New work item', profile: 'planner', custom: {}, customPrompt: '', used: Date.now(),
+      msgs: [{ role: 'assistant', text: 'Describe the problem or the change you want. I will propose the first document from the template. The work item and its UUID are created when you accept it.' }] };
+    S.chat.session = k; S.chat.edit = null; S.chatOpen = true; renderChat(); setTimeout(() => { const n = $('chatIn'); if (n && n.focus) n.focus(); }, 0); return false; },
   closeModal: () => closeModal(),
-  createItem: () => {
-    const title = $('niTitle').value.trim(); if (!title) { toast('Enter a title'); return false; }
-    const path = $('niPath').value, uuid = hex8();
-    S.items.push({ uuid, name: slug(title), title, path, docs: {}, approvals: {}, loop: null, updated: Date.now(), runs: [], related: [] });
-    S.tasks.push({ id: uuid, text: title, status: 'Active' }); addChange('ai/task.md', 'M', `+| ${uuid} | ${title} | Active |`);
-    S.selItem = uuid; closeModal(); act(`Work item ${uuid} created (${path})`);
-    openAuthoring(uuid, MANIFEST.paths[path].detect);
+  approve: d => { reviewFor(d.uuid, d.stage); renderChat(); },
+  doApprove: d => {
+    const r = curSess().msgs[+d.i].review, it = item(r.uuid), doc = it.docs[r.stage];
+    if (doc && doc.fields.status === 'proposed') { doc.fields.status = 'approved'; addChange(evidencePath(it, r.stage), 'M', '-  status: proposed\n+  status: approved'); }
+    if (d.cf) { const unc = uncommittedDocs(r.uuid, r.stage); if (unc.length) doCommit(draftMsg(unc), unc, true); }
+    it.approvals[r.stage] = true; touch(it); r.state = 'approved';
+    S.git.log.unshift({ h: hash7(), m: `approve: ${r.uuid} ${r.stage}`, files: ['ai/approvals.yaml'], diff: `+  - uuid: ${r.uuid}\n+    stage: ${r.stage}\n+    blobs: {…}`, pushed: false, approval: true }); S.git.ahead++;
+    if (r.stage === 'accept') { S.tasks = S.tasks.filter(x => x.id !== r.uuid); addChange('ai/task.md', 'M', `-| ${r.uuid} | ${it.title} | Active |`); S.engine.status = 'idle'; }
+    curSess().msgs.push({ role: 'assistant', text: `Approved ${r.stage}. Next: ${nextAction(it).join(': ') || 'complete'}.` });
+    act(`Approved ${r.stage} for ${r.uuid}`); toast(`approve.py ${r.uuid} ${r.stage}: recorded and committed`); renderChat();
   },
-  approve: d => {
-    const it = item(d.uuid); it.approvals[d.stage] = true; touch(it);
-    S.git.log.unshift({ h: hash7(), m: `chore(approve): ${d.uuid} ${d.stage}` }); S.git.ahead++;
-    if (d.stage === 'accept') { const t = S.tasks.find(x => x.id === d.uuid); if (t) t.status = 'Done'; addChange('ai/task.md', 'M', `-| ${d.uuid} | ${it.title} | Active |\n+| ${d.uuid} | ${it.title} | Done |`); S.engine.status = 'idle'; }
-    act(`Approved ${d.stage} for ${d.uuid}`); toast(`approve.py ${d.uuid} ${d.stage}: recorded and committed`);
+  reviewLater: d => { curSess().msgs[+d.i].review.state = 'deferred'; renderChat(); return false; },
+  author: d => { const it = item(d.uuid); ensureSession(d.uuid);
+    if (it.docs[d.stage]) { S.doc = { kind: 'doc', uuid: d.uuid, stage: d.stage }; S.screen = 'documents'; renderChat(); return; }
+    plannerTurn(`Draft the ${d.stage} document.`); },
+  askRevise: d => { ensureSession(d.uuid); plannerTurn(`Revise ${d.g} in the ${d.stage} document.`); },
+  openDoc: d => { S.doc = { kind: 'doc', uuid: d.uuid, stage: d.stage }; S.docEdit = null; },
+  docClose: () => { S.doc = null; S.docEdit = null; },
+  docEditStart: () => { S.docEdit = { uuid: S.doc.uuid, stage: S.doc.stage, doc: clone(item(S.doc.uuid).docs[S.doc.stage]), lint: null }; },
+  docEditCancel: () => { S.docEdit = null; },
+  docEditSave: () => {
+    const e = S.docEdit, it = item(e.uuid); e.lint = lintDoc(e.stage, e.doc);
+    if (e.lint.some(f => f.l === 'ERROR')) { toast('Linter errors: not saved'); return; }
+    it.docs[e.stage] = clone(e.doc); touch(it);
+    if (it.approvals[e.stage]) { it.approvals[e.stage] = false; toast('Document changed: its approval was reset'); }
+    addChange(evidencePath(it, e.stage), 'M', yamlOf(e.stage, e.doc, it.uuid, it).split('\n').map(l => '+' + l).join('\n'));
+    act(`Edited ${evidencePath(it, e.stage)} directly`); S.docEdit = null;
   },
-  author: d => openAuthoring(d.uuid, d.stage),
+  showProp: d => { S.doc = { kind: 'proposal', sess: S.chat.session, i: +d.i }; S.screen = 'documents';
+    if (d.reject) setTimeout(() => { const n = $('rejReason'); if (n && n.focus) n.focus(); }, 0); },
+  cardAccept: d => { S.doc = { kind: 'proposal', sess: S.chat.session, i: +d.i }; S.screen = 'documents'; ACT.propAccept(); },
+  propEdit: () => { const p = propOf(S.doc); p.editing = !p.editing; },
+  propAccept: () => {
+    const p = propOf(S.doc), sKey = S.doc.sess; let it = p.uuid && item(p.uuid);
+    const doc = p.op === 'create' ? { fields: p.fields, groups: p.groups } : { fields: it.docs[p.stage].fields, groups: Object.assign({}, it.docs[p.stage].groups, p.groups) };
+    p.lint = lintDoc(p.stage, doc);
+    if (p.lint.some(f => f.l === 'ERROR')) { toast('Linter errors: not written'); renderChat(); return; }
+    if (!it) {
+      const uuid = hex8(), title = p.fields.title || p.title;
+      it = { uuid, name: slug(title), title, path: p.path, docs: {}, approvals: {}, loop: null, updated: Date.now(), runs: [], related: [] };
+      const s = S.chat.sessions[sKey], tr = s.fromTask && S.tasks.find(x => x === s.fromTask);
+      S.items.push(it);
+      if (tr) { tr.id = uuid; tr.status = 'Active'; addChange('ai/task.md', 'M', `-| — | ${tr.text} |\n+| ${uuid} | ${tr.text} | Active |`); }
+      else { S.tasks.push({ id: uuid, text: title, status: 'Active' }); addChange('ai/task.md', 'M', `+| ${uuid} | ${title} | Active |`); } delete S.chat.sessions[sKey]; Object.assign(s, { kind: 'item', uuid, title: `${uuid} ${title}` }); S.chat.sessions[uuid] = s;
+      if (s.fromFinding) { const a = S.audits.find(x => x.id === s.fromFinding.audit), f = a && a.findings.find(x => x.id === s.fromFinding.f); if (f) f.ref = uuid; }
+      if (S.chat.session === sKey) S.chat.session = uuid; p.uuid = uuid; S.selItem = uuid; act(`Work item ${uuid} created in the planner session`);
+    }
+    const existed = !!it.docs[p.stage];
+    it.docs[p.stage] = clone(doc); touch(it);
+    if (it.approvals[p.stage]) { it.approvals[p.stage] = false; toast('Document changed: its approval was reset'); }
+    addChange(evidencePath(it, p.stage), existed ? 'M' : 'A', yamlOf(p.stage, doc, it.uuid, it).split('\n').map(l => '+' + l).join('\n'));
+    p.state = 'accepted'; p.editing = false;
+    S.chat.sessions[it.uuid].msgs.push({ role: 'assistant', text: `Written: ${evidencePath(it, p.stage)}.${p.lint.length ? ' Linter warnings: ' + p.lint.length + '.' : ''} Next: ${nextAction(it).join(': ')}.` });
+    S.doc = { kind: 'doc', uuid: it.uuid, stage: p.stage }; act(`Accepted proposal: ${p.stage} for ${it.uuid}`); renderChat();
+  },
+  propReject: () => {
+    const p = propOf(S.doc), key = S.doc.sess, s = S.chat.sessions[key], n = $('rejReason'), reason = (n && n.value && n.value.trim()) || 'no reason given';
+    p.state = 'rejected'; s.msgs.push({ role: 'user', text: `Rejected: ${reason}` });
+    s.msgs.push({ role: 'assistant', text: `Revised proposal, taking “${reason}” into account. (simulated)`, proposal: Object.assign(clone(p), { id: hex8(), state: 'pending', lint: null, editing: false }) });
+    S.doc = { kind: 'proposal', sess: key, i: s.msgs.length - 1 }; renderChat();
+  },
   runFor: d => { S.screen = 'engine'; render(); const s = $('runTask'); if (s) s.value = d.uuid; return false; },
   startRun: () => { const v = $('runTask').value; if (v) startRun(v); return false; },
   resetEngine: () => resetEngine(),
+  stopEngine: () => stopEngine(),
+  logFilter: d => { S.engine.filter = d.f; },
+  viewRun: d => { S.engine.viewRun = d.id || null; },
+  askRun: () => {
+    const e = S.engine, view = e.viewRun && S.runs.find(r => r.id === e.viewRun), src = view || e, it = item(view ? view.uuid : e.uuid);
+    ensureSession(it.uuid); const s = curSess(), live = !view && e.status === 'running';
+    s.msgs.push({ role: 'user', text: 'Explain this run.\n\n' + runDigest(src, it) }); s.used = Date.now(); renderChat();
+    setTimeout(() => {
+      const blocked = /BLOCKED|refused/.test(runDigest(src, it));
+      const m = { role: 'assistant', tools: [{ call: 'read_text_file(ai/state/review-feedback.txt)', res: '1 file' }],
+        text: live ? 'The reviewer asked for a fix: the new test fails for the X1-Hybrid model. The run is still going; the worker addresses review feedback in the next iteration, so no action is needed yet. (simulated)'
+          : blocked ? 'The worker tried to write src/solax/models/x1.py, which is outside the task’s write scope, and hit the error threshold. The prompt’s deliverables need that file. (simulated)'
+          : 'Iteration 1 failed pytest for the X1-Hybrid model; the reviewer asked for a fix and iteration 2 passed. A test for each inverter model in the prompt would avoid the extra iteration. (simulated)' };
+      if (!live && blocked && it.docs.prompt && it.loop === 'blocked') m.proposal = groupProposal(it, 'prompt', 'deliverable', v => v.includes('x1.py') ? v : v + ', src/solax/models/x1.py');
+      s.msgs.push(m); if (m.proposal) { S.doc = { kind: 'proposal', sess: it.uuid, i: s.msgs.length - 1 }; S.screen = 'documents'; }
+      render(); renderChat();
+    }, 600);
+  },
   returnTo: d => {
     const it = item(d.uuid), back = LOOP_STAGE.on_blocked;
     it.loop = null; it.approvals[back] = false; touch(it); S.engine.status = 'idle'; S.engine.blocked = null;
-    act(`${d.uuid} returned to stage ${back}`);
-    openAuthoring(d.uuid, back, 'Revise the deliverables: the worker needs src/solax/models/x1.py in its write scope.');
+    act(`${d.uuid} returned to stage ${back}`); ensureSession(d.uuid); const s = curSess();
+    s.msgs.push({ role: 'assistant', text: 'The run was blocked: the worker needed src/solax/models/x1.py, which is outside the write scope. I propose adding it to the deliverables.',
+      proposal: groupProposal(it, back, 'deliverable', v => v + ', src/solax/models/x1.py') });
+    S.doc = { kind: 'proposal', sess: d.uuid, i: s.msgs.length - 1 }; S.screen = 'documents'; renderChat();
   },
-  newDraft: () => {
-    const tpl = $('newTpl').value, uuid = $('newUuid').value, t = TEMPLATES.find(x => x.id === tpl);
-    if (t.stage) { if (!uuid) { toast(`${t.label} needs a work item`); return false; } openAuthoring(uuid, t.stage); return; }
-    S.draft = { tpl, uuid: uuid || null, stage: null, mode: 'form', title: '', status: '', body: '', deliverables: '', md: null, mdEdited: false, lint: null, tmp: hex8() };
-  },
-  mode: d => {
-    const x = S.draft;
-    if (d.m === 'md' && x.mode !== 'md') { x.md = buildMd(x); x.mdEdited = false; }
-    if (d.m === 'form' && x.mode === 'md' && x.mdEdited) {
-      const ti = x.md.match(/^\s*title:\s*(.+)$/m), st = x.md.match(/^\s*status:\s*(.+)$/m);
-      if (ti) x.title = ti[1].trim(); if (st) x.status = st[1].trim();
-      toast('Title and status read from the YAML block');
-    }
-    x.mode = d.m;
-  },
-  lint: () => {
-    const x = S.draft, f = [], ev = x.stage && STAGE(x.stage).evidence, md = x.mode === 'md' ? x.md : buildMd(x);
-    if (!x.title.trim()) f.push({ l: 'ERROR', m: 'title is empty' });
-    if (ev && ev.status_field && !ev.complete_statuses.includes(x.status)) f.push({ l: 'WARNING', m: `${ev.status_field} is "${x.status}": the stage stays incomplete` });
-    if (!/## Version History/.test(md)) f.push({ l: 'ERROR', m: 'missing section: Version History' });
-    if (!/Copyright \(c\)/.test(md)) f.push({ l: 'ERROR', m: 'missing copyright line' });
-    x.lint = f;
-  },
-  save: () => {
-    ACT.lint(); const x = S.draft;
-    if (x.lint.some(f => f.l === 'ERROR')) { toast('Linter errors: not saved'); return; }
-    const it = x.uuid && item(x.uuid), p = draftPath(x);
-    addChange(p, it && it.docs[x.stage] ? 'M' : 'A', (x.mode === 'md' ? x.md : buildMd(x)).split('\n').slice(0, 14).map(l => '+' + l).join('\n'));
-    if (it && x.stage) {
-      touch(it); it.docs[x.stage] = { title: x.title, status: x.status, body: x.body, deliverables: x.deliverables };
-      if (STAGE(x.stage).approval && it.approvals[x.stage]) { it.approvals[x.stage] = false; toast('Document changed: its approval was reset'); }
-      S.selItem = it.uuid; S.screen = 'items';
-    }
-    act(`Saved ${p}`); S.draft = null;
-  },
-  closeDraft: () => { S.draft = null; },
-  addTask: () => { const v = $('newTask').value.trim(); if (!v) return false; S.tasks.push({ id: '—', text: v, status: 'Active' }); addChange('ai/task.md', 'M', `+| — | ${v} | Active |`); },
-  selAudit: d => { S.selAudit = d.id; if (d.go) S.screen = d.go; },
-  startAudit: () => {
-    const a = { id: 'audit-' + hex8(), cls: 'ad-hoc', target: $('audTarget').value, status: 'running', auditor: $('audBy').value, findings: null, autonomy: '—' };
-    S.audits.unshift(a); act(`Ad-hoc audit ${a.id} started`);
-    setTimeout(() => {
-      a.status = 'complete'; a.findings = { H: 0, M: Math.round(Math.random()), L: 1 + Math.floor(Math.random() * 3) };
-      a.autonomy = a.findings.M ? 'hold' : 'recommend promotion (human confirms)';
-      addChange(`ai/workspace/audit/${a.id}-report.md`, 'A', `+# Audit ${a.id}\n+Findings: H ${a.findings.H} · M ${a.findings.M} · L ${a.findings.L}`);
-      act(`Audit ${a.id} complete`); toast(`Audit ${a.id} complete`); render();
-    }, 2500);
-  },
-  gitSel: d => { S.git.sel = d.path; },
-  commit: () => {
-    const g = S.git, sel = g.changes.filter(c => c.on);
-    if (!g.msg.trim()) { toast('Enter a commit message'); return false; }
-    g.log.unshift({ h: hash7(), m: g.msg.trim() }); g.ahead++;
-    g.changes = g.changes.filter(c => !c.on); act(`Committed ${sel.length} file(s): ${g.msg.trim()}`); g.msg = '';
-  },
-  push: () => { const n = S.git.ahead; S.git.ahead = 0; act(`Pushed ${n} commit(s) to origin/${S.git.branch}`); toast(`Pushed ${n} commit(s) to origin/${S.git.branch}`); },
-  tab: d => { S.settingsTab = d.t; },
-  addPath: () => { const v = $('newPath').value.trim(); if (!v) return false; S.config.readable.push(v); cfgChanged(); },
-  rmPath: d => { S.config.readable.splice(+d.i, 1); cfgChanged(); },
-  releaseCheck: () => { S.config.release = { latest: 'v0.3.1', cmd: 'curl -fsSL https://raw.githubusercontent.com/William12556/AI-Governance-and-Orchestration/main/bin/bootstrap.sh | bash -s -- .' }; },
-  copy: d => { try { navigator.clipboard.writeText(d.text).then(() => toast('Copied'), () => toast('Copy refused by the browser')); } catch (_) { toast('Copy refused by the browser'); } return false; },
-  chatSend: () => {
-    const el = $('chatIn'), v = el.value.trim(); if (!v) return false;
-    const s = curSess();
-    s.msgs.push({ role: 'user', text: v }); s.used = Date.now(); renderChat();
-    setTimeout(() => { s.msgs.push(chatReply(v)); renderChat(); renderNav(); if (S.screen === 'items') renderMain(); }, 600);
+  addTask: () => { const v = $('newTask').value.trim(); if (!v) return false; const k = TR().initial; S.tasks.push({ id: '—', text: v, status: k }); addChange('ai/task.md', 'M', `+| — | ${v} | ${k} | |`); },
+  taskAct: d => {
+    const t = S.tasks[+d.i], a = d.a;
+    if (a === 'start') return ACT.taskStart(d);
+    if (a === 'plan' || a === 'resume') { const to = a === 'plan' ? 'Planned' : (t.id !== '—' && item(t.id) ? TR().linked : t.prev || TR().initial);
+      t.status = to; t.note = ''; addChange('ai/task.md', 'M', `+| ${t.id} | ${t.text} | ${to} |`); act(`Task “${t.text}” → ${to}`); return; }
+    modal(`<h2 style="margin-top:0">${{ defer: 'Defer', park: 'Park', drop: 'Drop' }[a]}: ${esc(t.text)}</h2>
+      <div class="kv"><label class="muted" for="trReason">Reason</label><input id="trReason" placeholder="${a === 'drop' ? 'Why this is no longer needed' : 'e.g. post-release, waiting for firmware'}"></div>
+      ${a !== 'drop' && t.id !== '—' && item(t.id) ? '<div class="note">The work item is paused: engine runs are blocked; documents can still be written and approved.</div>' : ''}
+      ${a === 'drop' ? '<div class="note">The row is removed. Git history keeps it.</div>' : ''}
+      <div class="row" style="margin-top:14px;justify-content:flex-end"><button class="b" data-act="closeModal">Cancel</button><button class="b p" data-act="taskActDo" data-i="${d.i}" data-a="${a}">${{ defer: 'Defer', park: 'Park', drop: 'Drop' }[a]}</button></div>`);
     return false;
   },
-  insert: d => {
-    const m = curSess().msgs[+d.i];
-    if (!S.draft) { toast('Open a document in Authoring first'); return false; }
-    if (S.draft.mode === 'md') { S.draft.md += '\n' + m.insert + '\n'; S.draft.mdEdited = true; }
-    else S.draft.body = (S.draft.body ? S.draft.body + '\n\n' : '') + m.insert;
-    S.screen = 'authoring'; toast('Inserted into the open document');
-  }
+  taskActDo: d => {
+    const t = S.tasks[+d.i], r = $('trReason').value.trim(); if (!r) { toast('Give a reason'); return false; }
+    closeModal();
+    if (d.a === 'drop') { S.tasks.splice(+d.i, 1); addChange('ai/task.md', 'M', `-| ${t.id} | ${t.text} | ${t.status} |`); act(`Task “${t.text}” dropped: ${r}`); return; }
+    t.prev = t.status; t.status = d.a === 'defer' ? 'Deferred' : 'Parked'; t.note = r;
+    addChange('ai/task.md', 'M', `+| ${t.id} | ${t.text} | ${t.status} — ${r} |`); act(`Task “${t.text}” → ${t.status}`);
+  },
+  taskStart: d => {
+    const t = S.tasks[+d.i]; ACT.newItem(); const s = curSess(); s.fromTask = t; s.title = 'New work item: ' + t.text.slice(0, 40);
+    plannerTurn(t.text); return false;
+  },
+  taskAsk: () => {
+    const v = $('newTask').value.trim(); if (!v) return false;
+    S.chat.session = 'project'; S.chatOpen = true; const s = curSess();
+    s.msgs.push({ role: 'user', text: `Word a task register entry for: ${v}` }); s.used = Date.now(); renderChat();
+    const text = v.charAt(0).toUpperCase() + v.slice(1).replace(/\.$/, '');
+    setTimeout(() => { s.msgs.push({ role: 'assistant', text: 'Proposed task register entry. (simulated)', task: { text, status: TR().initial, state: 'pending' } }); renderChat(); }, 600);
+    return false;
+  },
+  taskAccept: d => { const t = curSess().msgs[+d.i].task; S.tasks.push({ id: '—', text: t.text, status: t.status, note: t.note || '', refs: t.finding ? t.finding.audit : '', prev: TR().initial }); addChange('ai/task.md', 'M', `+| — | ${t.text} | ${t.status} |`); t.state = 'accepted';
+    if (t.finding) { const a = S.audits.find(x => x.id === t.finding.audit), f = a && a.findings.find(x => x.id === t.finding.f); if (f) { f.disp = 'task'; addChange(`ai/workspace/audit/${a.id}-report.md`, 'M', `+${f.id} disposition: task register`); } }
+    renderChat(); },
+  taskReject: d => { const t = curSess().msgs[+d.i].task; t.state = 'rejected';
+    if (t.finding) { const a = S.audits.find(x => x.id === t.finding.audit), f = a && a.findings.find(x => x.id === t.finding.f); if (f && f.disp === 'task (proposed)') f.disp = null; }
+    renderChat(); },
+  selAudit: d => { S.selAudit = d.id; if (d.go) S.screen = d.go; },
+  startAudit: () => {
+    if (S.engine.status === 'running') { toast('The engine is busy'); return false; }
+    const a = { id: 'audit-' + hex8(), cls: 'ad-hoc', target: $('audTarget').value, status: 'running', auditor: $('audBy').value, findings: null, autonomy: null };
+    S.audits.unshift(a); S.selAudit = a.id; act(`Ad-hoc audit ${a.id} started`); startAuditRun(a);
+  },
+  dispIssue: d => {
+    const a = S.audits.find(x => x.id === S.selAudit), f = a.findings[+d.i];
+    ACT.newItem(); const s = curSess(); s.fromFinding = { audit: a.id, f: f.id }; s.title = `New work item from ${a.id} ${f.id}`;
+    f.disp = 'issue'; addChange(`ai/workspace/audit/${a.id}-report.md`, 'M', `+${f.id} disposition: issue`);
+    plannerTurn(`Audit ${a.id} finding ${f.id} (${f.sev}): ${f.text}`); return false;
+  },
+  dispTask: d => {
+    const a = S.audits.find(x => x.id === S.selAudit), f = a.findings[+d.i];
+    S.chat.session = 'project'; S.chatOpen = true; const s = curSess(); f.disp = 'task (proposed)';
+    s.msgs.push({ role: 'user', text: `Word a task register entry for audit ${a.id} finding ${f.id}: ${f.text}` }); s.used = Date.now(); renderChat();
+    setTimeout(() => { s.msgs.push({ role: 'assistant', text: 'Proposed task register entry. (simulated)', task: { text: `${a.id} ${f.id}: ${f.text.replace(/\.$/, '')}`, status: 'Deferred', note: 'low audit finding (P02.11)', state: 'pending', finding: { audit: a.id, f: f.id } } }); render(); renderChat(); }, 600);
+  },
+  dispNone: d => {
+    const a = S.audits.find(x => x.id === S.selAudit), f = a.findings[+d.i], n = $(`reason-${d.i}`), r = n && n.value && n.value.trim();
+    if (!r) { toast('Give a reason for no action'); return false; }
+    f.disp = 'none'; f.reason = r; addChange(`ai/workspace/audit/${a.id}-report.md`, 'M', `+${f.id} disposition: no action (${r})`);
+  },
+  closeAudit: () => {
+    const a = S.audits.find(x => x.id === S.selAudit); if (openFindings(a).length) return false;
+    a.status = 'closed'; addChange(`ai/workspace/audit/closed/${a.id}-report.md`, 'R', `rename ai/workspace/audit/${a.id}-report.md → closed/`);
+    act(`Audit ${a.id} closed`); toast(`Audit ${a.id} closed`);
+  },
+  askAudit: () => {
+    const a = S.audits.find(x => x.id === S.selAudit), u = a.target.startsWith('change-') && item(a.target.slice(7)) ? a.target.slice(7) : null;
+    if (u) ensureSession(u); else { S.chat.session = 'project'; S.chatOpen = true; }
+    const s = curSess(); s.msgs.push({ role: 'user', text: `Assess audit ${a.id} and suggest a disposition for each open finding.` }); s.used = Date.now(); renderChat();
+    setTimeout(() => {
+      const sug = openFindings(a).map(f => ({ f: f.id, d: f.sev === 'low' && f.origin !== 'implementation' ? 'task' : f.sev === 'low' ? 'none' : 'issue', r: f.sev === 'low' ? 'Cosmetic; no behaviour change.' : '' }));
+      s.msgs.push({ role: 'assistant', tools: [{ call: `read_text_file(ai/workspace/audit/${a.id}-report.md)`, res: '1 file' }],
+        text: `${a.findings.length} finding(s); ${openFindings(a).length} without disposition. Medium findings change behaviour and need a work item; low findings are candidates for the task register or no action. (simulated)`,
+        dispo: { audit: a.id, sug, state: sug.length ? 'pending' : 'applied' } }); renderChat();
+    }, 600);
+    return false;
+  },
+  dispoApply: d => {
+    const m = curSess().msgs[+d.i], a = S.audits.find(x => x.id === m.dispo.audit);
+    m.dispo.sug.forEach(sg => { const f = a.findings.find(x => x.id === sg.f); if (!f || (f.disp && f.disp !== 'task (proposed)')) return;
+      if (sg.d === 'none') { f.disp = 'none'; f.reason = sg.r; }
+      else if (sg.d === 'task') { f.disp = 'task'; S.tasks.push({ id: '—', text: `${a.id} ${f.id}: ${f.text.replace(/\.$/, '')}`, status: 'Deferred', note: 'low audit finding (P02.11)', refs: a.id, prev: TR().initial }); addChange('ai/task.md', 'M', `+| — | ${a.id} ${f.id} | Deferred |`); }
+      else { f.disp = 'issue'; } });
+    addChange(`ai/workspace/audit/${a.id}-report.md`, 'M', '+dispositions recorded');
+    m.dispo.state = 'applied'; S.selAudit = a.id; S.screen = 'audits'; toast('Dispositions applied. Issues still need their work items: use “Create issue with planner” if not started.'); renderChat();
+  },
+  dispoReject: d => { curSess().msgs[+d.i].dispo.state = 'rejected'; renderChat(); return false; },
+  filterStage: d => { S.itemFilter = d.st; S.screen = 'items'; },
+  dashProp: d => { S.chat.session = d.s; S.chatOpen = true; S.doc = { kind: 'proposal', sess: d.s, i: +d.i }; S.screen = 'documents'; renderChat(); },
+  dashReview: d => { S.chat.session = d.s; S.chatOpen = true; if (STAGE(d.stage).evidence) { S.doc = { kind: 'doc', uuid: d.uuid, stage: d.stage }; S.screen = 'documents'; } else { S.selItem = d.uuid; S.screen = 'items'; } renderChat(); },
+  summarise: () => {
+    S.chat.session = 'project'; S.chatOpen = true; const s = curSess(), w = waiting();
+    const byStage = [...MANIFEST.stages.map(x => x.id), null].map(st => `${st || 'complete'}: ${S.items.filter(i => currentStage(i) === st).length}`).join(' · ');
+    s.msgs.push({ role: 'assistant', text: `Project summary (from the stage report; no model call)\n\nWork items: ${S.items.length} · ${byStage}\nWaiting for you: ${w.length}\nEngine: ${S.engine.status}${S.engine.uuid ? ' (' + S.engine.uuid + ')' : ''}\nGit: ${S.git.changes.length} uncommitted, ${S.git.ahead} not pushed\n\nAsk me about any of these for an assessment.` });
+    s.used = Date.now(); renderChat(); return false;
+  },
+  gitSel: d => { S.git.sel = d.path; S.git.selCommit = null; },
+  gitCommit: d => { S.git.selCommit = d.h; },
+  commit: () => {
+    const g = S.git, sel = g.changes.filter(c => c.on);
+    if (!g.msg.trim()) { toast('Enter a commit message, or have the planner draft one'); return false; }
+    doCommit(g.msg, sel, g.byPlanner); g.msg = ''; g.byPlanner = false;
+  },
+  draftCommit: () => {
+    const files = S.git.changes.filter(c => c.on); if (!files.length) return false;
+    const us = [...new Set(files.map(f => f.uuid).filter(Boolean))];
+    if (us.length === 1 && item(us[0])) ensureSession(us[0]); else { S.chat.session = 'project'; S.chatOpen = true; }
+    const s = curSess(); s.msgs.push({ role: 'user', text: `Draft a commit message for ${files.length} selected file(s).` }); s.used = Date.now(); renderChat();
+    setTimeout(() => { s.msgs.push({ role: 'assistant', text: 'Proposed commit message (Conventional Commits). (simulated)', tools: [{ call: 'git_diff_unstaged()', res: `${files.length} file(s)` }],
+      commit: { msg: draftMsg(files), files: files.map(f => f.path), state: 'pending' } }); renderChat(); }, 600);
+    return false;
+  },
+  commitAccept: d => {
+    const c = curSess().msgs[+d.i].commit, files = S.git.changes.filter(x => c.files.includes(x.path));
+    if (!files.length) { toast('These changes are no longer pending'); c.state = 'rejected'; renderChat(); return false; }
+    doCommit(c.msg, files, true); c.state = 'committed'; toast('Committed'); renderChat();
+  },
+  commitEdit: d => { const c = curSess().msgs[+d.i].commit; S.git.msg = c.msg; S.git.byPlanner = true; c.state = 'edited';
+    S.git.changes.forEach(x => { x.on = c.files.includes(x.path); }); S.screen = 'git'; renderChat(); },
+  commitReject: d => { curSess().msgs[+d.i].commit.state = 'rejected'; renderChat(); return false; },
+  fetch: () => { S.git.remote.fetched = true; toast(`Fetched: ${S.git.remote.behind} new commit(s) on origin/${S.git.branch}`); },
+  push: () => {
+    const g = S.git;
+    if (g.remote.behind) { g.remote.fetched = true; g.pushError = `Push rejected: origin/${g.branch} has ${g.remote.behind} commit(s) you do not have (non-fast-forward).`; return; }
+    const n = g.ahead; g.ahead = 0; g.pushError = null; g.log.forEach(c => { c.pushed = true; });
+    act(`Pushed ${n} commit(s) to origin/${g.branch}`); toast(`Pushed ${n} commit(s) to origin/${g.branch}`);
+  },
+  pull: () => {
+    const g = S.git;
+    if (g.simConflict && g.ahead) { g.rebase = { files: ['ai/task.md'] }; g.pushError = null; act('Rebase stopped on a conflict'); return; }
+    ACT.continueRebase();
+  },
+  continueRebase: () => {
+    const g = S.git; g.rebase = null; g.pushError = null;
+    if (g.remote.behind) { g.log.splice(g.ahead, 0, Object.assign({}, g.remote.commit, { pushed: true, remote: true })); g.remote.behind = 0; }
+    act('Rebased onto origin/' + g.branch); ACT.push();
+  },
+  abortRebase: () => { S.git.rebase = null; S.git.pushError = `Push rejected: origin/${S.git.branch} has newer commits.`; toast('Rebase aborted'); },
+  tab: d => { S.settingsTab = d.t; },
+  addPath: () => { const v = $('newPath').value.trim(); if (!v) return false; S.cfgDraft.readable.push(v); S.cfgErrors = []; },
+  rmPath: d => { S.cfgDraft.readable.splice(+d.i, 1); S.cfgErrors = []; },
+  cfgSave: () => {
+    const e = cfgValidate(S.cfgDraft); S.cfgErrors = e; if (e.length) { toast('Settings not saved: see the errors'); return; }
+    const rel = S.config.release; S.config = Object.assign(clone(S.cfgDraft), { release: rel }); S.cfgDraft = null; cfgChanged(); toast('ai/config.yaml saved');
+  },
+  cfgDiscard: () => { S.cfgDraft = null; S.cfgErrors = []; },
+  archiveSess: d => { const s = S.chat.sessions[d.s]; if (!s) return;
+    addChange(`ai/workspace/trace/session-${d.s}.md`, 'A', `+# Planner session ${s.title}\n+${s.msgs.length} messages`, s.uuid);
+    delete S.chat.sessions[d.s]; if (S.chat.session === d.s) S.chat.session = 'project'; act(`Session ${d.s} archived to ai/workspace/trace/`); renderChat(); },
+  archiveAll: () => { const ks = Object.entries(S.chat.sessions).filter(([, s]) => s.uuid && item(s.uuid) && !currentStage(item(s.uuid))).map(([k]) => k);
+    if (!ks.length) { toast('No sessions of completed work items'); return false; } ks.forEach(k => ACT.archiveSess({ s: k })); toast(`${ks.length} session(s) archived`); },
+  releaseCheck: () => { S.config.release = { latest: 'v0.3.1', cmd: 'curl -fsSL https://raw.githubusercontent.com/William12556/AI-Governance-and-Orchestration/main/bin/bootstrap.sh | bash -s -- .' }; },
+  copy: d => { try { navigator.clipboard.writeText(d.text).then(() => toast('Copied'), () => toast('Copy refused by the browser')); } catch (_) { toast('Copy refused by the browser'); } return false; },
+  chatSend: () => { const el = $('chatIn'), v = el.value.trim(); if (!v) return false; el.value = ''; plannerTurn(v); return false; }
 };
+function usePlannerDefault() { const p = S.config.planner; if (p && prov(p.provider) && prov(p.provider).ok) { S.chat.provider = p.provider; S.chat.model = p.model; } }
 function cfgChanged() {
   const c = S.config;
   addChange('ai/config.yaml', 'M', `@@ roles\n+  worker:   ${c.worker.provider}:${c.worker.model}\n+  reviewer: ${c.reviewer.provider}:${c.reviewer.model}\n@@ loop\n+  max_iterations: ${c.loop.max_iterations}\n@@ webui.readable_paths\n+  ${c.readable.join(', ')}`);
@@ -923,8 +1418,8 @@ const CH = {
   itemFilter: el => { S.itemFilter = el.value; renderMain(); },
   chatModel: el => { const [pv, m] = el.value.split('|'); if (!prov(pv).ok) return; S.chat.provider = pv; S.chat.model = m; renderChat(); },
   chatProfile: el => { curSess().profile = el.value; S.chat.edit = null; renderChat(); },
-  roleProvider: el => { const r = el.dataset.role; S.config[r].provider = el.value; S.config[r].model = prov(el.value).models[0]; cfgChanged(); renderMain(); },
-  taskStatus: el => { const t = S.tasks[+el.dataset.i]; t.status = el.value; addChange('ai/task.md', 'M', `+| ${t.id} | ${t.text} | ${t.status} |`); renderNav(); },
+  roleProvider: el => { const r = el.dataset.role; S.cfgDraft[r].provider = el.value; S.cfgDraft[r].model = prov(el.value).models[0]; S.cfgErrors = []; renderMain(); },
+  gitGroup: el => { S.git.changes.forEach(c => { if ((c.uuid || 'other') === el.dataset.g) c.on = el.checked; }); renderMain(); },
   gitToggle: el => { const c = S.git.changes.find(x => x.path === el.dataset.path); c.on = el.checked; renderMain(); }
 };
 function setPath(path, v) {
@@ -963,6 +1458,11 @@ document.addEventListener('click', e => {
 });
 const onField = e => {
   const el = e.target;
+  if (el.dataset.pv) {
+    const [b, path] = el.dataset.pv.split(':'), obj = b === 'p' ? propOf(S.doc) : S.docEdit.doc;
+    const ks = path.split('.'); let o = obj; for (let i = 0; i < ks.length - 1; i++) o = o[ks[i]] = o[ks[i]] || {};
+    o[ks[ks.length - 1]] = el.value; return;
+  }
   if (el.dataset.pf || el.dataset.pp) {
     const sess = curSess(), custom = sess.profile === '__custom__', ed = S.chat.edit;
     if (el.dataset.pp) { if (custom) sess.customPrompt = el.value; else ed.prompt = el.value; }
@@ -973,7 +1473,6 @@ const onField = e => {
   if (el.dataset.in) {
     if (el.type === 'radio' && !el.checked) return;
     setPath(el.dataset.in, el.type === 'checkbox' ? el.checked : el.value);
-    if (el.dataset.in === 'draft.md') S.draft.mdEdited = true;
     if (el.dataset.live && e.type === 'input') {
       const id = el.id, pos = el.selectionStart; el.dataset.live === 'chat' ? renderChat() : renderMain();
       const n = $(id); if (n) { n.focus(); n.setSelectionRange(pos, pos); }
@@ -985,6 +1484,7 @@ document.addEventListener('change', e => {
   onField(e);
   const el = e.target;
   if (el.dataset.cfg) cfgChanged();
+  if (el.dataset.dirty) { S.cfgErrors = []; renderMain(); }
   if (el.dataset.ch) CH[el.dataset.ch](el);
 });
 document.addEventListener('keydown', e => {
