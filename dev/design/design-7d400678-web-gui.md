@@ -1,0 +1,556 @@
+# Web GUI Design (Phase 3)
+
+Created: 2026 November 30
+
+**UUID:** `7d400678`
+**Status:** Draft 2026-11-30 (v0.1).
+**Requirements:** `dev/requirements/requirements-7d400678-web-gui.md` v1.0 (approved 2026-11-30)
+**Prototype:** `dev/mockups/webui-prototype.html`
+
+---
+
+## Table of Contents
+
+- [1.0 Purpose](#10-purpose)
+- [2.0 Scope](#20-scope)
+- [3.0 Architecture](#30-architecture)
+- [4.0 Technology](#40-technology)
+- [5.0 Server Interface](#50-server-interface)
+- [6.0 Security](#60-security)
+- [7.0 Services](#70-services)
+- [8.0 Planner Chat](#80-planner-chat)
+- [9.0 Storage and Configuration](#90-storage-and-configuration)
+- [10.0 Manifest Additions](#100-manifest-additions)
+- [11.0 Extensibility](#110-extensibility)
+- [12.0 Engine Stop](#120-engine-stop)
+- [13.0 Shared Code](#130-shared-code)
+- [14.0 Delivery Plan](#140-delivery-plan)
+- [15.0 Traceability](#150-traceability)
+- [16.0 Open Design Points](#160-open-design-points)
+- [References](#references)
+- [Version History](#version-history)
+
+---
+
+## 1.0 Purpose
+
+This document describes how the web GUI meets the approved Phase 3 requirements. It fixes the technology, the components and their boundaries, the server interface, the storage formats, the manifest additions, the extension mechanism, the engine Stop and the delivery increments.
+
+Requirement identifiers (CON-, FR-, NFR-, DEP-, V-) refer to the requirements document.
+
+[Return to Table of Contents](#table-of-contents)
+
+---
+
+## 2.0 Scope
+
+In scope: everything in the requirements' functional and non-functional groups, the manifest additions DEP-02, DEP-04, DEP-05 and DEP-10, the engine Stop (DEP-01), the shared-code move (DEP-06) and the delivery plan.
+
+Separate work items, not designed here: the guides (DEP-08, DEP-09), the `ai-local/` to `ai/deprecated/` change (`dev/task.md`), the declaration of `ai/chat/` in propagation (DEP-03; specified in §9.1, implemented with `bin/propagate.sh`), and the removal of Overwatch (DEP-11; done in increment 5).
+
+[Return to Table of Contents](#table-of-contents)
+
+---
+
+## 3.0 Architecture
+
+### 3.1 Components
+
+| Component | Location | Owner | Role |
+|---|---|---|---|
+| Shared library | `ai/core/` | Framework | Providers, MCP client, manifest, stages, document parsing, state paths, engine control, atomic writes (§13.0) |
+| GUI server | `ai/webui/src/` | Framework | HTTP server, security, services, plugin loader |
+| GUI front end | `ai/webui/static/` | Framework | Shell, screen registry, core screens |
+| Core plugins | `ai/webui/src/plugins/` | Framework | One plugin per screen (§11.0) |
+| Start command | `ai/webui/start` | Framework | Starts the server in the foreground and opens the browser (FR-02-01) |
+| GUI data | `ai/chat/` | Project | Profiles and sessions (§9.1) |
+| Engine | `ai/engine/` | Framework | Unchanged role; uses `ai/core/`; gains Stop (§12.0) |
+
+### 3.2 Process Model
+
+```text
+browser ──HTTP/SSE──> GUI server (one process, asyncio)
+                        ├─ services ──> files in ai/ (read/write), readable paths (read)
+                        ├─ chat ──────> model providers (oMLX, Mistral API), MCP servers (read-only tools)
+                        ├─ subprocess > orchestrator.py (engine runs; detached, outlive the GUI)
+                        ├─ subprocess > approve.py, git, test-target commands
+                        └─ file watch > ai/state/ (run state, logs)
+```
+
+- The engine run is a detached process, started as `engine-mcp` does today, so it outlives the GUI (FR-02-03). The GUI never holds the only reference to a run: on start it reads `run.json` and the state files.
+- All state the GUI shows is derived from project files on each request or file change. The GUI keeps no database; its only own data is `ai/chat/` (NFR-05, NFR-06).
+- One GUI process per project (CON-02). Writes inside one process are serialised by a per-project lock, so two requests cannot interleave on the same file.
+
+[Return to Table of Contents](#table-of-contents)
+
+---
+
+## 4.0 Technology
+
+| Concern | Choice | Reason |
+|---|---|---|
+| Language | Python, the engine's interpreter and virtual environment | Shared code with the engine (NFR-07) |
+| Server | `aiohttp` (one package: HTTP server, Server-Sent Events, subprocess and file handling within asyncio) | Chat, MCP client, model calls and log following are asynchronous; one new dependency (NFR-08) |
+| Live updates | Server-Sent Events (server to browser); actions are ordinary POST requests | One-way streams are all that is needed; simpler than WebSockets |
+| Front end | Plain JavaScript modules and CSS, no build step | The prototype shows it is sufficient; no Node toolchain |
+| Markdown and diff display | Small built-in renderers; no external libraries | Offline, no third-party code in the browser |
+| Theme | CSS `light-dark()` following the system setting (FR-01-09) | As in the prototype |
+
+`ai/webui/requirements.txt` lists `aiohttp` and `pyyaml`; the chat additionally uses the engine's `openai`, `anthropic` and `mcp` packages. The start command uses `webui.python` from `ai/config.yaml`, else the engine's interpreter (`~/.venvs/ael` on the operator's machine).
+
+[Return to Table of Contents](#table-of-contents)
+
+---
+
+## 5.0 Server Interface
+
+### 5.1 Conventions
+
+- JSON over HTTP on `127.0.0.1`. Reads are `GET`; every change is a `POST` with a JSON body (§6.0).
+- Errors return `{"error": "<message>", "field": "<optional>"}` with a 4xx or 5xx status.
+- Live data comes from one SSE stream per browser tab, `GET /api/events`, carrying typed events.
+
+### 5.2 Endpoints
+
+| Area | Endpoint | Purpose |
+|---|---|---|
+| Shell | `GET /api/shell` | Project, governance model and version, address, screen registry, help catalogue |
+| Status | `GET /api/dashboard` | Cards, Waiting for you, pipeline counts, notices, activity (FR-08) |
+| Work items | `GET /api/items`, `GET /api/items/{uuid}` | Stage report, next action, session info, details (FR-06) |
+| Documents | `GET /api/docs`, `GET /api/docs/{uuid}/{kind}`, `POST /api/docs/{uuid}/{kind}` | List, read in structured form, direct edit (FR-05-05) |
+| Proposals | `POST /api/proposals/{id}/accept`, `…/reject`, `…/edit` | Decide on a proposal (FR-04) |
+| Approvals | `POST /api/approvals` `{uuid, stage, commit_first}` | Run the approval sequence (FR-07) |
+| Engine | `GET /api/engine`, `POST /api/engine/start`, `…/stop`, `…/reset`, `GET /api/engine/runs/{id}` | FR-09 |
+| Tests | `GET /api/tests/{uuid}`, `POST /api/tests/run`, `POST /api/tests/cancel` | FR-15 |
+| Audits | `GET /api/audits`, `POST /api/audits/start`, `POST /api/audits/{id}/disposition`, `…/close` | FR-11 |
+| Task register | `GET /api/tasks`, `POST /api/tasks` `{action, row, reason}` | FR-10 |
+| Git | `GET /api/git`, `POST /api/git/commit`, `…/fetch`, `…/push`, `…/pull-rebase`, `…/rebase-continue`, `…/rebase-abort` | FR-12 |
+| Logs | `GET /api/logs`, `GET /api/logs/{file}?tail=n`, `POST /api/logs/collect` | FR-16 |
+| Settings | `GET /api/settings`, `POST /api/settings` (whole draft, validated together) | FR-13 |
+| Chat | `GET /api/chat/sessions`, `POST /api/chat/sessions`, `POST /api/chat/{session}/messages`, profiles and model endpoints | FR-03 |
+| Help | `GET /api/help`, `GET /api/help/{guide}` | FR-17 |
+
+### 5.3 Events
+
+| Event | Sent when |
+|---|---|
+| `state` | A watched file changes (`ai/workspace/`, `ai/task.md`, `ai/state/`, `ai/config.yaml`, `ai/chat/`); carries the areas to refresh |
+| `engine.log` | New lines in the current run's log |
+| `tests.output` | New output of a test run |
+| `chat.delta` | Streamed tokens, reasoning and tool calls of a planner reply |
+| `chat.message` | A complete message, proposal or card |
+| `toast` | A short notice for the operator |
+
+The browser re-fetches the affected areas on `state`; no screen holds state the server does not have.
+
+[Return to Table of Contents](#table-of-contents)
+
+---
+
+## 6.0 Security
+
+Threat: the GUI can write and run commands, so any web page in the operator's browser could try to reach it on localhost, including through DNS rebinding (NFR-01).
+
+| Measure | Design |
+|---|---|
+| Bind address | `127.0.0.1` only; never `0.0.0.0` (CON-04) |
+| Host check | Every request must carry `Host: 127.0.0.1:<port>` or `localhost:<port>`; otherwise 403 |
+| Session token | 32 random bytes created at server start, never written to disk. The start command opens `http://127.0.0.1:<port>/?t=<token>`; the server exchanges it for an `HttpOnly`, `SameSite=Strict` cookie and redirects to `/` |
+| Request token | Every POST also carries the token in an `X-AIGO-Token` header, read by the page from a meta tag; the cookie alone is not enough |
+| Origin check | POST requests with an `Origin` other than the GUI's own are refused |
+| No CORS | No `Access-Control-*` headers are ever sent |
+| Secrets | API keys stay in the provider layer (Keychain or environment); they never reach the browser, sessions or logs (NFR-02). Provider error text is redacted with the existing `redact()` |
+| Commands | Only commands from `ai/config.yaml` (test targets, gates) and the fixed engine, approval and git commands are run; no command text comes from the browser or from a model |
+
+A restart of the server invalidates the token; the start command prints a new address.
+
+[Return to Table of Contents](#table-of-contents)
+
+---
+
+## 7.0 Services
+
+Each service is a Python module in `ai/webui/src/services/`, used by one or more plugins.
+
+### 7.1 Work Items and Stages
+
+- Wraps `stages.scan(project_root, manifest)` from `ai/core/` and adds: next action (FR-06-02), pause state from the task register (FR-10-05), session info from `ai/chat/`, last activity (latest commit or file change of the item's documents), test runs (§7.8).
+- Next action, Waiting for you and notices are pure functions of the report, the task register, git state and `ai/chat/`; no model call (NFR-06).
+
+### 7.2 Documents and Templates
+
+- Reads documents into the structured form of the template metadata (§10.1): generated fields, fields, groups.
+- Creates documents from a template skeleton: fills the generated fields (identifier, date, iteration, coupled references), the Table of Contents, Version History and copyright, then the accepted field and group values (FR-05-01).
+- Writes atomically (temporary file, then replace) and runs `linter.py` on the written file; an ERROR rolls the write back (FR-04-03).
+
+### 7.3 Proposals
+
+- A proposal is created by a planner tool call (§8.4) and stored as an event in the session file (§9.1).
+- Accept: apply to the document (§7.2), record the git change, reset the stage's approval if the document's content changed (FR-04-05), append an `accepted` event. For a new work item, the first accepted document creates the UUID: the service chooses an unused 8-character UUID (checked against `ai/workspace/`), renames the session to it and links the task-register row (FR-06-01, FR-10-06).
+- Reject: append a `rejected` event with the reason and return the reason to the planner as the next user message (FR-04-02).
+
+### 7.4 Approvals
+
+Sequence for `POST /api/approvals` (FR-07):
+
+1. If the stage's document has a status that approval completes (from the template metadata, e.g. `proposed` → `approved`), set it.
+2. If `commit_first`, commit the work item's uncommitted documents with the planner-drafted message (§7.7).
+3. Call the `approve()` function of `approve.py` for the work item and stage (it returns an exit code and a message); it records the blob hashes and commits `ai/approvals.yaml` with `approve: <uuid> <stage>`.
+4. On failure in step 3, the status change of step 1 is reverted.
+
+### 7.5 Engine Control
+
+- Start: through `ai/core/engine_control.py`, extracted from `engine-mcp`'s `start_engine` (detached `orchestrator.py`, `run.json`); `engine-mcp` uses the same module. Per-run model overrides pass `--worker-model` and `--reviewer-model` (FR-09-02). A paused or not-ready item is refused (FR-10-05).
+- Monitor: watches `run.json`, `iteration.txt`, `BLOCKED.md`, `context-budget.md` and the current `engine_*.LOG`; new log lines go out as `engine.log` events; gate results are parsed from the log's gate lines.
+- Stop: §12.0. Reset: `orchestrator.py --mode reset`.
+- History: archived logs in `ai/logs/` plus `run.json` records.
+- Audit runs (FR-11-01): the same start path with the audit task (the `audit-index.md` in the state directory selects the audit recipes, as today).
+
+### 7.6 Task Register
+
+- Parses and writes the four-column table of `ai/task.md` (P00.20).
+- Applies the manifest's task-register rules (§10.2): initial status for new rows, `Active` for rows of work items in progress, removal on acceptance, actions per status with reasons (FR-10).
+- Every write is one atomic replacement of the file.
+
+### 7.7 Git
+
+- Uses the `git` command line in the project root; no git library.
+- Status grouped by UUID taken from paths (`-<uuid>-`) (FR-12-01). Commit of selected paths only (`git commit -- <paths>`), with a `Co-Authored-By: planner (<provider>:<model>)` trailer when the planner drafted the message (FR-12-02).
+- Push; on rejection, `git pull --rebase`; a stopped rebase reports the conflicting files and offers continue or abort (FR-12-05). No branch commands (FR-12-06).
+
+### 7.8 Tests
+
+- Runs a test target's commands in order: prepare, run, collect (FR-15-04), each as a subprocess in the project root with output streamed as `tests.output` events; `{python}` and `{targets}` are substituted as in the gates.
+- Refused while an engine run is in progress (FR-15-06). One test run at a time; cancel terminates the process group.
+- A finished run is recorded in `ai/state/tests/<run-id>.json` (target, level, counts, status, output) for the run list (FR-15-08). Counts come from the pytest summary line, or from the exit status for other commands.
+
+### 7.9 Audits
+
+- Starts ad-hoc audits as engine runs (§7.5), lists `ai/workspace/audit/` reports, reads findings from the report's YAML.
+- Records dispositions in the report (a `dispositions` block per finding) and closes the audit by moving the report and index to `closed/` (FR-11-05).
+
+### 7.10 Logs
+
+- Lists files matching `webui.log_patterns` within the readable paths; tails and follows them (FR-16).
+- "Collect" runs a test target's collect command (§7.8).
+
+### 7.11 Settings
+
+- Reads `ai/config.yaml`, validates a whole draft (FR-13-04) and writes it once. Comments in the file are kept by editing only the changed keys' lines; a value that cannot be placed that way is reported, not guessed. *(See §16.0, DP-02.)*
+
+### 7.12 Help
+
+- Serves the help catalogue (§10.3 plus the GUI's own texts) and the guides found in `ai/webui/doc/`, `ai/engine/doc/` and `ai/governance/<name>/doc/` (FR-17).
+
+[Return to Table of Contents](#table-of-contents)
+
+---
+
+## 8.0 Planner Chat
+
+### 8.1 Providers and Streaming
+
+- Uses `make_provider` and the `providers:` block from `ai/core/providers.py`. The planner's default binding is `roles.planner` (FR-13-03).
+- Adds a `stream()` method to the provider interface (OpenAI-compatible and Anthropic), yielding text, reasoning and tool-call deltas. The engine keeps using `complete()`.
+
+### 8.2 Sessions and Context
+
+Each request to the model is assembled as:
+
+1. The profile's system prompt (governance-model planner profile, project profile, or custom).
+2. A context block built without a model call: governance model and version, `ai/context.md`, the work item's stage report and next action (for a work-item session), and the open document if any.
+3. The session's messages. When the estimated size reaches the context window limit, the oldest messages are replaced by one summary line each (role, time, first sentence); proposals and decisions are never dropped.
+
+### 8.3 Tools
+
+| Tool | Kind | Purpose |
+|---|---|---|
+| MCP read-only tools | `MCPClient.get_openai_tools(readonly=True)` | Reading project files, search (FR-03-10) |
+| `work_status` | GUI, read-only | Stage report and next actions |
+| `read_template`, `read_guide` | GUI, read-only | Templates and guides (FR-17-05) |
+| `propose_document` | GUI, proposal | New document or one group revision (FR-04-04) |
+| `propose_commit_message` | GUI, proposal | FR-12-02 |
+| `propose_task_entry` | GUI, proposal | FR-10-07 |
+| `propose_dispositions` | GUI, proposal | FR-11-06 |
+| `assess_approval` | GUI, proposal | Fills the review card's assessment (FR-07-01) |
+
+Proposal tools change no file: they record a proposal for the operator (CON-09). The chat never offers a tool that writes, approves or runs commands (CON-08). The number of tool rounds per reply is limited by the session setting.
+
+### 8.4 Proposal Records
+
+```yaml
+id: p-<8 hex>
+kind: document | commit | task | dispositions
+op: create | group              # document proposals
+uuid: <8 hex> | null            # null: first document of a new work item
+doc: issue | change | prompt | test | result
+fields: {…}                      # create
+groups: {<group>: {…}}           # create or group
+state: pending | accepted | rejected | superseded
+reason: <text>                   # rejected
+```
+
+The GUI validates a proposal against the template metadata before showing it; an invalid proposal is returned to the planner as a tool error.
+
+[Return to Table of Contents](#table-of-contents)
+
+---
+
+## 9.0 Storage and Configuration
+
+### 9.1 `ai/chat/`
+
+| Path | Format | Git |
+|---|---|---|
+| `ai/chat/profiles.yaml` | `profiles: [{name, prompt, sampling: {…}}]` | Committed |
+| `ai/chat/sessions/<id>.jsonl` | One JSON event per line: `message`, `proposal`, `decision`, `review`, `card` | Ignored |
+| `ai/chat/sessions/index.json` | Session id, kind (`project`, `item`, `new`), work item, title, profile, model, last use | Ignored |
+
+- Sessions are append-only: a decision on a proposal is a new event, so a crash never corrupts earlier content (NFR-05).
+- Propagation (DEP-03): `ai/chat/` is added to the declared project-owned paths; `bin/propagate.sh` never writes it; `.gitignore` gains `ai/chat/sessions/`.
+- Archive (FR-13-05): a session is rendered once to `ai/workspace/trace/session-<uuid>.md` (Markdown, with the document conventions) and removed from `sessions/`.
+
+### 9.2 `ai/config.yaml` Additions
+
+```yaml
+roles:
+  planner: { provider: omlx, model: "<model>" }   # default planner (FR-13-03)
+
+webui:
+  port: 8731
+  python: "~/.venvs/ael/bin/python"                # optional
+  readable_paths: [src/, tests/, logs/]
+  log_patterns: ["logs/*.log", "logs/device/*.log"]
+  test_targets:
+    - name: local
+      prepare: ""
+      run: "{python} -m pytest -q {targets}"
+      collect: ""
+      levels: [targeted, integration, full suite]
+    - name: device
+      location: "ssh: root@host.local"
+      prepare: "bin/deploy.sh --stage"
+      run: "ssh root@host.local 'bash /tmp/verify.sh'"
+      collect: "bin/pull_logs.sh"
+      levels: [system]
+```
+
+The tips switch is a browser preference (local storage), not project configuration.
+
+[Return to Table of Contents](#table-of-contents)
+
+---
+
+## 10.0 Manifest Additions
+
+All in `ai/governance/<name>/manifest.yaml` (CON-07); the manifest loader in `ai/core/` validates them.
+
+### 10.1 Templates (DEP-02)
+
+```yaml
+documents:
+  issue:
+    template: templates/T06-issue.md
+    root: issue_info
+    folder: issues
+    generated: [id, date, iteration, coupled_docs]
+    fields: [title, status, severity, type]
+    groups: {source: [origin, description], reproduction: [steps, frequency], behavior: [expected, actual]}
+    approval_status: {from: null, to: null}
+  change:
+    template: templates/T07-change.md
+    root: change_info
+    folder: change
+    generated: [id, date, iteration, coupled_docs]
+    fields: [title, status, priority]
+    groups: {…}
+    approval_status: {from: proposed, to: approved}   # FR-07-02
+  # prompt (T03), test (T04), result (T05), audit (T08): likewise
+```
+
+The allowed values of a field (for example the status values) are read from the template's schema section, not repeated in the manifest.
+
+### 10.2 Task Register (DEP-04)
+
+```yaml
+task_register:
+  statuses: [Active, Planned, "Open — not raised", Deferred, Parked]
+  initial: "Open — not raised"
+  linked: Active
+  paused: [Deferred, Parked]
+  reason_required: [defer, park, drop]
+  actions:
+    "Open — not raised": [plan, defer, park, drop, start]
+    Planned: [defer, park, drop, start]
+    Active: [defer, park]
+    Deferred: [resume]
+    Parked: [resume]
+```
+
+### 10.3 Help Texts (DEP-10)
+
+```yaml
+help:
+  stages: {issue: "…", change: "…", prompt: "…", implement: "…", accept: "…"}
+  statuses: {Active: "…", Planned: "…", …}
+  documents: {issue: "…", change: "…", …}
+```
+
+### 10.4 Planner Profile (DEP-05)
+
+`ai/governance/<name>/planner-profile.yaml`: `name`, `prompt` (or `prompt_file`, relative to the model folder), `sampling`. Exactly one per governance model; shown read-only (FR-03-08).
+
+[Return to Table of Contents](#table-of-contents)
+
+---
+
+## 11.0 Extensibility
+
+A plugin is a folder with a `plugin.yaml`:
+
+```yaml
+id: tests
+label: Tests
+order: 60
+screen: screen.js          # ES module exporting render(api) and optional badge(api)
+routes: routes.py          # optional; register(app, ctx) adds /api/<id>/… endpoints
+help: {screen: "…", buttons: {…}}
+```
+
+- The loader reads every plugin folder at startup, registers its routes under `/api/<id>/` and lists it in the screen registry (FR-01-02, NFR-03). The core services (§7.0) are passed to `register` as `ctx`.
+- All screens of the requirements are core plugins in `ai/webui/src/plugins/`.
+- Project or third-party plugins are not loaded in the first increments. A project-owned plugin folder (outside the framework-owned `ai/webui/`) is decided when there is a concrete plugin (DP-04).
+
+[Return to Table of Contents](#table-of-contents)
+
+---
+
+## 12.0 Engine Stop
+
+Requirement FR-09-03, DEP-01: end a run and keep its state.
+
+| Element | Design |
+|---|---|
+| Request | The GUI writes `ai/state/STOP` (content: time and requester) |
+| Check | The orchestrator checks for `STOP` before each model call and between tool calls, phases and iterations |
+| Exit | On `STOP` it finishes the current tool call, writes `STOPPED.md` (iteration, phase, reason), archives the log, records `stopped` in `run.json`, removes `STOP` and exits with a dedicated exit code |
+| State | All other state files stay; a later start resumes nothing automatically, so the next run starts afresh from the same task |
+| Fallback | If the process has not exited 60 seconds after `STOP`, the GUI sends `SIGTERM` to the process group and records `stopped (forced)` |
+| Reset | `--mode reset` also removes `STOP` and `STOPPED.md` |
+
+Changes to `orchestrator.py`, the state-file list and `engine-mcp` (a `stop_engine` tool) are part of increment 3.
+
+[Return to Table of Contents](#table-of-contents)
+
+---
+
+## 13.0 Shared Code
+
+DEP-06, NFR-07: modules used by both the engine and the GUI move to `ai/core/`.
+
+| Module | From | Notes |
+|---|---|---|
+| `providers.py` | `ai/engine/src/` | Gains `stream()` (§8.1) |
+| `mcp_client.py` | `ai/engine/src/` | Unchanged |
+| `manifest.py` | `ai/engine/src/` | Validates the additions of §10.0 |
+| `stages.py` | `ai/engine/src/` | Unchanged interface |
+| `docs.py` | new | YAML-block parsing, now repeated in `linter.py`, `protocol_checker.py`, `stages.py` and Overwatch |
+| `paths.py` | new | `state_dir` from `ai/config.yaml`, now repeated in `engine-mcp` and Overwatch |
+| `atomic.py` | new | The atomic write, now repeated in `approve.py` and `orchestrator.py` |
+| `engine_control.py` | `ai/engine/mcp/server.py` | Start, status, stop, reset |
+
+The engine imports them from `ai/core/`; `ai/engine/src/` keeps the engine-only modules. Tests move with their modules. The move is mechanical and has no behaviour change, verified by the full test suite before and after.
+
+[Return to Table of Contents](#table-of-contents)
+
+---
+
+## 14.0 Delivery Plan
+
+Each increment is one work item (issue, change, prompt) with a verification audit; Overwatch stays in use until increment 5.
+
+| Increment | Content | Requirements | Dependencies done here |
+|---|---|---|---|
+| 1 | `ai/core/` move; server, security, shell, plugin loader, SSE; Dashboard and Work items read-only; start command | CON-02 to CON-04, FR-01, FR-02, FR-06 (read), FR-08 (read), NFR-01, NFR-07 | DEP-06 |
+| 2 | Chat (providers streaming, sessions, profiles, model and chat tabs, tools); proposals; Documents; approvals | FR-03, FR-04, FR-05, FR-06-01, FR-07 | DEP-02, DEP-03 (propagation entry), DEP-05 |
+| 3 | Engine control with Stop; run history; Git | FR-09, FR-12 | DEP-01 |
+| 4 | Task register, Audits, Settings | FR-10, FR-11, FR-13 | DEP-04 |
+| 5 | Tests, Logs, Help and tips; removal of Overwatch | FR-14, FR-15, FR-16, FR-17 | DEP-10, DEP-11 |
+
+DEP-07 needs no change. The guides (DEP-08, DEP-09) are written alongside increment 5.
+
+[Return to Table of Contents](#table-of-contents)
+
+---
+
+## 15.0 Traceability
+
+| Requirement | Design |
+|---|---|
+| CON-02, CON-04, FR-02 | §3.2, §6.0, §9.2 `webui.port` |
+| CON-05, CON-06 | §7.0 (writes in `ai/`), §7.8 (test runs), §6.0 (commands) |
+| CON-07 | §10.0 |
+| CON-08, CON-09 | §7.4, §8.3 |
+| CON-10, FR-03-12 | §9.1 |
+| FR-01 | §4.0, §11.0 |
+| FR-03 | §8.0 |
+| FR-04, FR-05 | §7.2, §7.3, §8.4 |
+| FR-06, FR-08 | §7.1, §5.2 |
+| FR-07 | §7.4 |
+| FR-09 | §7.5, §12.0 |
+| FR-10 | §7.6, §10.2 |
+| FR-11 | §7.9 |
+| FR-12 | §7.7 |
+| FR-13 | §7.11, §9.2 |
+| FR-14 | §14.0 increment 5 |
+| FR-15, FR-16 | §7.8, §7.10, §9.2 |
+| FR-17 | §7.12, §10.3, §11.0 |
+| NFR-01, NFR-02 | §6.0 |
+| NFR-03 | §11.0 |
+| NFR-04 | §7.3, §7.4, §7.7 |
+| NFR-05 | §3.2, §7.2, §9.1 |
+| NFR-06 | §7.1, §8.2 |
+| NFR-07 | §13.0 |
+| NFR-08 | §4.0 |
+| NFR-09 | §14.0 (tests per increment) |
+
+[Return to Table of Contents](#table-of-contents)
+
+---
+
+## 16.0 Open Design Points
+
+| ID | Point | Proposed handling |
+|---|---|---|
+| DP-01 | Session archives in `ai/workspace/trace/` must pass `linter.py`; the trace folder's naming rules are not checked yet | Check in increment 2; adjust the archive name or the linter's trace rule |
+| DP-02 | Writing `ai/config.yaml` without losing its comments (§7.11) | Line-based update of changed keys in increment 4; if insufficient, a round-trip YAML library is considered (a new dependency) |
+| DP-03 | Gate results are parsed from log lines (§7.5) | A machine-readable gate record in the state directory would be more robust; decide in increment 3 |
+| DP-04 | Location of project-owned plugins | Decided with the first concrete plugin |
+| DP-05 | Mistral API sampling parameters (requirements OQ-02) | Resolved in increment 2 testing; profile fields follow the result |
+
+[Return to Table of Contents](#table-of-contents)
+
+---
+
+## References
+
+Internal documents only:
+
+- `dev/requirements/requirements-7d400678-web-gui.md` v1.0
+- `dev/proposals/proposal-5bcd46ad-ai-go-pivot.md` v0.12
+- `dev/design/design-14e05e35-engine-generalisation.md` (manifest, providers, stage tracking)
+- `dev/mockups/webui-prototype.html`
+
+[Return to Table of Contents](#table-of-contents)
+
+---
+
+## Version History
+
+| Version | Date | Description |
+|---|---|---|
+| 0.1 | 2026-11-30 | Initial draft: architecture, technology (aiohttp, SSE, plain JavaScript), interface, security, services, planner chat with proposal tools, storage, manifest additions, plugins, engine Stop, shared code, five delivery increments, open design points |
+
+---
+
+Copyright (c) 2026 William Watson. MIT License.

@@ -3,7 +3,7 @@
 Created: 2026 November 30
 
 **UUID:** `7d400678`
-**Status:** Draft 2026-11-30 (v0.3).
+**Status:** Approved 2026-11-30 (v1.0). OQ-02 is resolved in testing.
 **Proposal:** `dev/proposals/proposal-5bcd46ad-ai-go-pivot.md` v0.12, §7.0 Phase 3 (D-17)
 **Prototype:** `dev/mockups/webui-prototype.html` (interactive, simulated data)
 **Superseded for the GUI:** `dev/requirements/requirements-0c6aedee-project-overwatch.md` CON-07 (read-only) and the static-HTML, no-server architecture (D-17)
@@ -444,6 +444,7 @@ Design, test and code traceability entries are added when those documents exist.
 
 | Version | Date | Description |
 |---|---|---|
+| 1.0 | 2026-11-30 | Approved by the operator. Prototype checked in Safari by the operator (cursory). |
 | 0.3 | 2026-11-30 | OQ-05 resolved: Overwatch removed when the GUI is delivered; FR-14-03 and DEP-11 added. All open questions resolved except OQ-02 (to be resolved in testing). |
 | 0.2 | 2026-11-30 | OQ-01, OQ-03, OQ-04, OQ-06 and OQ-07 resolved; OQ-02 left to testing. CON-06 exception for test runs; CON-10, FR-03-12, FR-13-05 and DEP-03: GUI data in `ai/chat/`, quarantine separated (`ai/deprecated/`); DEP-05 one planner profile in the governance model folder. Added FR-15 Tests, FR-16 Logs, FR-17 Help and Tips, FR-13-08, DEP-08 to DEP-10, V-08, V-09, out-of-scope row for a testing stage, glossary terms; traceability for block 6 and Overwatch FR-02. |
 | 0.1 | 2026-11-30 | Initial draft from the requirements sessions of 2026-11-25 to 2026-11-30 and the prototype `dev/mockups/webui-prototype.html` |
