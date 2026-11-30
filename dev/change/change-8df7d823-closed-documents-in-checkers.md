@@ -5,7 +5,7 @@ change_info:
   id: "change-8df7d823"
   title: "Checkers skip closed documents; closed documents remain reference targets"
   date: "2026-11-30"
-  status: "proposed"  # awaits operator approval
+  status: "implemented"  # operator approval 2026-11-30; implemented and merged 2026-11-30 (6f1c570)
   priority: "medium"
   iteration: 1
   coupled_docs:
@@ -130,6 +130,9 @@ version_history:
   - version: "1.0"
     date: "2026-11-30"
     changes: ["Initial change record"]
+  - version: "1.1"
+    date: "2026-11-30"
+    changes: ["Approved by the operator and implemented per prompt-8df7d823 (report-8df7d823; merged 6f1c570). Governance 12.15 Appendix A.5 amended by the planner. GTach check 2026-11-30: 0 errors, 0 findings on closed documents"]
 
 metadata:
   copyright: "Copyright (c) 2026 William Watson. MIT License."

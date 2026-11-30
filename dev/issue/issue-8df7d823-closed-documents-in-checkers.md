@@ -5,7 +5,7 @@ issue_info:
   id: "issue-8df7d823"
   title: "Checkers report findings on closed documents, which are immutable and cannot be acted on"
   date: "2026-11-30"
-  status: "open"
+  status: "resolved"  # change-8df7d823 implemented and merged 2026-11-30 (6f1c570)
   severity: "medium"
   type: "defect"
   iteration: 1
@@ -109,6 +109,9 @@ version_history:
   - version: "1.0"
     date: "2026-11-30"
     changes: ["Initial issue"]
+  - version: "1.1"
+    date: "2026-11-30"
+    changes: ["Status resolved: change-8df7d823 implemented and merged (6f1c570); verification audit open"]
 
 metadata:
   copyright: "Copyright (c) 2026 William Watson. MIT License."
