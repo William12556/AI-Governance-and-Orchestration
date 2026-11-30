@@ -3,7 +3,8 @@
 Covers the class resolver and class-keyed rule tables (audit-caab2052 M-03),
 type checks on YAML values (audit-caab2052 L-11), the superseded test status,
 the templates, and one defective and one valid fixture per linter check.
-Workspaces are built under tmp_path; no network is used.
+change-8df7d823: documents in closed/ are not checked and stay reference
+targets. Workspaces are built under tmp_path; no network is used.
 """
 
 import os
@@ -475,14 +476,15 @@ def test_t1_t2_unparsable_yaml_active_is_error(tmp_path, text, prefix):
 
 
 @pytest.mark.parametrize("text,prefix", PARSE_CASES)
-def test_t1_t2_unparsable_yaml_closed_is_warn(tmp_path, text, prefix):
+def test_t1_t2_unparsable_yaml_closed_is_not_reported(tmp_path, text, prefix):
+    """T1 (change-8df7d823, FR-01, FR-02): closed documents are not checked.
+
+    Rewritten from test_t1_t2_unparsable_yaml_closed_is_warn: the
+    closed-record WARN downgrade of change-9377f9b9 is gone, and an
+    unparsable closed document yields no finding at all.
+    """
     lint, proto = _parse_case(tmp_path, "change/closed/change-1a2b3c4d-x.md", text)
-    assert len(lint) == 1
-    assert lint[0].severity == "WARN"
-    assert lint[0].message.startswith(prefix)
-    assert lint[0].message.endswith(" (closed record)")
-    if prefix.endswith("deep"):
-        assert lint[0].message == prefix + " (closed record)"
+    assert lint == []
     assert proto == []
 
 
@@ -537,16 +539,20 @@ def test_t11_id_empty_list_or_zero_is_error(value):
         _yaml_findings(_change(id=value)))
 
 
-def test_dev_corpus_unparsable_closed_prompts_are_warned():
+def test_dev_corpus_reports_nothing_on_closed_documents():
+    """change-8df7d823 (FR-01): no finding on a closed document of dev/.
+
+    Rewritten from test_dev_corpus_unparsable_closed_prompts_are_warned,
+    whose two unparsable closed prompts are now silent along with every
+    other closed document.
+    """
     out = subprocess.run([sys.executable, os.path.join(REPO, "ai", "engine", "src", "linter.py"),
                           os.path.join(REPO, "dev")], capture_output=True, text=True)
-    lines = [ln for ln in out.stdout.splitlines() if "YAML block does not parse" in ln]
-    names = sorted(os.path.basename(ln.split(": ", 1)[0].split("] ", 1)[1]) for ln in lines)
-    assert names == ["prompt-5e8aea4f-loop-robustness-followup.md",
-                     "prompt-711a57d5-loop-robustness.md"], out.stdout
-    for ln in lines:
-        assert ln.startswith("WARN") and "/prompt/closed/" in ln.replace("\\", "/")
-        assert ln.endswith(" (closed record)")
+    findings = [ln for ln in out.stdout.splitlines()
+                if ln.startswith(("ERROR", "WARN"))]
+    assert findings, out.stdout
+    closed = [ln for ln in findings if "/closed/" in ln.replace("\\", "/")]
+    assert closed == [], out.stdout
 
 
 # --- corpus ---------------------------------------------------------------------
@@ -573,3 +579,102 @@ def test_f68_t9_invalid_date_is_a_parse_finding(tmp_path):
     assert lint[0].severity == "ERROR"
     assert lint[0].message.startswith("YAML block does not parse: ")
     assert proto == []
+
+
+# --- change-8df7d823: closed documents are not checked ---------------------------
+
+# One document per defect kind: unknown document class in the file name,
+# missing Version History/Created/copyright, broken anchor and file link,
+# unparsable first YAML block, coupling partner absent from the workspace.
+DEFECTS = {
+    "badclass-1a2b3c4d-x.md": _md(_change()),
+    "change-2b3c4d5e-x.md": "```yaml\nchange_info:\n  id: change-2b3c4d5e\n```\n",
+    "change-3c4d5e6f-x.md": _md(_change(uuid="3c4d5e6f"),
+                                extra="[a](#nowhere) [b](missing.md)\n\n"),
+    "change-4d5e6f70-x.md": _md("change_info: [\n"),
+    "change-5e6f7081-x.md": _md(_change(
+        uuid="5e6f7081",
+        coupled_docs={"issue_ref": "issue-99999999", "issue_iteration": 1})),
+}
+
+
+def _defect_corpus(ws, subdir: str) -> None:
+    """Write DEFECTS into ws/change/<subdir> (change-8df7d823)."""
+    for fname, text in DEFECTS.items():
+        path = ws / "change" / subdir / fname if subdir else ws / "change" / fname
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+
+
+def test_t1_closed_defects_produce_no_finding(tmp_path):
+    """T1 (change-8df7d823, FR-01, FR-02): no finding on a closed document."""
+    ws = tmp_path / "ws"
+    _defect_corpus(ws, "closed")
+    # an active document, so the run is not trivially empty
+    _write(ws, "issue/issue-1a2b3c4d-x.md", _issue())
+    findings = L.run(str(ws))
+    assert [str(f) for f in findings
+            if "/closed/" in f.path.replace("\\", "/")] == []
+
+
+def test_t1_control_same_defects_outside_closed_are_reported(tmp_path):
+    """T1 control (change-8df7d823): the fixtures of DEFECTS really are defective."""
+    ws = tmp_path / "ws"
+    _defect_corpus(ws, "")
+    findings = L.run(str(ws))
+    for fname in DEFECTS:
+        assert [str(f) for f in findings if f.path.endswith(fname)], fname
+
+
+@pytest.mark.parametrize("schema_type", ["issue", None])
+def test_t2_active_change_couples_to_closed_issue(tmp_path, schema_type):
+    """T2 (change-8df7d823, FR-01): a closed document stays a reference target."""
+    ws = tmp_path / "ws"
+    _write(ws, "change/change-1a2b3c4d-x.md", _change())
+    _write(ws, "issue/closed/issue-1a2b3c4d-x.md", _issue(schema_type=schema_type))
+    assert [str(f) for f in L.run(str(ws)) if f.check == "coupling"] == []
+
+
+def test_t2_active_change_couples_to_closed_master_issue(tmp_path):
+    """T2 (change-8df7d823, FR-01): the id of a closed document is indexed.
+
+    A master-named document supplies no file-name key (NORMAL_RE does not
+    match it), so the coupling resolves only through the id that run adds
+    to doc_index for the closed issue.
+    """
+    ws = tmp_path / "ws"
+    _write(ws, "change/change-1a2b3c4d-x.md", _change())
+    _write(ws, "issue/closed/issue-recurring-master.md", _issue())
+    assert [str(f) for f in L.run(str(ws)) if f.check == "coupling"] == []
+
+
+def test_t3_active_unparsable_yaml_has_no_closed_record_suffix(tmp_path):
+    """T3 (change-8df7d823, FR-02): ERROR without the ' (closed record)' suffix."""
+    lint, _proto = _parse_case(tmp_path, "change/change-1a2b3c4d-x.md",
+                               "change_info: [\n")
+    assert len(lint) == 1
+    assert lint[0].severity == "ERROR"
+    assert lint[0].message.startswith("YAML block does not parse: ")
+    assert "closed record" not in lint[0].message
+
+
+@pytest.mark.parametrize("subdir", ["", "closed_old", "enclosed"])
+def test_t9_closed_is_an_exact_component_below_the_workspace(tmp_path, subdir):
+    """T9 (change-8df7d823, FR-01): a workspace below closed/, and names containing 'closed'."""
+    ws = tmp_path / "closed" / "ws"
+    rel = f"change/{subdir}/change-1a2b3c4d-x.md" if subdir \
+        else "change/change-1a2b3c4d-x.md"
+    path = _write(ws, rel, _change(status="done"))
+    assert _key(f for f in L.run(str(ws))
+                if f.path == path and f.check == "yaml") == [
+        ("ERROR", "yaml", "'change_info.status' value 'done' not in "
+                          "['approved', 'implemented', 'proposed', 'rejected', 'verified']")]
+
+
+def test_t9_in_closed_helper(tmp_path):
+    """T9 (change-8df7d823, FR-01): _in_closed judges the path below the workspace."""
+    ws = str(tmp_path / "closed" / "ws")
+    assert L._in_closed(os.path.join(ws, "change", "closed", "c.md"), ws)
+    for parts in (("change", "c.md"), ("change", "closed_old", "c.md"),
+                  ("change", "enclosed", "c.md"), ("change", "c-closed.md")):
+        assert not L._in_closed(os.path.join(ws, *parts), ws), parts
