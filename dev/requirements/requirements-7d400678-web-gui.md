@@ -3,7 +3,7 @@
 Created: 2026 November 30
 
 **UUID:** `7d400678`
-**Status:** Draft 2026-11-30 (v0.2).
+**Status:** Draft 2026-11-30 (v0.3).
 **Proposal:** `dev/proposals/proposal-5bcd46ad-ai-go-pivot.md` v0.12, §7.0 Phase 3 (D-17)
 **Prototype:** `dev/mockups/webui-prototype.html` (interactive, simulated data)
 **Superseded for the GUI:** `dev/requirements/requirements-0c6aedee-project-overwatch.md` CON-07 (read-only) and the static-HTML, no-server architecture (D-17)
@@ -241,6 +241,7 @@ The GUI serves downstream projects only. Development of AI-G&O itself continues 
 |---|---|
 | FR-14-01 | The monitoring of Overwatch FR-01 (engine state, context budget, compliance alerts, phase) is provided by the Dashboard and Engine screens. |
 | FR-14-02 | The disposition of the parked Overwatch requirements FR-02 to FR-10 is recorded in §10.0. |
+| FR-14-03 | When the GUI is delivered, Overwatch is removed: `ai/webui/src/overwatch.py`, its tests, the generated `overwatch.html` and `ai/dashboard-alerts.md` (DEP-11). Until then Overwatch remains the monitoring tool. |
 
 ### 4.15 FR-15 Tests
 
@@ -312,6 +313,7 @@ Changes outside the GUI that these requirements need. Each is raised as its own 
 | DEP-08 | A Web GUI guide for operators, shipped in `ai/webui/doc/`. | FR-17-03 |
 | DEP-09 | An operator testing guide, shipped with the governance model in `ai/governance/<name>/doc/`: test types, on-target and hardware-in-the-loop testing, progressive validation, test targets. `docs/guide-software-testing.md` is not propagated to downstream projects. | FR-15, FR-17-03 |
 | DEP-10 | Manifest: explanations of the governance model's terms (stages, statuses, keywords) for tips. | FR-17-01 |
+| DEP-11 | Framework: removal of Overwatch and its references — `ai/webui/src/overwatch.py`, `tests/webui/test_overwatch.py`, `ai/dashboard-alerts.md` in the declared project files (governance P10.6), and the mentions in `governance.md`, `primer.md` (and its copy `docs/claude/primer.md`), `bin/propagate.sh`, `bin/release.sh`, `bin/migrate-layout.sh`, engine tests, `README.md`, `CLAUDE.md` and the user guides. Downstream copies are relocated by propagation, which never deletes. | FR-14-03 |
 
 [Return to Table of Contents](#table-of-contents)
 
@@ -366,7 +368,7 @@ Deferred items are to be considered for later phases.
 | OQ-02 | Which sampling parameters does the Mistral API accept? The prototype assumes temperature, max_tokens, top_p and presence_penalty; not verified. To be resolved in testing. | FR-03-08 |
 | OQ-03 | Git treatment of the GUI's project data. **Resolved 2026-11-30:** the quarantine folder (`ai-local/`, to become `ai/deprecated/`) and the GUI's data are separated; the data goes to `ai/chat/` with profiles committed and sessions ignored (CON-10, DEP-03). | Resolved |
 | OQ-04 | Running tests outside an engine run, and viewing the downstream application's logs. **Resolved 2026-11-30:** Tests and Logs screens (FR-15, FR-16) with test targets; narrow CON-06 exception for test runs. | Resolved |
-| OQ-05 | Disposition of `ai/webui/src/overwatch.py`, `overwatch.html` and `ai/dashboard-alerts.md` once the GUI replaces Overwatch. | FR-14 |
+| OQ-05 | Disposition of `ai/webui/src/overwatch.py`, `overwatch.html` and `ai/dashboard-alerts.md` once the GUI replaces Overwatch. **Resolved 2026-11-30:** deleted when the GUI is delivered (FR-14-03, DEP-11). | Resolved |
 | OQ-06 | Technology, server structure, storage formats for sessions and archives, and the plugin mechanism. **Resolved 2026-11-30:** left to the design. | Design |
 | OQ-07 | Is the planner's default profile per governance model enough, or does each stage need its own? **Resolved 2026-11-30:** one planner profile per governance model. | Resolved |
 
@@ -442,6 +444,7 @@ Design, test and code traceability entries are added when those documents exist.
 
 | Version | Date | Description |
 |---|---|---|
+| 0.3 | 2026-11-30 | OQ-05 resolved: Overwatch removed when the GUI is delivered; FR-14-03 and DEP-11 added. All open questions resolved except OQ-02 (to be resolved in testing). |
 | 0.2 | 2026-11-30 | OQ-01, OQ-03, OQ-04, OQ-06 and OQ-07 resolved; OQ-02 left to testing. CON-06 exception for test runs; CON-10, FR-03-12, FR-13-05 and DEP-03: GUI data in `ai/chat/`, quarantine separated (`ai/deprecated/`); DEP-05 one planner profile in the governance model folder. Added FR-15 Tests, FR-16 Logs, FR-17 Help and Tips, FR-13-08, DEP-08 to DEP-10, V-08, V-09, out-of-scope row for a testing stage, glossary terms; traceability for block 6 and Overwatch FR-02. |
 | 0.1 | 2026-11-30 | Initial draft from the requirements sessions of 2026-11-25 to 2026-11-30 and the prototype `dev/mockups/webui-prototype.html` |
 
