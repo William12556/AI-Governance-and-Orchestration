@@ -5,7 +5,7 @@ change_info:
   id: "change-12dc7ae4"
   title: "Web GUI server, security, start command, plugin loader, live updates and page shell (work item 1b)"
   date: "2026-12-03"
-  status: "approved"  # operator approval 2026-12-03 (given after implementation); amendment 1 2026-12-03
+  status: "implemented"  # operator approval 2026-12-03 (given after implementation); amendment 1 2026-12-03; implemented and merged 2026-12-03 (9e8a640)
   priority: "medium"
   iteration: 1
   coupled_docs:
@@ -107,6 +107,9 @@ version_history:
   - version: "1.1"
     date: "2026-12-03"
     changes: ["Approved by the operator on 2026-12-03, after the first session had implemented it. Amendment 1 (operator approval 2026-12-03): change-3ea20c48 T1 asserts the six moved modules instead of a count of six, so paths.py is allowed (report-12dc7ae4 v1.0 §6.0 option a). Deviations 2 to 6 of report v1.0 §5.0 accepted by the operator on 2026-12-03. Resumed on branch claude/adoring-cannon-9xd8wf"]
+  - version: "1.2"
+    date: "2026-12-03"
+    changes: ["Implemented in two sessions per prompt-12dc7ae4 (report-12dc7ae4 v1.1; merged 9e8a640, fast-forward). Operator browser check in GTach, Safari, 2026-12-03: title bar, address, layout switch, empty sidebar with 'No screens installed.', over/under default and chat region shown as specified. ai/core/README.md 1.3. Open points for work item 1c (report v1.0 §6.0): reserve plugin ids shell and events; state folder watched as resolved at start; unused _STATE_REL in engine-mcp"]
 
 metadata:
   copyright: "Copyright (c) 2026 William Watson. MIT License."

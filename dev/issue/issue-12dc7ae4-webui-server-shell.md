@@ -5,7 +5,7 @@ issue_info:
   id: "issue-12dc7ae4"
   title: "Web GUI work item 1b: no server, security, start command, plugin loader, live updates or page shell"
   date: "2026-12-03"
-  status: "open"
+  status: "resolved"  # change-12dc7ae4 implemented and merged 2026-12-03 (9e8a640)
   severity: "medium"
   type: "requirement_change"
   iteration: 1
@@ -64,6 +64,9 @@ version_history:
   - version: "1.0"
     date: "2026-12-03"
     changes: ["Initial issue"]
+  - version: "1.1"
+    date: "2026-12-03"
+    changes: ["Status resolved: change-12dc7ae4 implemented and merged (9e8a640, fast-forward); verification audit open"]
 
 metadata:
   copyright: "Copyright (c) 2026 William Watson. MIT License."
