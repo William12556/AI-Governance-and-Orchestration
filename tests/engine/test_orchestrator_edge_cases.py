@@ -213,7 +213,7 @@ def test_t9_stall_detection_blocks(orch, log, project, monkeypatch):
 # --- issue-c37198be defects --------------------------------------------------
 
 def test_d1_mcp_bounded_below_2():
-    with open(os.path.join(ENGINE_DIR, "requirements.txt")) as fh:
+    with open(os.path.join(ENGINE_DIR, "..", "core", "requirements.txt")) as fh:  # change-3ea20c48
         mcp_lines = [ln for ln in fh if ln.strip().startswith("mcp")]
     assert mcp_lines and "<2" in mcp_lines[0]
 

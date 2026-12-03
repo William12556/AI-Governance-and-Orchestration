@@ -214,3 +214,42 @@ def test_overwatch_reads_configured_state_dir(tmp_path):
     assert overwatch.resolve_paths(tmp_path).engine_state == tmp_path / "ai" / "state"
     (tmp_path / "ai" / "config.yaml").write_text('loop:\n  state_dir: "ai/runtime"\n')
     assert overwatch.resolve_paths(tmp_path).engine_state == tmp_path / "ai" / "runtime"
+
+
+# --- change-3ea20c48: stages.py lookup (ai/core/src/, fallback ai/engine/src/) ---
+
+def _bare_project(tmp_path):
+    """A project with ai/config.yaml, a placeholder orchestrator and the proj fixture's prompt."""
+    ai = tmp_path / "ai"
+    (ai / "engine" / "src").mkdir(parents=True)
+    (ai / "engine" / "src" / "orchestrator.py").write_text("")
+    (ai / "config.yaml").write_text('loop:\n  state_dir: "ai/runtime"\n')
+    prompt_dir = ai / "workspace" / "prompt"
+    prompt_dir.mkdir(parents=True)
+    (prompt_dir / f"prompt-{U}-x.md").write_text('```yaml\nprompt_info:\n  id: "prompt-1a2b3c4d"\n```\n')
+    return tmp_path
+
+
+def test_work_status_falls_back_to_old_stages_path(proj, tmp_path):
+    """change-3ea20c48 T4: a project with only ai/engine/src/stages.py runs it."""
+    old = _bare_project(tmp_path / "old")
+    src = old / "ai" / "engine" / "src"
+    for name in ("stages.py", "manifest.py"):
+        with open(os.path.join(REPO, "ai", "engine", "src", name), encoding="utf-8") as fh:
+            (src / name).write_text(fh.read())
+    os.symlink(os.path.join(REPO, "ai", "engine", "recipes"), old / "ai" / "engine" / "recipes")
+    os.symlink(os.path.join(REPO, "ai", "governance"), old / "ai" / "governance")
+    assert not (old / "ai" / "core").exists()
+    assert server._stages_py(old.resolve()) == old.resolve() / "ai" / "engine" / "src" / "stages.py"
+    report = json.loads(server.work_status(str(old)))
+    expected = json.loads(server.work_status(str(proj)))
+    assert set(report) == set(expected)
+    assert set(report["work_items"][U]) == set(expected["work_items"][U])
+
+
+def test_stages_py_missing_names_new_path(tmp_path):
+    """change-3ea20c48 T5: with neither path, the error names ai/core/src/stages.py."""
+    root = _bare_project(tmp_path).resolve()
+    want = f"stages.py not found: {root / 'ai' / 'core' / 'src' / 'stages.py'}"
+    assert json.loads(server.work_status(str(root)))["error"] == want
+    assert server._task_document_error(root, f"ai/workspace/prompt/prompt-{U}-x.md") == want
