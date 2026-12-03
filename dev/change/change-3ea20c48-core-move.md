@@ -5,7 +5,7 @@ change_info:
   id: "change-3ea20c48"
   title: "Move shared engine modules to ai/core/src/ (web GUI work item 1a)"
   date: "2026-12-03"
-  status: "proposed"  # awaits operator approval
+  status: "approved"  # operator approval 2026-12-03; amendment 1 2026-12-03
   priority: "medium"
   iteration: 1
   coupled_docs:
@@ -98,6 +98,9 @@ version_history:
   - version: "1.0"
     date: "2026-12-03"
     changes: ["Initial change record"]
+  - version: "1.1"
+    date: "2026-12-03"
+    changes: ["Approved by the operator. Amendment 1 (operator decision 2026-12-03): manifest.py derives ENGINE_DIR from the ai/ folder (two lines, same value), because it resolved ai/engine/recipes/ relative to its own location (report-3ea20c48 v1.0 §1.0, §6.0 option a). Resumed on branch claude/inspiring-bardeen-2vjc04"]
 
 metadata:
   copyright: "Copyright (c) 2026 William Watson. MIT License."
