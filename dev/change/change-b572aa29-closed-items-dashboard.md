@@ -80,6 +80,9 @@ version_history:
   - version: "1.0"
     date: "2026-12-03"
     changes: ["Initial change record; approved by the operator on 2026-12-03 (fix approved as amendment 1 of change-1577d969)"]
+  - version: "1.1"
+    date: "2026-12-03"
+    changes: ["Amendment 1 (operator decision 2026-12-03): a closed item adds no notice of any kind; change-1577d969 T8 may give its closed item one active document (report-b572aa29 v1.0 §5.0 option 1). Resumed on branch claude/determined-galileo-2v1ar2"]
 
 metadata:
   copyright: "Copyright (c) 2026 William Watson. MIT License."

@@ -36,6 +36,7 @@ context:
   constraints:
     - "Execution environment: Claude Code cloud (Linux container, repository clone). No network other than package installation."
     - "Source changes are limited to ai/webui/src/services/items.py and status.py; test changes to adding cases in tests/webui/test_webui_services.py (and the fixture helper tests/webui/fixture_project.py if a closed item at an approval stage needs to be added; existing assertions unchanged)."
+    - "Amendment 1 (operator decision 2026-12-03): in tests/webui/test_webui_services.py, test_t8_notices (change-1577d969 T8) may be changed so that item ddddddd4 also has one active document (it is then open and its anomaly notice is still asserted); the total notice count changes only if the added document requires it. No other existing assertion changes."
     - "Governance changes are limited to creating the report named in deliverable.files and moving this prompt to dev/prompt/closed/. Do not edit any other document."
     - "Do not fix anything outside FR-01 and FR-02. Record observations in report §6.0, one line each."
     - "Git (CLAUDE.md §4.0): work on your session branch; record the starting commit; commit and push the branch; do not merge into main, open a pull request, force-push or rewrite history."
@@ -108,7 +109,7 @@ success_criteria:
   - "git diff touches only the files in deliverable.files and the prompt move"
   - "Commits pushed to the session branch, not merged; report §7.0 lists branch and hashes"
 
-notes: "The operator checks the Dashboard in GTach after the fix, then merges fast-forward only. One verification audit then covers change-1577d969 and change-b572aa29."
+notes: "Amendment 1 (operator decision 2026-12-03): the first session (branch claude/determined-galileo-2v1ar2, report v1.0) stopped because FR-02 conflicts with test_t8_notices; rule confirmed: a closed item adds no notice of any kind. Resume on that branch: keep its commit; implement FR-01, FR-02, the T8 change of amendment 1, T1, T2 and M1 to M3; add a version row to the report; then close this prompt. The operator checks the Dashboard in GTach after the fix, then merges fast-forward only. One verification audit then covers change-1577d969 and change-b572aa29."
 ```
 
 Copyright (c) 2026 William Watson. MIT License.
