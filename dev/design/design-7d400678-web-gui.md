@@ -3,7 +3,7 @@
 Created: 2026 November 30
 
 **UUID:** `7d400678`
-**Status:** Approved 2026-11-30 (v1.0); amended 2026-12-03 (v1.1, v1.2).
+**Status:** Approved 2026-11-30 (v1.0); amended 2026-12-03 (v1.1 to v1.3).
 **Requirements:** `dev/requirements/requirements-7d400678-web-gui.md` v1.0 (approved 2026-11-30)
 **Prototype:** `dev/mockups/webui-prototype.html`
 
@@ -179,6 +179,11 @@ Each service is a Python module in `ai/webui/src/services/`, used by one or more
 
 - Wraps `stages.scan(project_root, manifest)` from `ai/core/` and adds: next action (FR-06-02), pause state from the task register (FR-10-05), session info from `ai/chat/`, last activity (latest commit or file change of the item's documents), test runs (§7.8).
 - Next action, Waiting for you and notices are pure functions of the report, the task register, git state and `ai/chat/`; no model call (NFR-06).
+- Amendment v1.3 (operator decisions 2026-12-03, work item 1c):
+  - Engine status follows the engine's run record `run.json` with the rules Overwatch applies today (running, blocked, ship, ended, unknown, idle; stale markers ignored); the rules and the context-budget reading move to `ai/core/src/engine_control.py`. `engine-mcp` uses its state-file, BLOCKED and finished helpers with unchanged output; Overwatch keeps its copy until its removal.
+  - A work item's title is the `title` field of its earliest-stage document (`<class>_info.title`), read by `ai/core/src/docs.py`, else the file-name part after the UUID.
+  - The details panel lists each stage of the item's path with its evidence document and state, and the item's documents; related documents, audit reports, engine runs and document actions come with increments 2 to 4.
+  - An item is closed when all its documents are in `closed/` folders.
 
 ### 7.2 Documents and Templates
 
@@ -565,6 +570,7 @@ Internal documents only:
 | 1.0 | 2026-11-30 | Approved by the operator (status line and this row added 2026-12-03) |
 | 1.1 | 2026-12-03 | §13.0 amended: `parser.py` and `scope.py` move with their dependants; work item 1a is the move only; `docs.py`, `paths.py`, `atomic.py`, `engine_control.py` created in the increment that first needs them; tests of the moved code stay in `tests/engine/`; `engine-mcp` falls back to `ai/engine/src/stages.py` (operator decision 2026-12-03) |
 | 1.2 | 2026-12-03 | §3.2 polling file watch; §6.0 cookie on every request, Origin required on POST, CSP and nosniff; §14.0 increment 1 as work items 1a, 1b, 1c, screens without placeholders, `paths.py` in 1b and read-only `engine_control.py` in 1c, both used by `engine-mcp` (operator decisions 2026-12-03) |
+| 1.3 | 2026-12-03 | §7.1 work item 1c: engine status from `run.json` with Overwatch's rules in `engine_control.py`; title from the earliest document's title field (`docs.py`); details panel scope; closed item definition (operator decisions 2026-12-03) |
 
 ---
 
