@@ -11,7 +11,9 @@ A plugin is a folder in ai/webui/src/plugins/ holding plugin.yaml:
     help: {...}          # optional; ignored in work item 1b
 
 An invalid plugin, or two plugins with one id, stops the server start with
-PluginError naming the folder and the field. A plugin's routes are added to
+PluginError naming the folder and the field, in one line (change-1577d969,
+audit-12dc7ae4 F-01). The ids 'shell' and 'events' are reserved for the
+server's own /api/shell and /api/events (change-1577d969). A plugin's routes are added to
 its own sub-application mounted at /api/<id>/, so it cannot add routes
 elsewhere; the security middleware covers them. Its static files are the
 .js and .css files directly inside its folder.
@@ -32,6 +34,7 @@ import paths
 from manifest import Manifest, load_manifest, locate_manifest
 
 ID_PATTERN = re.compile(r"^[a-z][a-z0-9-]*$")
+RESERVED_IDS = ("shell", "events")  # change-1577d969: server routes /api/shell, /api/events
 STATIC_SUFFIXES = (".js", ".css")
 _FILE_NAME = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]*$")
 
@@ -62,8 +65,11 @@ class Plugin:
 class PluginContext:
     """Core services passed to register(app, ctx) (design §11.0)."""
 
-    def __init__(self, project_root: Path, publish: Callable[[str, Any], None]) -> None:
+    def __init__(self, project_root: Path, publish: Callable[[str, Any], None],
+                 hub: Any = None) -> None:
         self.project_root = Path(project_root)
+        # change-1577d969 (FR-05): the event hub; services compare hub.generation
+        self.hub = hub
         self.ai_dir = self.project_root / "ai"
         self.write_lock = asyncio.Lock()  # design §3.2: one write lock per process
         self._publish = publish
@@ -113,14 +119,18 @@ def load_plugin(folder: Path, seen: dict[str, Path]) -> Plugin:
     """Read and validate one plugin folder."""
     try:
         data = yaml.safe_load((folder / "plugin.yaml").read_text())
-    except (OSError, yaml.YAMLError) as e:
-        raise _err(folder, "plugin.yaml", f"cannot be read: {e}") from e
+    except Exception as e:  # noqa: BLE001 - OSError, YAMLError, RecursionError, ValueError, ...
+        # change-1577d969 (audit-12dc7ae4 F-01): the first line of the error only
+        first = (str(e).splitlines() or [type(e).__name__])[0] or type(e).__name__
+        raise _err(folder, "plugin.yaml", f"cannot be read: {first}") from e
     if not isinstance(data, dict):
         raise _err(folder, "plugin.yaml", "must be a mapping")
 
     plugin_id = data.get("id")
     if not isinstance(plugin_id, str) or not ID_PATTERN.match(plugin_id):
         raise _err(folder, "id", f"must match {ID_PATTERN.pattern}")
+    if plugin_id in RESERVED_IDS:  # change-1577d969
+        raise _err(folder, "id", f"'{plugin_id}' is reserved")
     if plugin_id in seen:
         raise _err(folder, "id", f"'{plugin_id}' is also used by {seen[plugin_id]}")
     if plugin_id != folder.name:
