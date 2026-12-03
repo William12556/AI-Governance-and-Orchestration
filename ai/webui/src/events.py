@@ -7,6 +7,11 @@ about once a second (no watcher package, design §3.2 v1.2) and sends one
 'state' event naming the changed areas. publish() sends any typed event to
 all clients. Each client has a bounded queue; a client whose queue is full
 or whose connection is closed is dropped without affecting the others.
+
+change-1577d969: generation counts the state events naming workspace,
+engine or config, so services recompute only after such an event (FR-05).
+An area given a resolver is re-resolved after each poll that reports
+'config', so a changed loop.state_dir is watched without a restart.
 """
 
 from __future__ import annotations
@@ -25,6 +30,8 @@ KEEPALIVE_INTERVAL = 15.0
 QUEUE_SIZE = 100
 
 Snapshot = dict[str, dict[str, tuple[int, int]]]
+# change-1577d969: the areas whose state events invalidate service results (FR-05)
+GENERATION_AREAS = frozenset({"workspace", "engine", "config"})
 
 
 def format_event(event_type: str, data: Any) -> str:
@@ -71,8 +78,13 @@ class EventHub:
     """SSE clients and the file poll over the watched areas."""
 
     def __init__(self, areas: dict[str, Path], interval: float = POLL_INTERVAL,
-                 keepalive: float = KEEPALIVE_INTERVAL, queue_size: int = QUEUE_SIZE) -> None:
+                 keepalive: float = KEEPALIVE_INTERVAL, queue_size: int = QUEUE_SIZE,
+                 resolvers: dict[str, Callable[[], Path]] | None = None) -> None:
         self.areas = dict(areas)
+        # change-1577d969: area -> function giving its current path, called after a 'config' change
+        self.resolvers = dict(resolvers or {})
+        # change-1577d969 (FR-05): incremented with each state event for GENERATION_AREAS
+        self.generation = 0
         self.interval = interval
         self.keepalive = keepalive
         self.queue_size = queue_size
@@ -98,6 +110,10 @@ class EventHub:
 
     def publish(self, event_type: str, data: Any) -> None:
         """Send one typed event to every client; drop closed and full clients."""
+        # change-1577d969 (FR-05): count state events that invalidate service results
+        if (event_type == "state" and isinstance(data, dict)
+                and GENERATION_AREAS.intersection(data.get("areas") or ())):
+            self.generation += 1
         message = format_event(event_type, data)
         for client in list(self.clients):
             if client.is_closed():
@@ -125,9 +141,24 @@ class EventHub:
     def changed_areas(self, new: Snapshot) -> list[str]:
         return sorted(name for name in new if new[name] != self._last.get(name, {}))
 
+    def reresolve(self, new: Snapshot) -> None:
+        """Re-resolve the areas with a resolver; rescan those whose path changed (change-1577d969)."""
+        for name, resolve in self.resolvers.items():
+            try:
+                path = Path(resolve())
+            except Exception:  # noqa: BLE001 - keep watching the previous path
+                continue
+            if path != self.areas.get(name):
+                self.areas[name] = path
+                new[name] = _scan_area(path)
+
     async def poll_once(self) -> list[str]:
         new = await asyncio.to_thread(self.snapshot)
         changed = self.changed_areas(new)
+        if "config" in changed and self.resolvers:
+            # change-1577d969: a changed loop.state_dir moves the watched engine area
+            await asyncio.to_thread(self.reresolve, new)
+            changed = self.changed_areas(new)
         self._last = new
         if changed:
             self.publish("state", {"areas": changed})

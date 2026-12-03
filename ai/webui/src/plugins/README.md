@@ -9,6 +9,7 @@ Created: 2026 December 3
 - [1.0 Purpose](#10-purpose)
 - [2.0 plugin.yaml](#20-pluginyaml)
 - [3.0 Rules](#30-rules)
+- [4.0 Core Plugins](#40-core-plugins)
 - [Version History](#version-history)
 
 ---
@@ -32,9 +33,9 @@ routes: routes.py    # optional; Python file in the folder defining register(app
 help: {}             # optional; not used yet
 ```
 
-`render(api)` receives `api.element` (the context panel), `api.get(path)` and `api.post(path, body)` (JSON; `post` sends the request token) and `api.on(eventType, callback)` (live events, such as `state`).
+`render(api)` receives `api.element` (the context panel), `api.get(path)` and `api.post(path, body)` (JSON; `post` sends the request token), `api.on(eventType, callback)` (live events, such as `state`), `api.open(screenId, params)` (selects another screen and passes `params` to it) and `api.params` (the `params` of `api.open`; undefined when the screen was selected in the sidebar).
 
-`register(app, ctx)` adds routes to `app`, an aiohttp sub-application mounted at `/api/<id>/`. `ctx` provides `project_root`, `ai_dir`, `state_dir()`, `manifest()`, `write_lock` (one `asyncio.Lock` per process) and `publish(event_type, data)`.
+`register(app, ctx)` adds routes to `app`, an aiohttp sub-application mounted at `/api/<id>/`. `ctx` provides `project_root`, `ai_dir`, `state_dir()`, `manifest()`, `write_lock` (one `asyncio.Lock` per process), `publish(event_type, data)` and `hub` (the event hub; the services in `ai/webui/src/services/` compare its `generation` to reuse cached results).
 
 [Return to Table of Contents](#table-of-contents)
 
@@ -42,7 +43,7 @@ help: {}             # optional; not used yet
 
 ## 3.0 Rules
 
-1. `id` equals the folder name and matches `^[a-z][a-z0-9-]*$`; two plugins cannot share an id.
+1. `id` equals the folder name and matches `^[a-z][a-z0-9-]*$`; two plugins cannot share an id. The ids `shell` and `events` are reserved for the server's `/api/shell` and `/api/events`.
 2. `label` is a non-empty string; `order` is an integer.
 3. `screen` names a `.js` file directly in the folder; `routes`, if set, names a `.py` file directly in the folder that defines `register(app, ctx)`.
 4. An invalid plugin stops the server start with one line naming the folder and the field.
@@ -54,11 +55,25 @@ help: {}             # optional; not used yet
 
 ---
 
+## 4.0 Core Plugins
+
+| Plugin | Label | Order | Routes | Purpose |
+|---|---|---|---|---|
+| `dashboard` | Dashboard | 10 | `GET /api/dashboard/` | Engine, context budget and git cards; Waiting for you; pipeline counts; notices (read-only) |
+| `items` | Work items | 20 | `GET /api/items/`, `GET /api/items/{uuid}` | Work items table with search, stage filter and Show closed; details panel (read-only) |
+
+Both use the services in `ai/webui/src/services/` (change-1577d969).
+
+[Return to Table of Contents](#table-of-contents)
+
+---
+
 ## Version History
 
 | Version | Date | Description |
 |---|---|---|
 | 1.0 | 2026-12-03 | Initial document (change-12dc7ae4) |
+| 1.1 | 2026-12-03 | §2.0 api.open, api.params, ctx.hub; §3.0 reserved ids; §4.0 core plugins (change-1577d969) |
 
 ---
 

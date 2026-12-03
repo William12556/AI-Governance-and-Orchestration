@@ -166,7 +166,7 @@ def create_app(project_root: Path, token: str, port: int, *,
         "engine": paths.state_dir(root),
         "config": root / "ai" / "config.yaml",
         "chat": root / "ai" / "chat",
-    })
+    }, resolvers={"engine": lambda: paths.state_dir(root)})  # change-1577d969: re-resolved on config
     app = web.Application(middlewares=[security.make_middleware(token, port)])
     app.on_response_prepare.append(security.add_security_headers)
     app[HUB_KEY] = hub
@@ -211,7 +211,7 @@ def create_app(project_root: Path, token: str, port: int, *,
     app.router.add_get("/api/shell", shell)
     app.router.add_get("/api/events", hub.handle)
 
-    ctx = plugin_loader.PluginContext(root, hub.publish)
+    ctx = plugin_loader.PluginContext(root, hub.publish, hub)  # change-1577d969: hub for FR-05
     for plugin in loaded:
         if plugin.register is None:
             continue

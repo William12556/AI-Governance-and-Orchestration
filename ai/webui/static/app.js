@@ -2,6 +2,8 @@
   AI-G&O web GUI shell (design-7d400678 §3.1, §5.0, §11.0, FR-01; change-12dc7ae4).
   Title bar, screen registry sidebar, context panel, chat region, layouts and
   live updates. Screens are plugins: an ES module exporting render(api).
+  change-1577d969 (FR-09): api.open(screenId, params) selects another screen
+  and passes params to its render as api.params (undefined from the sidebar).
   No external library, no inline script or style (Content-Security-Policy).
   Copyright (c) 2026 William Watson. MIT License.
 */
@@ -90,7 +92,7 @@ function renderNav() {
   $('nav').replaceChildren(...buttons);
 }
 
-async function select(id) {
+async function select(id, params) {
   const screen = screens.find(s => s.id === id);
   if (!screen) return;
   const mine = ++generation;
@@ -104,6 +106,8 @@ async function select(id) {
     element,
     get,
     post,
+    params,  // change-1577d969: set by api.open, undefined from the sidebar
+    open(screenId, openParams) { if (mine === generation) select(screenId, openParams); },
     on(type, callback) {
       if (mine !== generation) return;
       listen(type);

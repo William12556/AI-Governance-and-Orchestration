@@ -6,6 +6,7 @@
  --bg:light-dark(#ffffff,#161618);--fg:light-dark(#1d1d1f,#e8e8ea);--muted:light-dark(#6e6e73,#9a9aa0);
  --panel:light-dark(#f5f5f7,#1f1f23);--border:light-dark(#d2d2d7,#34343a);--accent:light-dark(#0a64d8,#4c9aff);
  --accent-fg:light-dark(#ffffff,#0b0b0c);--err:light-dark(#cf222e,#f85149);
+ --ok:light-dark(#1a7f37,#3fb950);--warn:light-dark(#9a6700,#d29922);
  --mono:ui-monospace,SFMono-Regular,Menlo,monospace;
  --hdr:46px;--chf:.6}
 *{box-sizing:border-box;min-width:0}
@@ -46,3 +47,33 @@ body.stack aside.collapsed #split{display:none}
 body.stack aside.collapsed .chead{flex-direction:row;padding:6px 12px}
 body.stack aside.collapsed #chatToggle{writing-mode:horizontal-tb;padding:2px 8px}
 @media(max-width:900px){body{grid-template-columns:150px minmax(0,1fr) auto}aside{width:290px}}
+/* Screens: Dashboard and Work items (change-1577d969; appearance of dev/mockups/webui-prototype.html) */
+h1{font-size:19px;margin:0 0 12px}h2{font-size:15px;margin:22px 0 8px}
+.card{border:1px solid var(--border);border-radius:8px;padding:12px 14px;background:var(--bg)}
+.grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr))}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.between{justify-content:space-between}
+.lbl{font-size:12px;color:var(--muted);margin-bottom:2px}.big{font-size:20px;font-weight:600;margin-bottom:4px;overflow-wrap:anywhere}
+input,select{font:inherit;color:var(--fg);background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:5px 8px;max-width:100%}
+input:focus-visible,select:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+table{border-collapse:collapse;width:100%}th,td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--border);vertical-align:middle}
+th{font-size:12px;color:var(--muted);font-weight:600}tr.sel{background:var(--panel)}tr.click{cursor:pointer}tr.click:hover{background:var(--panel)}
+code{font-family:var(--mono);font-size:12.5px;overflow-wrap:anywhere}
+.chip{display:inline-block;font-size:12px;padding:1px 8px;border-radius:10px;border:1px solid var(--border);white-space:nowrap}
+.s-done{border-color:var(--ok);color:var(--ok)}.s-blocked{border-color:var(--err);color:var(--err)}
+.s-run,.s-current{border-color:var(--accent);color:var(--accent)}
+.pipe{display:inline-flex;gap:4px;align-items:center;flex-wrap:wrap}.pipe .arrow{color:var(--muted)}
+.alert{padding:6px 10px;border-left:3px solid;margin:4px 0;background:var(--panel);border-radius:0 4px 4px 0}
+.alert.info{border-color:var(--accent)}
+.uuid{font-family:var(--mono);font-weight:700;color:var(--accent)}td .uuid{font-size:12.5px}h2 .uuid{font-size:15px}
+.stale{color:var(--warn)}
+.note{font-size:12px;color:var(--muted);margin-top:8px}.gap-top{margin-top:12px}
+button.link{font:inherit;border:0;background:none;padding:0;color:var(--accent);cursor:pointer;text-align:left}
+button.link:hover{text-decoration:underline}
+.count{font-size:20px;font-weight:600;display:block}
+.pcount{display:inline-flex;flex-direction:column;align-items:center;min-width:76px;padding:6px 10px}
+/* FR-01-08: the table takes the space available and scrolls; the details panel stays visible below it */
+.fill{display:flex;flex-direction:column;height:100%;min-height:0}.fill>*{flex:none}
+.fill>.tscroll{flex:1 1 auto;min-height:90px;overflow:auto}
+.fill>.details{flex:0 1 auto;max-height:55%;min-height:0;overflow:auto}
+.tscroll thead th{position:sticky;top:0;background:var(--bg);z-index:1}
+main:has(> .fill){padding-bottom:18px}
