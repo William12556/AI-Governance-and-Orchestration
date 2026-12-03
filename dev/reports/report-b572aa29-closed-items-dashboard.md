@@ -19,9 +19,9 @@ Created: 2026 December 3
 
 ## 1.0 Summary
 
-- Stopped before implementation under the stop condition "on a conflict with existing code or tests". FR-02 conflicts with an existing assertion of `test_t8_notices` (§5.0).
-- No source or test file was changed. The prompt is not closed and stays in `dev/prompt/`.
-- FR-01 alone has no conflict found, but it was not implemented separately: the prompt treats FR-01 and FR-02 as one change with shared tests (T1 covers both).
+- v1.0 (first session) stopped on the conflict between FR-02 and `test_t8_notices` (§5.0). The operator decided amendment 1 (2026-12-03): a closed item adds no notice of any kind; T8 may give item `ddddddd4` one active document.
+- v1.1 (resumed session): FR-01 and FR-02 implemented; T8 changed as amendment 1 permits; T1 and T2 added. All tests pass; M1 to M3 each fail T1; both checkers unchanged.
+- The prompt is closed (`dev/prompt/closed/`); the issue and change documents remain active.
 
 [Return to Table of Contents](#table-of-contents)
 
@@ -31,7 +31,13 @@ Created: 2026 December 3
 
 | File | Change |
 |---|---|
-| `dev/reports/report-b572aa29-closed-items-dashboard.md` | New (this report) |
+| `ai/webui/src/services/items.py` | FR-01: `_build` computes `closed` once; `inactive` is false when the item is closed |
+| `ai/webui/src/services/status.py` | FR-02: `open_items` defined before the waiting list; approval and ready entries, inactive notices and item anomaly notices iterate over `open_items` (the pipeline already did) |
+| `tests/webui/test_webui_services.py` | T1, T2 and fixture `closed_item` added; `test_t8_notices` adds `ai/workspace/change/change-ddddddd4-delta.md` (status `proposed`) per amendment 1 |
+| `dev/reports/report-b572aa29-closed-items-dashboard.md` | v1.0 stop report; v1.1 this update |
+| `dev/prompt/closed/prompt-b572aa29-closed-items-dashboard.md` | Moved from `dev/prompt/` |
+
+`tests/webui/fixture_project.py` was not changed.
 
 [Return to Table of Contents](#table-of-contents)
 
@@ -41,16 +47,36 @@ Created: 2026 December 3
 
 ### 3.1 Baseline
 
-`python3 -m pytest tests/engine tests/webui tests/core -q` at 4da4ff6: 1033 passed, 4 skipped, 0 failed.
+- v1.0 at 4da4ff6: 1033 passed, 4 skipped, 0 failed.
+- v1.1 at ad10d8a (after merging origin/main), before any edit: 1033 passed, 4 skipped, 0 failed (`python3 -m pytest tests/engine tests/webui tests/core -q`). The first attempt had 3 collection errors because the container lacked the dependencies; resolved by the prompt's setup command, not by a code change.
 
-### 3.2 Conflict confirmation (not committed)
+### 3.2 Conflict confirmation (v1.0, not committed)
 
 - Probe: the fixture of `test_t8_notices` (fixture project plus `ai/workspace/issues/closed/issue-ddddddd4-delta.md`, status `draft`) gives item `ddddddd4` with `closed` true and the anomaly `ai/workspace/issues/closed/issue-ddddddd4-delta.md: closed with status 'draft'`.
-- Temporary edit of `status.py` (anomaly notices only for items with `closed` false), then `pytest tests/webui/test_webui_services.py -k t8`: `test_t8_notices` fails at `assert "ai/workspace/issues/closed/issue-ddddddd4-delta.md: closed with status 'draft'" in notices`. The edit was reverted with `git checkout`.
+- Temporary edit of `status.py` (anomaly notices only for items with `closed` false): `test_t8_notices` fails at the anomaly assertion. Reverted.
 
-### 3.3 Final run, new tests, M1 to M3
+### 3.3 Final run
 
-Not run: no implementation (§1.0).
+Same command after the change: 1035 passed, 4 skipped, 0 failed (baseline plus T1 and T2). `tests/webui/test_webui_services.py`: 22 passed.
+
+### 3.4 New tests
+
+| Test | Fixture | Result |
+|---|---|---|
+| `test_b572aa29_t1_closed_item_no_waiting_no_notice` | Item `eeeeeee5`: `issues/closed/issue-…-epsilon.md` (status `open`), `change/closed/change-…-epsilon.md` (`approved`), `change/closed/change-…-epsilon-draft.md` (`proposed`), committed 10 days ago; next action `You approve change`; anomaly `…-epsilon-draft.md: closed with status 'proposed'` | Pass: `closed` true, `inactive` false; no waiting entry and no notice names the UUID |
+| `test_b572aa29_t2_reopened_item_waiting_and_notices` | Same, then `git mv` of the approved change document to `change/` committed 10 days ago | Pass: `closed` false, `inactive` true; approval entry, inactive notice and every anomaly of the item among the notices |
+
+The prompt's T1 suggested "a document closed with a non-complete status" as the anomaly. A closed issue with a non-complete status keeps the item at the issue stage (next action Planner), not at an approval stage; the anomaly is therefore placed on a second change document, so the stage's evidence stays complete through the approved one (§6.0).
+
+### 3.5 Mutations (not committed; full offline suite each)
+
+| Mutation | Result | First failing test |
+|---|---|---|
+| M1: `inactive` ignores `closed` | 1 failed, 1034 passed, 4 skipped | `test_b572aa29_t1_closed_item_no_waiting_no_notice` |
+| M2: both waiting loops over `all_items` | 1 failed, 1034 passed, 4 skipped | `test_b572aa29_t1_closed_item_no_waiting_no_notice` |
+| M3: anomaly notices over `all_items` | 1 failed, 1034 passed, 4 skipped | `test_b572aa29_t1_closed_item_no_waiting_no_notice` |
+
+Sources were restored after each mutation; the committed diff was checked against the intended one.
 
 [Return to Table of Contents](#table-of-contents)
 
@@ -60,10 +86,10 @@ Not run: no implementation (§1.0).
 
 | Check | Baseline | Final |
 |---|---|---|
-| `python3 ai/engine/src/linter.py dev` | 0 errors, 4 warnings | unchanged (no governed document edited besides this new report) |
-| `python3 ai/engine/src/protocol_checker.py dev` | 0 errors, 0 warnings | unchanged |
+| `python3 ai/engine/src/linter.py dev` | 0 errors, 4 warnings | 0 errors, 4 warnings |
+| `python3 ai/engine/src/protocol_checker.py dev` | 0 errors, 0 warnings | 0 errors, 0 warnings |
 
-The final figures are recorded after the report commit in §7.0.
+The final figures were taken after the source and test commits; they are re-run after the report commit and prompt move (§7.0).
 
 [Return to Table of Contents](#table-of-contents)
 
@@ -71,9 +97,8 @@ The final figures are recorded after the report commit in §7.0.
 
 ## 5.0 Deviations
 
-- **Stop: FR-02 conflicts with `test_t8_notices`.** `tests/webui/test_webui_services.py::test_t8_notices` (change-1577d969 T8) creates item `ddddddd4` whose only document is `issues/closed/issue-ddddddd4-delta.md` with status `draft`, and asserts that its anomaly `closed with status 'draft'` is among the notices and that there are exactly 4 notices. That item is closed under the rule of `items.py:178` (every document in `closed/`). FR-02 requires item anomaly notices only for items that are not closed, and the prompt's own T1 requires that a closed item's "document closed with a non-complete status" anomaly produce no notice. The two cannot both hold, and the prompt's constraints keep existing assertions unchanged. The planner must decide one of:
-  1. Amend T8 (e.g. give `ddddddd4` a second, active document, so the item is open and its anomaly is still shown), and authorise that edit to the existing test; or
-  2. Keep anomaly notices for closed items (FR-02 limited to waiting entries and inactive notices), and drop the anomaly part of the prompt's T1 and M3.
+- v1.0: stop under "conflict with existing code or tests". `test_t8_notices` asserted an anomaly notice for item `ddddddd4`, whose only document was closed; FR-02 forbids it. Options offered: (1) amend T8 so the item is open; (2) keep anomaly notices for closed items. The operator chose option 1 (amendment 1, 2026-12-03).
+- v1.1: none. The T8 edit is the one amendment 1 permits; the notice count stays 4.
 
 [Return to Table of Contents](#table-of-contents)
 
@@ -81,7 +106,9 @@ The final figures are recorded after the report commit in §7.0.
 
 ## 6.0 Observations
 
-- FR-02 vs T8: conflict as in §5.0; the anomaly that T8 checks ("closed with status") can, by its nature, arise on a fully closed item, so option 2 of §5.0 would keep the only notice that flags a mis-closed record.
+- With FR-02, a document closed with a non-complete status on a fully closed item is no longer shown anywhere on the Dashboard; it remains in the item's `anomalies` (details panel) and in `stages.py` output.
+- The T1 anomaly could not be a closed issue with a non-complete status: that leaves the item at the issue stage (Planner), not at an approval stage (§3.4).
+- The first test run in a fresh container fails at collection until the engine and webui requirements are installed.
 
 [Return to Table of Contents](#table-of-contents)
 
@@ -90,8 +117,12 @@ The final figures are recorded after the report commit in §7.0.
 ## 7.0 Session branch, starting commit and commit hashes
 
 - Session branch: `claude/determined-galileo-2v1ar2`
-- Starting commit: `4da4ff6f45f0f5ce9ac109d4e4c25f0ba45d131a`
-- Commits: this report only (`docs(dev)`); its hash is the branch head after push.
+- v1.0 starting commit: `4da4ff6f45f0f5ce9ac109d4e4c25f0ba45d131a`; v1.0 commit `ac300dd` (this report).
+- v1.1 starting commit: `ad10d8a06cd0faf873b19e7736faa747cdc71166` (merge of origin/main at `ad24c70`, amendment 1).
+- `a32971c` fix(webui): closed work items add no waiting entry and no notice
+- `48459e8` test(webui): closed items on the dashboard (change-b572aa29 T1, T2)
+- docs(dev) commit with this report v1.1 and the prompt move: the branch head after push.
+- Not merged into `main`; no pull request.
 
 [Return to Table of Contents](#table-of-contents)
 
@@ -102,6 +133,7 @@ The final figures are recorded after the report commit in §7.0.
 | Version | Date | Description |
 |---|---|---|
 | 1.0 | 2026-12-03 | Initial report: stopped on the FR-02 conflict with test_t8_notices; no source change; prompt left active |
+| 1.1 | 2026-12-03 | Resumed under amendment 1: FR-01, FR-02, T8 change, T1, T2, M1 to M3; prompt closed |
 
 ---
 
