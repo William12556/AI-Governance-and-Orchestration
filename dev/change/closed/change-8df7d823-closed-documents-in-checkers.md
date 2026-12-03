@@ -5,7 +5,7 @@ change_info:
   id: "change-8df7d823"
   title: "Checkers skip closed documents; closed documents remain reference targets"
   date: "2026-11-30"
-  status: "implemented"  # operator approval 2026-11-30; implemented and merged 2026-11-30 (6f1c570)
+  status: "verified"  # operator approval 2026-11-30; implemented 2026-11-30 (6f1c570); verified 2026-11-30 (audit-8df7d823)
   priority: "medium"
   iteration: 1
   coupled_docs:
@@ -133,6 +133,9 @@ version_history:
   - version: "1.1"
     date: "2026-11-30"
     changes: ["Approved by the operator and implemented per prompt-8df7d823 (report-8df7d823; merged 6f1c570). Governance 12.15 Appendix A.5 amended by the planner. GTach check 2026-11-30: 0 errors, 0 findings on closed documents"]
+  - version: "1.2"
+    date: "2026-12-03"
+    changes: ["Status verified: audit-8df7d823-verification-2026-11-30, no findings. Correction (audit O-01): prompt-8df7d823 FR-03 and T5 state that an active document with a terminal status stays an ERROR; it was and remains a WARN, and the implementation correctly kept it. Note (audit O-05): merge 6f1c570 was a merge commit, not fast-forward as CLAUDE.md §4.0 requires; later merges use --ff-only. Approver: operator, 2026-12-03"]
 
 metadata:
   copyright: "Copyright (c) 2026 William Watson. MIT License."
