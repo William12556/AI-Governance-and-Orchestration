@@ -381,7 +381,7 @@ def test_core_imports_no_engine_or_webui_module():
             elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
                 found.add(node.module.split(".")[0])
         names[fname] = found
-    assert len(names) == 6
+    assert {"providers.py", "mcp_client.py", "manifest.py", "stages.py", "parser.py", "scope.py"} <= set(names)
     assert {f: n & _NOT_CORE for f, n in names.items() if n & _NOT_CORE} == {}
 
 
