@@ -26,8 +26,12 @@ import sys
 import uuid
 from pathlib import Path
 
-import yaml
 from mcp.server.fastmcp import FastMCP
+
+# change-12dc7ae4: the state folder rule lives in ai/core/src/paths.py
+sys.path.insert(1, os.path.normpath(os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "..", "..", "core", "src")))
+import paths  # noqa: E402
 
 mcp = FastMCP("engine-mcp")
 
@@ -86,13 +90,11 @@ def _validate_project(project_dir: str) -> tuple[Path, Path, Path, Path]:
 
 
 def _state_dir_from_config(config: Path) -> str:
-    """loop.state_dir from ai/config.yaml, else ai/state (change-793992ae, L-01)."""
-    try:
-        data = yaml.safe_load(config.read_text()) or {}
-        value = (data.get("loop") or {}).get("state_dir")
-    except Exception:
-        value = None
-    return str(value) if isinstance(value, str) and value.strip() else _STATE_REL
+    """loop.state_dir from ai/config.yaml, else ai/state (change-793992ae, L-01).
+
+    change-12dc7ae4: delegates to the shared rule in ai/core/src/paths.py.
+    """
+    return paths.state_dir_rel(config)
 
 
 def _tracked_task_error(root: Path, task: str) -> str | None:
