@@ -5,7 +5,7 @@ change_info:
   id: "change-3ea20c48"
   title: "Move shared engine modules to ai/core/src/ (web GUI work item 1a)"
   date: "2026-12-03"
-  status: "implemented"  # operator approval 2026-12-03; amendment 1 2026-12-03; implemented and merged 2026-12-03 (c55dcf3)
+  status: "verified"  # operator approval 2026-12-03; amendment 1 2026-12-03; implemented 2026-12-03 (c55dcf3); verified 2026-12-03 (audit-3ea20c48)
   priority: "medium"
   iteration: 1
   coupled_docs:
@@ -104,6 +104,9 @@ version_history:
   - version: "1.2"
     date: "2026-12-03"
     changes: ["Implemented in two sessions per prompt-3ea20c48 (report-3ea20c48 v1.1; merged c55dcf3, fast-forward). Planner path updates: ai/core/README.md 1.2, ai/engine/README.md 2.15, ai/profiles/mistral_api.md 1.5, ai/profiles/mlx_devstral_magistral_heterogeneous.md 1.6, design-ael-orchestrator 0.16; two report §6.0 items added to the dev/task.md post-release backlog"]
+  - version: "1.3"
+    date: "2026-12-03"
+    changes: ["Status verified: audit-3ea20c48-verification-2026-12-03, no findings. Approver: operator, 2026-12-03"]
 
 metadata:
   copyright: "Copyright (c) 2026 William Watson. MIT License."
