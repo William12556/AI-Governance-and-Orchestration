@@ -19,14 +19,12 @@ Created: 2026 December 3
 
 ## 1.0 Summary
 
-The session **stopped under the first stop condition**. FR-01 conflicts with an existing test outside the scope. `tests/engine/test_runtime_hygiene.py::test_core_imports_no_engine_or_webui_module` (change-3ea20c48 T1) asserts `len(names) == 6`, i.e. exactly six modules in `ai/core/src/`. FR-01 requires a seventh, `ai/core/src/paths.py`, so the assertion now fails. Resolving the conflict means editing that test, which is not in `deliverable.files`. The test was therefore not changed, and the prompt was not moved to `dev/prompt/closed/`.
+**Version 1.1 (resumed under prompt amendment 1).** The first session stopped under the first stop condition. FR-01 conflicted with `tests/engine/test_runtime_hygiene.py::test_core_imports_no_engine_or_webui_module` (change-3ea20c48 T1), which asserted exactly six modules in `ai/core/src/`; `paths.py` is a seventh. Amendment 1 (operator approval 2026-12-03) allowed one change to that test: `assert len(names) == 6` is replaced by an assertion that the six modules moved by change-3ea20c48 (`providers.py`, `mcp_client.py`, `manifest.py`, `stages.py`, `parser.py`, `scope.py`) are among the parsed files. The import-rule assertion is unchanged and so covers `paths.py`. The resumed session made only that change, re-ran the full suite and M11, updated this report and closed the prompt.
 
-The conflict was found when the full suite ran after FR-01 to FR-10 had been implemented. FR-05 and FR-06 use FR-01 (`ctx.state_dir()` and the watched `engine` area). The work is therefore left in place, with FR-01 in its own commit (`4cf98a5`). The planner can choose between the two resolutions in §6.0.
-
-- FR-01 to FR-10 are implemented as specified, apart from the points in §5.0.
-- The full suite gives 961 passed, 4 skipped and 1 failed. The failure is the count assertion above. All 42 new test cases pass, and the existing engine-mcp tests pass unchanged.
-- Mutations M1 to M11 each fail their named tests.
-- The manual smoke test and a headless Chromium check of the shell pass.
+- FR-01 to FR-10 are implemented as specified, apart from the accepted deviations in §5.0.
+- The full suite gives 962 passed and 4 skipped, with no failures. All 42 new test cases pass, and the existing engine-mcp tests pass unchanged.
+- Mutations M1 to M11 each fail their named tests (M1 to M10 in v1.0; M11 re-run in v1.1).
+- The manual smoke test and a headless Chromium check of the shell pass (v1.0).
 - Both checkers report the same results on `dev/` as at the baseline.
 
 [Return to Table of Contents](#table-of-contents)
@@ -67,12 +65,14 @@ Environment: Linux container, Python 3.13.18, aiohttp 3.14.5.
 | Run | Command | Result |
 |---|---|---|
 | Baseline (`c120ac0`) | `python3 -m pytest tests/engine tests/webui -q` | 920 passed, 4 skipped |
-| Final | `python3 -m pytest tests/engine tests/webui tests/core -q` | 961 passed, 4 skipped, **1 failed**: `tests/engine/test_runtime_hygiene.py::test_core_imports_no_engine_or_webui_module` (`assert 7 == 6`; §1.0) |
+| Final v1.0 | `python3 -m pytest tests/engine tests/webui tests/core -q` | 961 passed, 4 skipped, 1 failed: `tests/engine/test_runtime_hygiene.py::test_core_imports_no_engine_or_webui_module` (`assert 7 == 6`; §1.0) |
+| Resume baseline v1.1 (`924a780`) | same | 961 passed, 4 skipped, 1 failed (the same test) |
+| Final v1.1 (amendment 1) | same | **962 passed, 4 skipped, 0 failed** |
 | New cases | the five new test modules | 42 collected, 42 passed |
-| engine-mcp | `tests/engine/test_engine_mcp.py` | 25 passed, unchanged |
-| Start command | `bash -n ai/webui/start` | ok |
+| engine-mcp | `tests/engine/test_engine_mcp.py` | 25 passed, unchanged (v1.0 and v1.1) |
+| Start command | `bash -n ai/webui/start` | ok (v1.0 and v1.1) |
 
-**Mutations** (not committed). Each was applied to a temporary copy, and the full offline suite was run. Every run also shows the conflict failure of §1.0, which is not counted below.
+**Mutations** (not committed). Each was applied to a temporary copy, and the full offline suite was run. In v1.0 every run also showed the conflict failure of §1.0, which is not counted below. In v1.1, M11 was re-run on a temporary worktree of the amended branch: 1 failed (`test_t13_state_dir_rel[list]`), 961 passed, 4 skipped, so the mutation fails only its named test.
 
 | Mutation | Result | First failing test |
 |---|---|---|
@@ -86,7 +86,7 @@ Environment: Linux container, Python 3.13.18, aiohttp 3.14.5.
 | M8 plugin id pattern check removed | fails | `test_webui_plugins.py::test_t9_invalid_plugins[bad-id-id]` |
 | M9 plugin static allows any file type | fails | `test_webui_plugins.py::test_t10_plugin_static_files` |
 | M10 state folder not watched | fails | `test_webui_events.py::test_t11_state_events` |
-| M11 `state_dir_rel` returns the raw non-string value | fails | `tests/core/test_paths.py::test_t13_state_dir_rel[list]` |
+| M11 `state_dir_rel` returns the raw non-string value | fails (v1.0, v1.1) | `tests/core/test_paths.py::test_t13_state_dir_rel[list]` |
 
 **Manual smoke test.** It ran in a temporary downstream project: `ai/workspace/`, and the repository's `ai/governance/`, `ai/webui/`, `ai/core/` and `ai/engine/` linked in (`ai/engine/` see §5.0), with `webui.port: 8740`.
 
@@ -120,18 +120,23 @@ Environment: Linux container, Python 3.13.18, aiohttp 3.14.5.
 | `python3 ai/engine/src/linter.py dev` | 0 errors, 4 warnings | 0 errors, 4 warnings (the same four: three `metadata.schema_type is missing` in `dev/design/`, one anchor in design-eb782f83) |
 | `python3 ai/engine/src/protocol_checker.py dev` | 0 errors, 0 warnings | 0 errors, 0 warnings |
 
+v1.1: both checkers re-run on `dev/` at `924a780` and after the amendment 1 change give the same results.
+
 [Return to Table of Contents](#table-of-contents)
 
 ---
 
 ## 5.0 Deviations from this prompt
 
-1. **Stop condition (conflict).** FR-01 conflicts with `tests/engine/test_runtime_hygiene.py:384` (`assert len(names) == 6`), which is outside `deliverable.files`. The test was not edited. The final suite has one failure beyond the baseline. The success criterion "no failures beyond the recorded baseline" is not met, and the prompt was not closed. FR-01 was implemented before the conflict surfaced and is kept in its own commit, because FR-05 and FR-06 depend on it.
+Deviations 2 to 6 were accepted by the operator on 2026-12-03 (prompt amendment 1).
+
+1. **Stop condition (conflict), resolved.** In v1.0, FR-01 conflicted with `tests/engine/test_runtime_hygiene.py:384` (`assert len(names) == 6`), outside `deliverable.files`, and the session stopped. Amendment 1 added that test to the scope for one change, made in v1.1. The suite now has no failures and the prompt is closed.
 2. **Request token and Origin for all unsafe methods.** FR-04 (4) names POST. The check is applied to every method other than GET and HEAD, and OPTIONS is refused by (5). A plugin route registered for PUT, PATCH or DELETE therefore cannot bypass the check. All POST behaviour is as specified.
 3. **Test hooks.** `create_app` has an extra keyword-only parameter `plugins_dir`, needed for fixture plugins (FR-05 asks only for `load_plugins(folder)`). `main` has `port_probe`. The tests patch the module attributes `PROJECT_ROOT`, `PLUGINS_DIR`, `_serve` and `webbrowser.open`.
 4. **Configuration errors beyond `webui.port`.** Unreadable YAML, a non-mapping file and a non-mapping `webui:` also stop the start with exit 1, using the same prefix `configuration error (ai/config.yaml): …`. FR-02 specifies only the `webui.port` message.
 5. **Smoke project includes `ai/engine/`.** The validation step lists `ai/governance/`, `ai/webui/` and `ai/core/`. `manifest.py` resolves the manifest's recipes in `ai/engine/recipes/` beside `ai/core/`, so the governance model check failed without `ai/engine/` (`run_types.loop.worker: recipe 'loop-work.yaml' not found`). A real downstream project has `ai/engine/`.
 6. **Error bodies.** Following design §5.1, `/api/` errors are JSON `{error}`. Errors for other paths are short text, as FR-04 (3) states for `/`. An unhandled exception in a handler gives a 500 through the same function.
+7. **Merge of `main` into the session branch (v1.1).** The resume instruction merged `origin/main` into the branch (`924a780`), which brought the amendment 1 edits of `dev/change/change-12dc7ae4-webui-server-shell.md` and of this prompt. `git diff c120ac0..HEAD` therefore also shows those two `dev/` files; this session did not edit them.
 
 [Return to Table of Contents](#table-of-contents)
 
@@ -181,7 +186,10 @@ Environment: Linux container, Python 3.13.18, aiohttp 3.14.5.
 | `4cf98a5` | feat(core): paths.py state folder rule; engine-mcp delegates to it (FR-01) |
 | `cc85215` | feat(webui): GUI server, security, plugin loader, SSE, shell and start command (FR-02 to FR-09) |
 | `394ba8c` | test: web GUI server shell and paths.py (FR-10, T1 to T16) |
-| This report | docs(dev) commit following `394ba8c` |
+| `4718f53` | docs(dev): report-12dc7ae4 v1.0; stopped on FR-01 conflict |
+| Resume (v1.1) branch head before edits | `924a780` (merge of `origin/main` at `cb1590e`, amendment 1) |
+| `e961f0e` | test: core module check names the six moved modules (prompt-12dc7ae4 amendment 1) |
+| This report v1.1 and prompt close | docs(dev) commit following `e961f0e` |
 
 Not merged into `main`; no pull request.
 
@@ -194,6 +202,7 @@ Not merged into `main`; no pull request.
 | Version | Date | Description |
 |---|---|---|
 | 1.0 | 2026-12-03 | Initial report: FR-01 to FR-10 implemented; stopped on the FR-01 conflict with test_runtime_hygiene.py (six-module count); prompt not closed |
+| 1.1 | 2026-12-03 | Amendment 1: test_runtime_hygiene.py module check changed; full suite 962 passed, 4 skipped; M11 re-run; deviations 2 to 6 accepted; prompt closed |
 
 ---
 
