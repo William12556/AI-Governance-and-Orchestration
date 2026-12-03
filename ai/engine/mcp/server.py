@@ -32,13 +32,13 @@ from mcp.server.fastmcp import FastMCP
 sys.path.insert(1, os.path.normpath(os.path.join(
     os.path.dirname(os.path.abspath(__file__)), "..", "..", "core", "src")))
 import paths  # noqa: E402
+import engine_control  # noqa: E402  # change-1577d969: shared read-only status helpers
 
 mcp = FastMCP("engine-mcp")
 
 # Paths relative to project_dir (framework convention)
 _ORCHESTRATOR_REL = "ai/engine/src/orchestrator.py"
 _CONFIG_REL       = "ai/config.yaml"
-_STATE_REL        = "ai/state"          # default; loop.state_dir in ai/config.yaml overrides (L-01)
 # change-3ea20c48: stages.py lives in ai/core/src/; the old path is a fallback
 # for projects not propagated since the move.
 _STAGES_RELS      = ("ai/core/src/stages.py", "ai/engine/src/stages.py")
@@ -51,21 +51,8 @@ _TRACKED_MODES    = ("loop", "worker")
 # keyed by project root, so a finished child is reaped before the liveness probe.
 _PROCS: dict[str, subprocess.Popen] = {}
 
-# State files reported by engine_status
-_STATE_FILES = [
-    "task.md",
-    "iteration.txt",
-    "work-summary.txt",
-    "work-complete.txt",
-    "review-result.txt",
-    "review-feedback.txt",
-    ".complete",
-    ".timeout",
-    "BLOCKED.md",
-    "awaiting-approval.md",
-    "context-budget.md",
-    _RUN_RECORD,
-]
+# change-1577d969: the state files reported by engine_status are
+# engine_control.STATE_FILES (ai/core/src/engine_control.py); _STATE_REL removed.
 
 
 def _validate_project(project_dir: str) -> tuple[Path, Path, Path, Path]:
@@ -272,11 +259,11 @@ def engine_status(project_dir: str) -> str:
     if record.get("pid"):
         pid_alive = _pid_alive(record["pid"], str(root))
 
-    present = [f for f in _STATE_FILES if (state_dir / f).exists()]
-    # change-82dbf16a iteration 5 (audit F4-01): only a regular file counts.
-    _complete = state_dir / ".complete"
-    shipped  = _complete.is_file() and not _complete.is_symlink()
-    blocked  = (state_dir / "BLOCKED.md").exists()
+    # change-1577d969: shared helpers in ai/core/src/engine_control.py; only a
+    # regular .complete counts (change-82dbf16a iteration 5, audit F4-01).
+    present = engine_control.present_state_files(state_dir)
+    shipped = engine_control.shipped(state_dir)
+    blocked = engine_control.blocked(state_dir)
 
     return json.dumps({
         **record,
