@@ -3,7 +3,7 @@
 Created: 2026 November 30
 
 **UUID:** `7d400678`
-**Status:** Approved 2026-11-30 (v1.0); amended 2026-12-03 (v1.1).
+**Status:** Approved 2026-11-30 (v1.0); amended 2026-12-03 (v1.1, v1.2).
 **Requirements:** `dev/requirements/requirements-7d400678-web-gui.md` v1.0 (approved 2026-11-30)
 **Prototype:** `dev/mockups/webui-prototype.html`
 
@@ -80,6 +80,7 @@ browser ──HTTP/SSE──> GUI server (one process, asyncio)
 - The engine run is a detached process, started as `engine-mcp` does today, so it outlives the GUI (FR-02-03). The GUI never holds the only reference to a run: on start it reads `run.json` and the state files.
 - All state the GUI shows is derived from project files on each request or file change. The GUI keeps no database; its only own data is `ai/chat/` (NFR-05, NFR-06).
 - One GUI process per project (CON-02). Writes inside one process are serialised by a per-project lock, so two requests cannot interleave on the same file.
+- File watching is a poll of modification times and sizes about once a second; no watcher package is added (v1.2).
 
 [Return to Table of Contents](#table-of-contents)
 
@@ -163,6 +164,8 @@ Threat: the GUI can write and run commands, so any web page in the operator's br
 | Commands | Only commands from `ai/config.yaml` (test targets, gates) and the fixed engine, approval and git commands are run; no command text comes from the browser or from a model |
 
 A restart of the server invalidates the token; the start command prints a new address.
+
+Additions (v1.2): every page, static file and `GET` endpoint also requires the cookie, so a request without it gets 401; a `POST` without an `Origin` header is refused; responses carry `Content-Security-Policy: default-src 'self'; frame-ancestors 'none'` and `X-Content-Type-Options: nosniff`, so the page has no inline script and cannot be framed.
 
 [Return to Table of Contents](#table-of-contents)
 
@@ -478,13 +481,15 @@ Each increment is one work item (issue, change, prompt) with a verification audi
 
 | Increment | Content | Requirements | Dependencies done here |
 |---|---|---|---|
-| 1 | `ai/core/` move; server, security, shell, plugin loader, SSE; Dashboard and Work items read-only; start command | CON-02 to CON-04, FR-01, FR-02, FR-06 (read), FR-08 (read), NFR-01, NFR-07 | DEP-06 |
+| 1 | `ai/core/` move; server, security, shell, plugin loader, SSE; Dashboard and Work items read-only; start command (v1.2: three work items — 1a `ai/core/` move; 1b server, security, start command, plugin loader, SSE, shell, `paths.py`; 1c read-only Dashboard and Work items, read-only part of `engine_control.py`) | CON-02 to CON-04, FR-01, FR-02, FR-06 (read), FR-08 (read), NFR-01, NFR-07 | DEP-06 |
 | 2 | Chat (providers streaming, sessions, profiles, model and chat tabs, tools); proposals; Documents; approvals | FR-03, FR-04, FR-05, FR-06-01, FR-07 | DEP-02, DEP-03 (propagation entry), DEP-05 |
 | 3 | Engine control with Stop; run history; Git | FR-09, FR-12 | DEP-01 |
 | 4 | Task register, Audits, Settings | FR-10, FR-11, FR-13 | DEP-04 |
 | 5 | Tests, Logs, Help and tips; removal of Overwatch | FR-14, FR-15, FR-16, FR-17 | DEP-10, DEP-11 |
 
 DEP-07 needs no change. The guides (DEP-08, DEP-09) are written alongside increment 5.
+
+Amendment v1.2 (operator decisions 2026-12-03): a screen shows only what its increment can compute; the cards, columns and list entries whose data comes later (Planner card, chat session info, pause state, audits, test runs) are added by the increment that provides the data, without placeholders. `paths.py` is created in 1b and `engine-mcp` uses it; the read-only status functions of `engine_control.py` move to `ai/core/` in 1c and `engine-mcp` calls them; start, stop and reset follow in increment 3.
 
 [Return to Table of Contents](#table-of-contents)
 
@@ -559,6 +564,7 @@ Internal documents only:
 | 0.1 | 2026-11-30 | Initial draft: architecture, technology (aiohttp, SSE, plain JavaScript), interface, security, services, planner chat with proposal tools, storage, manifest additions, plugins, engine Stop, shared code, five delivery increments, open design points |
 | 1.0 | 2026-11-30 | Approved by the operator (status line and this row added 2026-12-03) |
 | 1.1 | 2026-12-03 | §13.0 amended: `parser.py` and `scope.py` move with their dependants; work item 1a is the move only; `docs.py`, `paths.py`, `atomic.py`, `engine_control.py` created in the increment that first needs them; tests of the moved code stay in `tests/engine/`; `engine-mcp` falls back to `ai/engine/src/stages.py` (operator decision 2026-12-03) |
+| 1.2 | 2026-12-03 | §3.2 polling file watch; §6.0 cookie on every request, Origin required on POST, CSP and nosniff; §14.0 increment 1 as work items 1a, 1b, 1c, screens without placeholders, `paths.py` in 1b and read-only `engine_control.py` in 1c, both used by `engine-mcp` (operator decisions 2026-12-03) |
 
 ---
 
