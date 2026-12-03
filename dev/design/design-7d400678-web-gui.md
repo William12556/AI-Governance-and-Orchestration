@@ -3,7 +3,7 @@
 Created: 2026 November 30
 
 **UUID:** `7d400678`
-**Status:** Draft 2026-11-30 (v0.1).
+**Status:** Approved 2026-11-30 (v1.0); amended 2026-12-03 (v1.1).
 **Requirements:** `dev/requirements/requirements-7d400678-web-gui.md` v1.0 (approved 2026-11-30)
 **Prototype:** `dev/mockups/webui-prototype.html`
 
@@ -459,7 +459,14 @@ DEP-06, NFR-07: modules used by both the engine and the GUI move to `ai/core/`.
 | `atomic.py` | new | The atomic write, now repeated in `approve.py` and `orchestrator.py` |
 | `engine_control.py` | `ai/engine/mcp/server.py` | Start, status, stop, reset |
 
-The engine imports them from `ai/core/`; `ai/engine/src/` keeps the engine-only modules. Tests move with their modules. The move is mechanical and has no behaviour change, verified by the full test suite before and after.
+The engine imports them from `ai/core/`; `ai/engine/src/` keeps the engine-only modules. The move is mechanical and has no behaviour change, verified by the full test suite before and after.
+
+Amendment v1.1 (operator decision 2026-12-03):
+
+- `providers.py` imports `parser.py` and `mcp_client.py` imports `scope.py`; since `ai/core/` imports no other component (`ai/core/README.md` §2.0), `parser.py` and `scope.py` move with them.
+- Work item 1a is the move of `providers.py`, `mcp_client.py`, `manifest.py`, `stages.py`, `parser.py` and `scope.py` only. `docs.py`, `paths.py`, `atomic.py` and `engine_control.py` are not a mechanical move: the copies they replace differ in behaviour. Each is created in the increment that first needs it, with its own tests.
+- The existing test modules of the moved code also exercise `orchestrator.py`, so they stay in `tests/engine/`; `tests/core/` receives tests that use `ai/core/` alone.
+- `engine-mcp` runs a project's `stages.py` from `ai/core/src/`, or from `ai/engine/src/` when the project has not been propagated since the move.
 
 [Return to Table of Contents](#table-of-contents)
 
@@ -550,6 +557,8 @@ Internal documents only:
 | Version | Date | Description |
 |---|---|---|
 | 0.1 | 2026-11-30 | Initial draft: architecture, technology (aiohttp, SSE, plain JavaScript), interface, security, services, planner chat with proposal tools, storage, manifest additions, plugins, engine Stop, shared code, five delivery increments, open design points |
+| 1.0 | 2026-11-30 | Approved by the operator (status line and this row added 2026-12-03) |
+| 1.1 | 2026-12-03 | §13.0 amended: `parser.py` and `scope.py` move with their dependants; work item 1a is the move only; `docs.py`, `paths.py`, `atomic.py`, `engine_control.py` created in the increment that first needs them; tests of the moved code stay in `tests/engine/`; `engine-mcp` falls back to `ai/engine/src/stages.py` (operator decision 2026-12-03) |
 
 ---
 
