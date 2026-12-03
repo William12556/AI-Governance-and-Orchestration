@@ -5,7 +5,7 @@ change_info:
   id: "change-12dc7ae4"
   title: "Web GUI server, security, start command, plugin loader, live updates and page shell (work item 1b)"
   date: "2026-12-03"
-  status: "implemented"  # operator approval 2026-12-03 (given after implementation); amendment 1 2026-12-03; implemented and merged 2026-12-03 (9e8a640)
+  status: "verified"  # operator approval 2026-12-03 (given after implementation); amendment 1 2026-12-03; implemented 2026-12-03 (9e8a640); verified 2026-12-03 (audit-12dc7ae4)
   priority: "medium"
   iteration: 1
   coupled_docs:
@@ -110,6 +110,9 @@ version_history:
   - version: "1.2"
     date: "2026-12-03"
     changes: ["Implemented in two sessions per prompt-12dc7ae4 (report-12dc7ae4 v1.1; merged 9e8a640, fast-forward). Operator browser check in GTach, Safari, 2026-12-03: title bar, address, layout switch, empty sidebar with 'No screens installed.', over/under default and chat region shown as specified. ai/core/README.md 1.3. Open points for work item 1c (report v1.0 §6.0): reserve plugin ids shell and events; state folder watched as resolved at start; unused _STATE_REL in engine-mcp"]
+  - version: "1.3"
+    date: "2026-12-03"
+    changes: ["Status verified: audit-12dc7ae4-verification-2026-12-03, no unmet security measure and no regression. F-01 (low, not security-relevant: unparsable plugin.yaml gives a multi-line message) and F-02 (info: aiohttp floor 3.10) disposed of per P02.11 and carried into work item 1c. Approver: operator, 2026-12-03"]
 
 metadata:
   copyright: "Copyright (c) 2026 William Watson. MIT License."
