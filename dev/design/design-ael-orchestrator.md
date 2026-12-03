@@ -45,7 +45,7 @@ noted explicitly rather than reconciled silently.
 
 | Aspect | Decision |
 |---|---|
-| Deliverable covered | `ai/engine/src/orchestrator.py`, `ai/engine/src/mcp_client.py`, `ai/engine/src/parser.py` |
+| Deliverable covered | `ai/engine/src/orchestrator.py`, `ai/core/src/mcp_client.py`, `ai/core/src/parser.py` |
 | Configuration | `ai/config.yaml` |
 | Recipes | `ai/engine/recipes/*.yaml` (referenced by name; recipe content out of scope per requirements §Scope) |
 | Coverage | As-built only (FR-AEL-001–015, NFR-AEL-001–005). Proposed requirements (FR-AEL-P01–P12) are not present in source — see §12.0 |
@@ -687,6 +687,7 @@ Carried from `requirements-1c1f4ef6-ael.md` §Open Issues, annotated against cur
 | 0.13 | 2026-11-14 | §4.1: atomic state writes; audit archive below the project root without overwrite (change-d4f527e7) |
 | 0.14 | 2026-11-14 | Layout conformance with README.md v4.5: Table of Contents formatted as a bulleted list; Table of Contents lists the H2 sections only (dev/task.md work item 7a) |
 | 0.15 | 2026-11-18 | §4.1: exclusive temporary files for state writes; the comparison with `run.json` removed (change-f68d51c2; audit-d4f527e7 F-01) |
+| 0.16 | 2026-12-03 | §2.0: `mcp_client.py` and `parser.py` moved to `ai/core/src/` (change-3ea20c48) |
 
 ---
 
