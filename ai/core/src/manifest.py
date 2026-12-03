@@ -18,7 +18,9 @@ import yaml
 
 OWNERS = ("planner", "loop", "human")
 BUILT_IN_GATES = ("syntax", "reviewer")
-ENGINE_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+# change-3ea20c48 (amendment 1): ai/ derived from ai/core/src/; ENGINE_DIR unchanged
+AI_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+ENGINE_DIR = os.path.join(AI_DIR, "engine")
 
 
 class ManifestError(Exception):
