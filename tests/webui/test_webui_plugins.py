@@ -59,6 +59,7 @@ def register(app, ctx):
     ("no-screen", "screen"),
     ("no-register", "routes"),
     ("duplicate", "id"),
+    ("invalid-yaml", "plugin.yaml"),  # change-1577d969 (audit-12dc7ae4 F-01)
 ])
 def test_t9_invalid_plugins(tmp_path, case, field):
     d = tmp_path / "plugins"
@@ -71,6 +72,9 @@ def test_t9_invalid_plugins(tmp_path, case, field):
         (bad / "screen.js").unlink()
     elif case == "no-register":
         bad = write_plugin(d, "noreg", routes="routes.py", routes_body="X = 1\n")
+    elif case == "invalid-yaml":
+        bad = write_plugin(d, "badyaml")
+        (bad / "plugin.yaml").write_text("id: badyaml\nlabel: [unclosed\norder: 10\n")
     else:
         write_plugin(d, "aaa")
         bad = write_plugin(d, "bbb", plugin_id="aaa")
@@ -78,6 +82,18 @@ def test_t9_invalid_plugins(tmp_path, case, field):
         plugin_loader.load_plugins(d)
     message = str(exc.value)
     assert str(bad) in message and f": {field}: " in message, message
+    assert "\n" not in message, message  # change-1577d969: one line
+
+
+@pytest.mark.parametrize("reserved", ["shell", "events"])
+def test_t11_reserved_ids_refused(tmp_path, reserved):
+    """change-1577d969 (FR-09): the server's own route names cannot be plugin ids."""
+    d = tmp_path / "plugins"
+    bad = write_plugin(d, reserved)
+    with pytest.raises(plugin_loader.PluginError) as exc:
+        plugin_loader.load_plugins(d)
+    message = str(exc.value)
+    assert str(bad) in message and ": id: " in message and f"'{reserved}'" in message, message
 
 
 def test_t9_invalid_plugin_stops_start(server, project, tmp_path, monkeypatch, capsys):

@@ -1,0 +1,133 @@
+"""Dashboard and Work items plugins, shell navigation and carried-over 1b items (change-1577d969).
+
+T10 (routes with the real plugin folder), T12 (engine area re-resolved after
+a configuration change), T13 (static checks of the screens and the shell)
+and T14 (aiohttp floor) of prompt-1577d969. T11 is in test_webui_plugins.py.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import re
+from pathlib import Path
+
+import pytest
+
+from webui_support import PORT, REPO, TOKEN, headers, with_client
+
+import fixture_project as fx
+from fixture_project import A, B, C
+from manifest import load_manifest, locate_manifest
+from services import items as items_service
+from services import status as status_service
+
+MANIFEST = load_manifest(locate_manifest(str(REPO / "ai" / "governance")))
+PLUGINS = REPO / "ai" / "webui" / "src" / "plugins"
+SCREENS = [PLUGINS / "dashboard" / "screen.js", PLUGINS / "items" / "screen.js"]
+APP_JS = REPO / "ai" / "webui" / "static" / "app.js"
+
+
+@pytest.fixture
+def fixture_root(tmp_path: Path) -> Path:
+    return fx.build(tmp_path / "proj", MANIFEST)
+
+
+# --- T10 ---
+
+def test_t10_routes(server, fixture_root):
+    """FR-06: the core plugins answer with the service results; unknown UUID gives 404."""
+    app = server.create_app(fixture_root, TOKEN, PORT)  # the real plugin folder
+
+    async def go(client):
+        out = {}
+        for path in ("/api/shell", "/api/dashboard/", "/api/items/", f"/api/items/{B}", "/api/items/ffffffff"):
+            r = await client.get(path, headers=headers())
+            out[path] = (r.status, r.headers.get("Content-Type", ""), await r.json())
+        r = await client.get("/api/items/", headers=headers(cookie=None))
+        out["no-cookie"] = r.status
+        return out
+
+    got = with_client(app, go)
+    screens = [(s["id"], s["label"], s["order"]) for s in got["/api/shell"][2]["screens"]]
+    assert screens == [("dashboard", "Dashboard", 10), ("items", "Work items", 20)]
+
+    status, ctype, body = got["/api/dashboard/"]
+    assert status == 200 and ctype.startswith("application/json")
+    assert body == status_service.dashboard(fixture_root, MANIFEST)
+
+    status, _, body = got["/api/items/"]
+    expected = items_service.items(fixture_root, MANIFEST)
+    assert status == 200
+    assert body == {**expected, "stages": [s.id for s in MANIFEST.stages]}
+    assert [i["uuid"] for i in body["items"]] == [A, B, C]
+
+    status, _, body = got[f"/api/items/{B}"]
+    assert status == 200 and body == items_service.item(fixture_root, MANIFEST, B)
+
+    status, ctype, body = got["/api/items/ffffffff"]
+    assert status == 404 and ctype.startswith("application/json") and "error" in body
+    assert got["no-cookie"] == 401
+
+
+# --- T12 ---
+
+def test_t12_engine_area_follows_config(server, fixture_root):
+    """FR-09: after loop.state_dir changes, the new state folder is watched."""
+    app = server.create_app(fixture_root, TOKEN, PORT)
+    hub = app[server.HUB_KEY]
+    new_state = fixture_root / "ai" / "runtime"
+
+    async def go():
+        hub.prime()
+        (fixture_root / "ai" / "config.yaml").write_text('loop:\n  state_dir: "ai/runtime"\n')
+        first = await hub.poll_once()
+        new_state.mkdir()
+        (new_state / "run.json").write_text("{}")
+        second = await hub.poll_once()
+        return first, second
+
+    first, second = asyncio.run(go())
+    assert "config" in first
+    assert hub.areas["engine"] == new_state.absolute()
+    assert second == ["engine"]
+
+
+def test_t12_generation_counts_state_events(tmp_path):
+    """FR-05: the generation counts state events for workspace, engine and config only."""
+    import events
+
+    hub = events.EventHub({})
+    for areas, expected in ((["chat"], 0), (["workspace"], 1), (["tasks", "engine"], 2), (["config"], 3)):
+        hub.publish("state", {"areas": areas})
+        assert hub.generation == expected
+    hub.publish("toast", {"areas": ["workspace"]})
+    assert hub.generation == 3
+
+
+# --- T13 ---
+
+@pytest.mark.parametrize("path", SCREENS + [APP_JS], ids=lambda p: p.parent.name + "/" + p.name)
+def test_t13_static_checks(path):
+    """FR-07 to FR-09: no external URL; no innerHTML; screens export render."""
+    text = path.read_text()
+    assert not re.search(r"https?://", text)
+    assert "innerHTML" not in text and "outerHTML" not in text and "insertAdjacentHTML" not in text
+    if path in SCREENS:
+        assert re.search(r"^export (async )?function render\(api\)", text, re.M)
+        assert "textContent" in text
+
+
+def test_t13_shell_api_open():
+    """FR-09: api gains open(screenId, params) and params."""
+    text = APP_JS.read_text()
+    assert re.search(r"async function select\(id, params\)", text)
+    assert re.search(r"\n\s+params,", text)
+    assert re.search(r"open\(screenId, openParams\) \{[^}]*select\(screenId, openParams\)", text)
+
+
+# --- T14 ---
+
+def test_t14_aiohttp_floor():
+    """FR-09 (audit-12dc7ae4 F-02): aiohttp 3.10 or later."""
+    lines = (REPO / "ai" / "webui" / "requirements.txt").read_text().splitlines()
+    assert "aiohttp>=3.10,<4" in lines
