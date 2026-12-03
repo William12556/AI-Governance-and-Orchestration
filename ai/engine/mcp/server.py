@@ -35,7 +35,9 @@ mcp = FastMCP("engine-mcp")
 _ORCHESTRATOR_REL = "ai/engine/src/orchestrator.py"
 _CONFIG_REL       = "ai/config.yaml"
 _STATE_REL        = "ai/state"          # default; loop.state_dir in ai/config.yaml overrides (L-01)
-_STAGES_REL       = "ai/engine/src/stages.py"
+# change-3ea20c48: stages.py lives in ai/core/src/; the old path is a fallback
+# for projects not propagated since the move.
+_STAGES_RELS      = ("ai/core/src/stages.py", "ai/engine/src/stages.py")
 _WORKSPACE_REL    = "ai/workspace"
 _RUN_RECORD       = "mcp-run.json"
 _PROMPT_NAME      = re.compile(r"prompt-[0-9a-f]{8}-.+\.md")  # fullmatch (change-82dbf16a F2-01)
@@ -112,15 +114,28 @@ def _tracked_task_error(root: Path, task: str) -> str | None:
     return None
 
 
+def _stages_py(root: Path) -> Path | None:
+    """
+    change-3ea20c48: the project's stages.py, ai/core/src/ first, then
+    ai/engine/src/ (fallback for projects not propagated since the move);
+    None when neither is a file.
+    """
+    for rel in _STAGES_RELS:
+        candidate = root / rel
+        if candidate.is_file():
+            return candidate
+    return None
+
+
 def _task_document_error(root: Path, task: str) -> str | None:
     """
     change-82dbf16a iteration 2 (audit F-02): the task must be an active
     evidence document of the stage before the loop stage, as the project's own
     stages.py decides (the same rule as the engine's pre-run check).
     """
-    stages_py = root / _STAGES_REL
-    if not stages_py.is_file():
-        return f"stages.py not found: {stages_py}"
+    stages_py = _stages_py(root)  # change-3ea20c48
+    if stages_py is None:
+        return f"stages.py not found: {root / _STAGES_RELS[0]}"
     path = Path(task).expanduser()
     if not path.is_absolute():
         path = root / path
@@ -316,8 +331,9 @@ def work_status(project_dir: str) -> str:
     """
     Report the stage of every work item in a project (read-only).
 
-    Runs the project's own ai/engine/src/stages.py, so the project's engine
-    and governance model manifest apply.
+    Runs the project's own ai/core/src/stages.py, or ai/engine/src/stages.py
+    in a project not propagated since the move (change-3ea20c48), so the
+    project's engine and governance model manifest apply.
 
     Args:
         project_dir: Absolute path to the downstream project root.
@@ -330,9 +346,9 @@ def work_status(project_dir: str) -> str:
         root, _, _, _ = _validate_project(project_dir)
     except ValueError as exc:
         return json.dumps({"error": str(exc)})
-    stages_py = root / _STAGES_REL
-    if not stages_py.is_file():
-        return json.dumps({"error": f"stages.py not found: {stages_py}"})
+    stages_py = _stages_py(root)  # change-3ea20c48
+    if stages_py is None:
+        return json.dumps({"error": f"stages.py not found: {root / _STAGES_RELS[0]}"})
     result = subprocess.run([sys.executable, str(stages_py), "--json"], cwd=str(root),
                             capture_output=True, text=True, timeout=60)
     if result.returncode != 0:
