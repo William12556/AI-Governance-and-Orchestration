@@ -21,6 +21,7 @@ def proj(tmp_path):
     ai = tmp_path / "ai"
     ai.mkdir()
     os.symlink(os.path.join(REPO, "ai", "engine"), ai / "engine")
+    os.symlink(os.path.join(REPO, "ai", "core"), ai / "core")  # change-3ea20c48
     os.symlink(os.path.join(REPO, "ai", "governance"), ai / "governance")
     (ai / "config.yaml").write_text('loop:\n  state_dir: "ai/runtime"\n')
     prompt_dir = ai / "workspace" / "prompt"
@@ -230,12 +231,33 @@ def _bare_project(tmp_path):
     return tmp_path
 
 
+def test_proj_runs_core_stages_py(proj, monkeypatch):
+    """change-3ea20c48 T3: work_status and the task check run ai/core/src/stages.py."""
+    calls = []
+    real_run = subprocess.run
+
+    def recording_run(cmd, **kw):
+        calls.append(cmd)
+        return real_run(cmd, **kw)
+
+    monkeypatch.setattr(server.subprocess, "run", recording_run)
+    root = proj.resolve()
+    want = str(root / "ai" / "core" / "src" / "stages.py")
+    assert server._stages_py(root) == root / "ai" / "core" / "src" / "stages.py"
+    item = json.loads(server.work_status(str(proj)))["work_items"][U]
+    assert item["path"] == "design_sourced" and item["current_stage"] == "prompt"
+    assert server._task_document_error(root, f"ai/workspace/prompt/prompt-{U}-x.md") is None
+    stage_calls = [c for c in calls if any(str(a).endswith("stages.py") for a in c)]
+    assert len(stage_calls) == 2 and all(c[1] == want for c in stage_calls)
+
+
 def test_work_status_falls_back_to_old_stages_path(proj, tmp_path):
-    """change-3ea20c48 T4: a project with only ai/engine/src/stages.py runs it."""
+    """change-3ea20c48 T4: a project with only ai/engine/src/stages.py runs it
+    (stages.py and manifest.py copied from ai/core/src/)."""
     old = _bare_project(tmp_path / "old")
     src = old / "ai" / "engine" / "src"
     for name in ("stages.py", "manifest.py"):
-        with open(os.path.join(REPO, "ai", "engine", "src", name), encoding="utf-8") as fh:
+        with open(os.path.join(REPO, "ai", "core", "src", name), encoding="utf-8") as fh:
             (src / name).write_text(fh.read())
     os.symlink(os.path.join(REPO, "ai", "engine", "recipes"), old / "ai" / "engine" / "recipes")
     os.symlink(os.path.join(REPO, "ai", "governance"), old / "ai" / "governance")

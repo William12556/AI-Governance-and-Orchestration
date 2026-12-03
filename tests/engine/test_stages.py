@@ -360,7 +360,7 @@ def test_active_and_closed_copies_are_bound_separately(repo, se):
 
 def test_task_check_command_line(repo):
     prompt = _doc(repo, "prompt", "prompt")
-    stages_py = os.path.join(REPO, "ai", "engine", "src", "stages.py")
+    stages_py = os.path.join(REPO, "ai", "core", "src", "stages.py")  # change-3ea20c48
     out = subprocess.run([sys.executable, stages_py, "--task-check", str(prompt)], cwd=str(repo),
                          capture_output=True, text=True)
     assert json.loads(out.stdout) == {"error": None}
@@ -1062,3 +1062,14 @@ def test_f68_t9_t10_status_skips_an_unconvertible_block(tmp_path, block):
 def test_f68_t9_t10_parse_approvals_fails_closed(text):
     """T9, T10 (change-f68d51c2, FR-05): parse_approvals returns {} (no approvals)."""
     assert ST.parse_approvals(text) == {}
+
+
+def test_manifest_engine_dir_after_core_move():
+    """change-3ea20c48 T6 (amendment 1): ENGINE_DIR is ai/engine; loop recipes resolve there."""
+    engine = os.path.join(REPO, "ai", "engine")
+    assert M.__file__ == os.path.join(REPO, "ai", "core", "src", "manifest.py")
+    assert M.ENGINE_DIR == engine
+    recipes = M.load_manifest(M.locate_manifest()).recipe_paths("loop")
+    assert len(recipes) == 2
+    for path in recipes:
+        assert os.path.isfile(path) and os.path.dirname(path) == os.path.join(engine, "recipes")

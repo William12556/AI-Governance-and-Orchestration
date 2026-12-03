@@ -356,3 +356,41 @@ def test_f68_t11_continuation_prompt_shows_y_n(orch, project, monkeypatch, capsy
                                    project_root=str(project), gates=[], gate_specs={}))
     assert rc == 1
     assert "[y/N]" in capsys.readouterr().out
+
+
+# --- change-3ea20c48: shared modules in ai/core/src/ ---
+
+REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+CORE_SRC = os.path.join(REPO, "ai", "core", "src")
+_NOT_CORE = {"orchestrator", "approve", "gates", "linter", "protocol_checker", "overwatch", "server"}
+
+
+def test_core_imports_no_engine_or_webui_module():
+    """change-3ea20c48 T1: no module in ai/core/src/ imports an engine or web UI module."""
+    import ast
+    names = {}
+    for fname in sorted(os.listdir(CORE_SRC)):
+        if not fname.endswith(".py"):
+            continue
+        with open(os.path.join(CORE_SRC, fname), encoding="utf-8") as fh:
+            tree = ast.parse(fh.read(), fname)
+        found = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                found.update(a.name.split(".")[0] for a in node.names)
+            elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
+                found.add(node.module.split(".")[0])
+        names[fname] = found
+    assert len(names) == 6
+    assert {f: n & _NOT_CORE for f, n in names.items() if n & _NOT_CORE} == {}
+
+
+@pytest.mark.parametrize("script", ["approve.py", "orchestrator.py"])
+def test_engine_entry_scripts_import_core_modules(script):
+    """change-3ea20c48 T2: the entry scripts find ai/core/src/ themselves."""
+    import subprocess
+    env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+    out = subprocess.run([sys.executable, os.path.join(SRC, script), "--help"], cwd=REPO, env=env,
+                         capture_output=True, text=True, timeout=60)
+    assert "ImportError" not in out.stderr and "ModuleNotFoundError" not in out.stderr
+    assert out.returncode == 0, out.stderr

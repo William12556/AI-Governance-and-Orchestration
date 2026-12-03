@@ -9,6 +9,10 @@ import pytest
 SRC = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "ai", "engine", "src"))
 if SRC not in sys.path:
     sys.path.insert(0, SRC)
+# change-3ea20c48: shared modules in ai/core/src/
+CORE_SRC = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "ai", "core", "src"))
+if CORE_SRC not in sys.path:
+    sys.path.insert(1, CORE_SRC)
 
 
 @pytest.fixture
