@@ -163,7 +163,9 @@ def _build(project_root: str | Path, manifest, item, commits: dict[str, int], di
             t = _mtime(project_root, d.path)
         if t is not None and (latest is None or t > latest):
             latest = t
-    inactive = (latest is not None and item.current_stage is not None
+    closed = bool(item.documents) and all(d.closed for d in item.documents)
+    # change-b572aa29: a closed item is never inactive.
+    inactive = (not closed and latest is not None and item.current_stage is not None
                 and now - latest > INACTIVE_DAYS * 86400)
     return {
         "uuid": item.uuid,
@@ -175,7 +177,7 @@ def _build(project_root: str | Path, manifest, item, commits: dict[str, int], di
         "documents": [{"stage": d.stage, "path": d.path, "status": d.status, "closed": d.closed}
                       for d in item.documents],
         "anomalies": list(item.anomalies),
-        "closed": bool(item.documents) and all(d.closed for d in item.documents),
+        "closed": closed,
         "last_activity": _iso(latest) if latest is not None else None,
         "inactive": inactive,
     }

@@ -62,15 +62,17 @@ def dashboard(project_root: str | Path, manifest, work: dict[str, Any] | None = 
     budget = engine_control.read_budget(state_dir)
     git = git_info(project_root)
     all_items = work["items"]
+    # change-b572aa29: closed items add no Waiting for you entry and no notice.
+    open_items = [it for it in all_items if not it["closed"]]
 
     waiting: list[dict[str, Any]] = []
-    for it in all_items:
+    for it in open_items:
         na = it["next_action"]
         if na["who"] == "You" and na["what"].startswith("approve "):
             stage = na["what"][len("approve "):]
             waiting.append({"kind": "approval", "uuid": it["uuid"],
                             "text": f"Approve {stage} of {_label(it)}"})
-    for it in all_items:
+    for it in open_items:
         na = it["next_action"]
         if na["who"] == "Engine" and na["what"] == "run the loop":
             waiting.append({"kind": "ready", "uuid": it["uuid"], "text": f"Ready to run: {_label(it)}"})
@@ -83,7 +85,6 @@ def dashboard(project_root: str | Path, manifest, work: dict[str, Any] | None = 
     if git["unpushed"]:
         waiting.append({"kind": "unpushed", "text": f"{git['unpushed']} commits not pushed"})
 
-    open_items = [it for it in all_items if not it["closed"]]
     pipeline = [{"stage": st.id, "count": sum(1 for it in open_items if it["current_stage"] == st.id)}
                 for st in manifest.stages]
     pipeline.append({"stage": "complete",
@@ -93,10 +94,10 @@ def dashboard(project_root: str | Path, manifest, work: dict[str, Any] | None = 
     pct = budget["initial_pct"]
     if pct is not None and pct >= BUDGET_NOTICE_PCT:
         notices.append(f"Engine context budget at {pct:g} %")
-    for it in all_items:
+    for it in open_items:
         if it["inactive"] and it["last_activity"]:
             notices.append(f"{_label(it)}: no activity for {_days_since(it['last_activity'], now)} days")
-    for it in all_items:
+    for it in open_items:
         notices.extend(it["anomalies"])
     notices.extend(work["warnings"])
 
