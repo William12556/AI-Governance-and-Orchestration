@@ -5,7 +5,7 @@ issue_info:
   id: "issue-b572aa29"
   title: "Dashboard lists closed work items in Waiting for you and Notices"
   date: "2026-12-03"
-  status: "resolved"  # change-b572aa29 implemented and merged 2026-12-03 (0a5632f)
+  status: "closed"  # change-b572aa29 verified 2026-12-03
   severity: "medium"
   type: "defect"
   iteration: 1
@@ -70,6 +70,9 @@ version_history:
   - version: "1.1"
     date: "2026-12-03"
     changes: ["Status resolved: change-b572aa29 implemented and merged (0a5632f, fast-forward); verification audit open"]
+  - version: "1.2"
+    date: "2026-12-03"
+    changes: ["Status closed: change-b572aa29 verified (audit-1577d969-verification-2026-12-03). Approver: operator, 2026-12-03"]
 
 metadata:
   copyright: "Copyright (c) 2026 William Watson. MIT License."

@@ -5,7 +5,7 @@ issue_info:
   id: "issue-1577d969"
   title: "Web GUI work item 1c: no Dashboard or Work items screen"
   date: "2026-12-03"
-  status: "resolved"  # change-1577d969 implemented and merged 2026-12-03 (de7a797)
+  status: "closed"  # change-1577d969 verified 2026-12-03
   severity: "medium"
   type: "requirement_change"
   iteration: 1
@@ -71,6 +71,9 @@ version_history:
   - version: "1.1"
     date: "2026-12-03"
     changes: ["Status resolved: change-1577d969 implemented and merged (de7a797); defect found in the browser check tracked as issue-b572aa29; verification audit open"]
+  - version: "1.2"
+    date: "2026-12-03"
+    changes: ["Status closed: change-1577d969 verified (audit-1577d969-verification-2026-12-03). Approver: operator, 2026-12-03"]
 
 metadata:
   copyright: "Copyright (c) 2026 William Watson. MIT License."

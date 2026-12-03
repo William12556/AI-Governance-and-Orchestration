@@ -5,7 +5,7 @@ change_info:
   id: "change-b572aa29"
   title: "Closed work items add no Waiting for you entry and no notice"
   date: "2026-12-03"
-  status: "implemented"  # operator approval of the fix 2026-12-03 (as amendment 1 of change-1577d969); implemented and merged 2026-12-03 (0a5632f)
+  status: "verified"  # operator approval of the fix 2026-12-03 (as amendment 1 of change-1577d969); implemented 2026-12-03 (0a5632f); verified 2026-12-03 (audit-1577d969)
   priority: "medium"
   iteration: 1
   coupled_docs:
@@ -86,6 +86,9 @@ version_history:
   - version: "1.2"
     date: "2026-12-03"
     changes: ["Implemented in two sessions per prompt-b572aa29 (report-b572aa29 v1.1; merged 0a5632f, fast-forward). Operator browser check in GTach 2026-12-03: Waiting for you shows only the uncommitted changes; no notices; Work items with Show closed lists the closed items in stage order with chips, next actions and last activity. Cosmetic defect seen: rows scrolled under the table header remain visible above it (sticky header not at the top of the scroll area); recorded in dev/task.md for increment 2"]
+  - version: "1.3"
+    date: "2026-12-03"
+    changes: ["Status verified: audit-1577d969-verification-2026-12-03 (with change-1577d969), no findings. Approver: operator, 2026-12-03"]
 
 metadata:
   copyright: "Copyright (c) 2026 William Watson. MIT License."
