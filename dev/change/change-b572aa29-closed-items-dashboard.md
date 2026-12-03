@@ -5,7 +5,7 @@ change_info:
   id: "change-b572aa29"
   title: "Closed work items add no Waiting for you entry and no notice"
   date: "2026-12-03"
-  status: "approved"  # operator approval of the fix 2026-12-03 (as amendment 1 of change-1577d969)
+  status: "implemented"  # operator approval of the fix 2026-12-03 (as amendment 1 of change-1577d969); implemented and merged 2026-12-03 (0a5632f)
   priority: "medium"
   iteration: 1
   coupled_docs:
@@ -83,6 +83,9 @@ version_history:
   - version: "1.1"
     date: "2026-12-03"
     changes: ["Amendment 1 (operator decision 2026-12-03): a closed item adds no notice of any kind; change-1577d969 T8 may give its closed item one active document (report-b572aa29 v1.0 §5.0 option 1). Resumed on branch claude/determined-galileo-2v1ar2"]
+  - version: "1.2"
+    date: "2026-12-03"
+    changes: ["Implemented in two sessions per prompt-b572aa29 (report-b572aa29 v1.1; merged 0a5632f, fast-forward). Operator browser check in GTach 2026-12-03: Waiting for you shows only the uncommitted changes; no notices; Work items with Show closed lists the closed items in stage order with chips, next actions and last activity. Cosmetic defect seen: rows scrolled under the table header remain visible above it (sticky header not at the top of the scroll area); recorded in dev/task.md for increment 2"]
 
 metadata:
   copyright: "Copyright (c) 2026 William Watson. MIT License."
