@@ -5,7 +5,7 @@ change_info:
   id: "change-1577d969"
   title: "Web GUI read-only Dashboard and Work items (work item 1c)"
   date: "2026-12-03"
-  status: "proposed"  # awaits operator approval
+  status: "implemented"  # operator approval 2026-12-03 (given after implementation); implemented and merged 2026-12-03 (de7a797)
   priority: "medium"
   iteration: 1
   coupled_docs:
@@ -101,6 +101,9 @@ version_history:
   - version: "1.0"
     date: "2026-12-03"
     changes: ["Initial change record"]
+  - version: "1.1"
+    date: "2026-12-03"
+    changes: ["Approved by the operator on 2026-12-03, after implementation. Implemented per prompt-1577d969 (report-1577d969; merged de7a797, fast-forward). Operator browser check in GTach found closed work items in Waiting for you and Notices, a specification defect of prompt-1577d969 FR-03 and FR-04; remediated by change-b572aa29 (issue-b572aa29). One verification audit covers both changes. Open point for increment 3: the services cache ignores commits and pushes (watch .git/HEAD, .git/index, .git/refs as a git area)"]
 
 metadata:
   copyright: "Copyright (c) 2026 William Watson. MIT License."
