@@ -235,6 +235,10 @@ def test_t8_notices(project):
         "Estimated tokens at task start: 8500 (85.0% of window)\nWarn at: 8000 (80%)\nAbort at: 9500 (95%)\n")
     fx.write(project, f"ai/workspace/issues/closed/issue-ddddddd4-delta.md",
              fx.doc("issue_info", title="Delta", status="draft"))
+    # amendment 1 of prompt-b572aa29: one active document keeps ddddddd4 open,
+    # so its anomaly is still a notice (closed items add none, change-b572aa29)
+    fx.write(project, f"ai/workspace/change/change-ddddddd4-delta.md",
+             fx.doc("change_info", title="Delta change", status="proposed"))
     (project / "ai" / "approvals.yaml").write_text((project / "ai" / "approvals.yaml").read_text() + "# edit\n")
     work = items_service.items(project, MANIFEST)
     for it in work["items"]:
@@ -248,6 +252,60 @@ def test_t8_notices(project):
     assert (f"ai/workspace/issues/closed/issue-ddddddd4-delta.md: closed with status 'draft'") in notices
     assert any(n.startswith("uncommitted changes to ai/approvals.yaml are ignored") for n in notices)
     assert len(notices) == 4, notices
+
+
+# --- change-b572aa29: closed items on the dashboard ---
+
+E = "eeeeeee5"
+_E_ISSUE = f"ai/workspace/issues/closed/issue-{E}-epsilon.md"
+_E_CHANGE_CLOSED = f"ai/workspace/change/closed/change-{E}-epsilon.md"
+_E_CHANGE_ACTIVE = f"ai/workspace/change/change-{E}-epsilon.md"
+_E_DRAFT = f"ai/workspace/change/closed/change-{E}-epsilon-draft.md"
+
+
+def _old_commit(root: Path, message: str) -> None:
+    stamp = f"@{int(time.time()) - 10 * 86400} +0000"
+    fx.git(root, "commit", "-q", "-m", message, env={"GIT_COMMITTER_DATE": stamp, "GIT_AUTHOR_DATE": stamp})
+
+
+@pytest.fixture
+def closed_item(project: Path) -> Path:
+    """Item E: every document in closed/, at the change stage without approval,
+    committed 10 days ago, with the anomaly of a change document closed as proposed."""
+    fx.write(project, _E_ISSUE, fx.doc("issue_info", title="Epsilon", status="open"))
+    fx.write(project, _E_CHANGE_CLOSED, fx.doc("change_info", title="Epsilon change", status="approved"))
+    fx.write(project, _E_DRAFT, fx.doc("change_info", title="Epsilon draft", status="proposed"))
+    fx.git(project, "add", "-A")
+    _old_commit(project, "epsilon")
+    return project
+
+
+def _mentions(d: dict, uuid: str) -> list[str]:
+    return [w["text"] for w in d["waiting"] if w.get("uuid") == uuid] + [n for n in d["notices"] if uuid in n]
+
+
+def test_b572aa29_t1_closed_item_no_waiting_no_notice(closed_item):
+    """FR-01, FR-02: a closed item is listed, never inactive, and adds no waiting entry or notice."""
+    work = items_service.items(closed_item, MANIFEST)
+    it = _by_uuid(work)[E]
+    assert it["closed"] is True and it["inactive"] is False
+    assert it["next_action"] == {"who": "You", "what": "approve change"}
+    assert it["anomalies"] == [f"{_E_DRAFT}: closed with status 'proposed'"]
+    d = status_service.dashboard(closed_item, MANIFEST, work)
+    assert _mentions(d, E) == []
+
+
+def test_b572aa29_t2_reopened_item_waiting_and_notices(closed_item):
+    """FR-02: with one document back in the active folder the item is open and shown as before."""
+    fx.git(closed_item, "mv", _E_CHANGE_CLOSED, _E_CHANGE_ACTIVE)
+    _old_commit(closed_item, "reopen epsilon")
+    work = items_service.items(closed_item, MANIFEST)
+    it = _by_uuid(work)[E]
+    assert it["closed"] is False and it["inactive"] is True
+    d = status_service.dashboard(closed_item, MANIFEST, work)
+    assert {"kind": "approval", "uuid": E, "text": f"Approve change of {E} Epsilon"} in d["waiting"]
+    assert any(n.startswith(f"{E} Epsilon: no activity for 10 days") for n in d["notices"])
+    assert all(a in d["notices"] for a in it["anomalies"]) and it["anomalies"]
 
 
 # --- T9: caching by hub generation ---
