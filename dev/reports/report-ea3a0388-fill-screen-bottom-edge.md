@@ -225,7 +225,7 @@ None.
 | Starting commit | `a5ad8b8` (equal to `a5d9f32` in `ai/` and `tests/`) |
 | fix(webui) | `fe46368` |
 | test | `da523f7` |
-| docs(dev) report and prompt move | DOCSHASH |
+| docs(dev) report and prompt move | `fbe2ed3`; this hash entry: the following docs(dev) commit |
 
 Not merged into `main`; no pull request.
 
