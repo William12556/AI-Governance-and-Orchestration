@@ -26,6 +26,7 @@ PLUGINS = REPO / "ai" / "webui" / "src" / "plugins"
 SCREENS = [PLUGINS / "dashboard" / "screen.js", PLUGINS / "items" / "screen.js",
            PLUGINS / "docs" / "screen.js"]  # docs: change-b82c3087 (prompt-b82c3087 amendment 2)
 APP_JS = REPO / "ai" / "webui" / "static" / "app.js"
+CHAT_JS = REPO / "ai" / "webui" / "static" / "chat.js"  # change-e534ddb0
 SPLIT_JS = REPO / "ai" / "webui" / "static" / "split.js"  # change-7517d2b2
 
 
@@ -109,7 +110,7 @@ def test_t12_generation_counts_state_events(tmp_path):
 
 # --- T13 ---
 
-@pytest.mark.parametrize("path", SCREENS + [APP_JS, SPLIT_JS],  # split.js: change-7517d2b2 (T4)
+@pytest.mark.parametrize("path", SCREENS + [APP_JS, SPLIT_JS, CHAT_JS],  # split.js: change-7517d2b2 (T4); chat.js: change-e534ddb0 (T12)
                           ids=lambda p: p.parent.name + "/" + p.name)
 def test_t13_static_checks(path):
     """FR-07 to FR-09: no external URL; no innerHTML; screens export render."""

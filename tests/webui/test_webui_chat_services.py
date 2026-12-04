@@ -1,0 +1,374 @@
+"""Planner chat services (change-e534ddb0; prompt-e534ddb0 T3, T4, T6, T7, T8).
+
+No network and no model: providers are stubs; the MCP client is the real
+MCPClient class with a stub session, never connected to a server.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from chat_support import (CONFIG, PLANNER_MODEL, StubModels, StubProvider, factory_for,
+                          text_reply, tool_reply)
+from webui_support import REPO
+
+import fixture_project as fx
+from fixture_project import B
+from chat import binding, context, profiles, runner, sessions, tools
+from manifest import load_manifest, locate_manifest
+from providers import REDACTED, ConfigError, OpenAICompatProvider
+
+MANIFEST = load_manifest(locate_manifest(str(REPO / "ai" / "governance")))
+MODEL_DIR = Path(MANIFEST.model_dir)
+
+
+# --- T3 (FR-02) ---
+
+def test_t3_repository_planner_profile():
+    p = profiles.planner_profile(MANIFEST)
+    assert p is not None and p.read_only is True and p.kind == "planner"
+    assert p.name == "software-engineering planner"
+    assert p.prompt.startswith("You are the planner") and p.sampling == {"temperature": 0.3, "top_p": 0.95}
+    names = [x.name for x in profiles.profiles(MANIFEST)]
+    assert names == ["System Default", "software-engineering planner"]
+    assert profiles.default_profile(profiles.profiles(MANIFEST)).name == "software-engineering planner"
+    assert profiles.system_default().prompt is None and profiles.system_default().sampling == {}
+
+
+def _model_dir(tmp_path: Path, text: str) -> SimpleNamespace:
+    d = tmp_path / "model"
+    d.mkdir()
+    (d / "planner-profile.yaml").write_text(text)
+    return SimpleNamespace(model_dir=str(d))
+
+
+VALID = (MODEL_DIR / "planner-profile.yaml").read_text()
+
+
+@pytest.mark.parametrize("text, field", [
+    (VALID.replace('name: "software-engineering planner"\n', ""), "name"),
+    ("name: x\nsampling: {temperature: 0.1}\n", "prompt"),
+    ("name: x\nprompt_file: ../outside.md\n", "prompt_file"),
+    (VALID.replace("  top_p: 0.95\n", "  top_p: 0.95\n  nope: 1\n"), "sampling.nope"),
+    (VALID.replace("temperature: 0.3", "temperature: x"), "sampling.temperature"),
+], ids=["no-name", "no-prompt", "prompt-file-outside", "sampling-key", "sampling-value"])
+def test_t3_invalid_profiles(tmp_path, text, field):
+    (tmp_path / "outside.md").write_text("outside\n")
+    m = _model_dir(tmp_path, text)
+    with pytest.raises(profiles.ProfileError) as info:
+        profiles.planner_profile(m)
+    message = str(info.value)
+    assert "planner-profile.yaml" in message and f": {field}:" in message
+
+
+def test_t3_prompt_file_inside_and_missing_profile(tmp_path):
+    m = _model_dir(tmp_path, "name: x\nprompt_file: p.md\n")
+    (Path(m.model_dir) / "p.md").write_text("From file.\n")
+    assert profiles.planner_profile(m).prompt == "From file.\n"
+    (Path(m.model_dir) / "planner-profile.yaml").unlink()
+    assert profiles.planner_profile(m) is None
+    assert [p.name for p in profiles.profiles(m)] == ["System Default"]
+
+
+# --- T4 (FR-03) ---
+
+def test_t4_bindings():
+    with_providers = {"providers": {"mistral": {"kind": "openai_compatible", "base_url": "u"}},
+                      "webui": {"planner": {"provider": "mistral", "model": "m-large"}}}
+    assert binding.planner_binding(with_providers) == {"provider": "mistral", "model": "m-large"}
+    legacy = {"omlx": {"base_url": "u", "default_model": "dev-8bit"}}
+    assert binding.planner_binding(legacy) == {"provider": "omlx", "model": "dev-8bit"}
+    legacy_planner = {"omlx": {"base_url": "u"}, "webui": {"planner": {"provider": "omlx", "model": "x"}}}
+    assert binding.planner_binding(legacy_planner) == {"provider": "omlx", "model": "x"}
+    assert binding.planner_binding({}) is None
+    with pytest.raises(ConfigError, match="provider 'nowhere' is not defined"):
+        binding.planner_binding({"webui": {"planner": {"provider": "nowhere", "model": "x"}}})
+
+
+def test_t4_no_planner_message_and_error_in_chat(tmp_path):
+    (tmp_path / "ai").mkdir()
+    p = binding.Providers(tmp_path)
+    assert p.planner() == (None, "No planner model configured (webui.planner in ai/config.yaml).")
+    (tmp_path / "ai" / "config.yaml").write_text("webui:\n  planner: {provider: ghost, model: x}\n")
+    b, notice = p.planner()
+    assert b is None and "ghost" in notice
+
+
+def test_t4_models(tmp_path):
+    key = "sk-remote-secret-42"
+    (tmp_path / "ai").mkdir()
+    (tmp_path / "ai" / "config.yaml").write_text(
+        "providers:\n"
+        "  local: {kind: omlx, base_url: 'http://127.0.0.1:9/v1'}\n"
+        "  remote: {kind: openai_compatible, base_url: 'https://api.invalid/v1', api_key_env: X}\n"
+        "  claude: {kind: anthropic, api_key_env: Y}\n"
+        "webui:\n  planner: {provider: local, model: not-listed}\n")
+    local = StubProvider(models=["b-model", "a-model"])
+    failing = SimpleNamespace(models=StubModels(error=RuntimeError(f"connection refused, key {key}")))
+    remote = OpenAICompatProvider(kind="openai_compatible", client=failing, secret=key)
+    made = []
+
+    def factory(name, pcfg):
+        made.append(name)
+        return {"local": local, "remote": remote}[name]
+
+    ticks = iter([0.0, 1.0, 100.0])
+    p = binding.Providers(tmp_path, factory=factory, clock=lambda: next(ticks))
+    result = asyncio.run(p.models())
+    by = {e["name"]: e for e in result["providers"]}
+    assert by["local"]["models"] == ["not-listed", "a-model", "b-model"] and by["local"]["usable"]
+    assert by["remote"]["models"] == [] and key not in by["remote"]["error"]
+    assert REDACTED in by["remote"]["error"]
+    assert by["claude"]["usable"] is False and "anthropic" in by["claude"]["reason"]
+    assert result["planner"] == "local/not-listed" and result["notice"] is None
+    assert "claude" not in made
+    assert asyncio.run(p.models()) is result          # cached within 60 s
+    assert asyncio.run(p.models()) is not result      # recomputed after 60 s
+    assert made.count("local") == 1                   # provider instance kept
+    assert binding.find_model(result, "local/a-model") is not None
+    assert binding.find_model(result, "claude/x") is None and binding.find_model(result, "junk") is None
+
+
+# --- T6 (FR-05) ---
+
+def test_t6_append_read_and_truncated_line(tmp_path):
+    store = sessions.SessionStore(tmp_path)
+    store.append("project", {"type": "message", "role": "user", "content": "one", "time": "2026-12-04T10:00:00+00:00"})
+    store.append("project", {"type": "message", "role": "assistant", "content": "two", "time": "2026-12-04T10:00:05+00:00"})
+    store.append("project", {"type": "error", "text": "x", "time": "2026-12-04T10:00:06+00:00"})
+    events, warnings = store.read_events("project")
+    assert [e.get("content", e.get("text")) for e in events] == ["one", "two", "x"] and warnings == []
+    assert store.get("project")["messages"] == 2
+
+    path = tmp_path / "ai" / "chat" / "sessions" / "project.jsonl"
+    with open(path, "ab") as f:
+        f.write(b'{"type": "message", "role": "user", "cont')   # crash mid-write
+    events, warnings = store.read_events("project")
+    assert len(events) == 3 and len(warnings) == 1 and "line 4" in warnings[0]
+    store.append("project", {"type": "message", "role": "user", "content": "after crash"})
+    events, warnings = store.read_events("project")
+    assert events[-1]["content"] == "after crash" and len(warnings) == 1
+
+
+@pytest.mark.parametrize("damage", ["missing", "corrupt"])
+def test_t6_index_rebuilt(tmp_path, damage):
+    store = sessions.SessionStore(tmp_path)
+    store.append("item-aaaaaaa1", {"type": "message", "role": "user", "content": "a", "time": "2026-12-04T09:00:00+00:00",
+                                   "model": {"provider": "local", "model": "m"}, "profile": "P"})
+    store.append("item-aaaaaaa1", {"type": "message", "role": "assistant", "content": "b", "time": "2026-12-04T09:01:00+00:00"})
+    store.append("item-aaaaaaa1", {"type": "message", "role": "tool", "content": "t", "time": "2026-12-04T09:02:00+00:00"})
+    store.append("new-0123abcd", {"type": "message", "role": "user", "content": "c", "time": "2026-12-04T11:00:00+00:00"})
+    index = tmp_path / "ai" / "chat" / "sessions" / "index.json"
+    if damage == "missing":
+        index.unlink()
+    else:
+        index.write_text('{"sessions": [ {"id": ')
+    entries = {e["id"]: e for e in store.list()}
+    assert entries["item-aaaaaaa1"]["messages"] == 2
+    assert entries["item-aaaaaaa1"]["last_use"] == "2026-12-04T09:02:00+00:00"
+    assert entries["item-aaaaaaa1"]["kind"] == "item" and entries["item-aaaaaaa1"]["uuid"] == "aaaaaaa1"
+    assert entries["new-0123abcd"]["messages"] == 1 and entries["new-0123abcd"]["kind"] == "new"
+    assert [e["id"] for e in store.list()] == ["new-0123abcd", "item-aaaaaaa1"]
+    assert json.loads(index.read_text())["sessions"]
+
+
+def test_t6_ids_and_create(tmp_path):
+    store = sessions.SessionStore(tmp_path)
+    assert not (tmp_path / "ai" / "chat").exists()
+    entry, created = store.create("item-bbbbbbb2", title="bbbbbbb2 Beta", profile="P", model=None)
+    again, created_again = store.create("item-bbbbbbb2")
+    assert created and not created_again and again == entry
+    assert sessions.valid_id(sessions.new_id())
+    for bad in ("../x", "item-XYZ", "new-1", "projects"):
+        assert not sessions.valid_id(bad)
+        with pytest.raises(ValueError):
+            store.path(bad)
+
+
+# --- T7 (FR-06) ---
+
+def test_t7_context_for_item_session(tmp_path):
+    root = fx.build(tmp_path / "proj", MANIFEST)
+    (root / "ai" / "context.md").write_text("Project GTach. Raspberry Pi display.\n")
+    item = context.item_status(root, MANIFEST, B)
+    block = context.context_block(root, MANIFEST, item)
+    assert f"Governance model: {MANIFEST.name} {MANIFEST.version}" in block
+    assert "Project GTach. Raspberry Pi display." in block
+    assert f"Work item {B} Beta title" in block and "Current stage: implement" in block
+    assert "Next action: Engine: run the loop" in block and f"prompt-{B}-beta.md" in block
+
+    def msg(role, content, minute):
+        return {"type": "message", "role": role, "content": content, "time": f"2026-12-04T10:{minute:02d}:00+00:00"}
+
+    long = "x" * 1200
+    events = [msg("user", f"First question. {long}", 0), msg("assistant", f"First answer. {long}", 1),
+              {"type": "error", "text": "ignored", "time": "t"},
+              msg("user", f"Second question. {long}", 2), msg("assistant", f"Second answer. {long}", 3),
+              msg("user", f"Last question. {long}", 4)]
+    built = context.build("SYSTEM PROMPT", block, events, 1000)
+    messages = built["messages"]
+    assert messages[0] == {"role": "system", "content": "SYSTEM PROMPT"}
+    assert messages[1] == {"role": "system", "content": block}
+    summary = messages[2]["content"].splitlines()[1:]
+    assert messages[2]["role"] == "system" and summary == [
+        "user 2026-12-04T10:00:00+00:00: First question.",
+        "assistant 2026-12-04T10:01:00+00:00: First answer.",
+        "user 2026-12-04T10:02:00+00:00: Second question."][:len(summary)]
+    assert built["summarised"] == len(summary) >= 1
+    assert built["estimate"] == context.estimate_tokens(messages) <= 0.8 * 1000 < context.estimate_tokens(
+        context.build("SYSTEM PROMPT", block, events, 10 ** 9)["messages"])
+    assert messages[-1] == {"role": "user", "content": f"Last question. {long}"}
+    assert built["window"] == 1000
+
+    # still over the limit after every earlier message is replaced: the last user message stays
+    huge = events[:-1] + [msg("user", "Last question. " + "y" * 5000, 4)]
+    over = context.build("SYSTEM PROMPT", block, huge, 1000)
+    assert over["summarised"] == 4 and over["estimate"] > 800
+    assert over["messages"][-1] == {"role": "user", "content": "Last question. " + "y" * 5000}
+    assert over["messages"][2]["content"].splitlines()[1:] == [
+        "user 2026-12-04T10:00:00+00:00: First question.",
+        "assistant 2026-12-04T10:01:00+00:00: First answer.",
+        "user 2026-12-04T10:02:00+00:00: Second question.",
+        "assistant 2026-12-04T10:03:00+00:00: Second answer."]
+
+    small = context.build(None, "B", events[:2], 100000)
+    assert [m["role"] for m in small["messages"]] == ["system", "user", "assistant"] and small["summarised"] == 0
+
+
+def test_t7_window_sources():
+    config = {"context": {"model_context_windows": {"m": 4096}}}
+    assert context.context_window(config, "m", "omlx", "u", lambda m, u: 99) == 4096
+    assert context.context_window({}, "m", "omlx", "u", lambda m, u: 8192) == 8192
+    assert context.context_window({}, "m", "openai_compatible", "u", lambda m, u: 8192) == 32768
+    assert context.context_window({}, "m", "omlx", "u", lambda m, u: None) == 32768
+
+
+def test_t7_tool_results_replaced_with_their_call():
+    events = [{"type": "message", "role": "user", "content": "q " * 600, "time": "t1"},
+              {"type": "message", "role": "assistant", "content": "", "time": "t2",
+               "tool_calls": [{"id": "c1", "name": "read_file", "arguments": {"path": "a"}}]},
+              {"type": "message", "role": "tool", "tool_call_id": "c1", "name": "read_file",
+               "content": "r " * 600, "time": "t3"},
+              {"type": "message", "role": "user", "content": "last", "time": "t4"}]
+    built = context.build(None, "B", events, 400)
+    roles = [m["role"] for m in built["messages"]]
+    assert "tool" not in roles and roles[-1] == "user"
+    assert "assistant t2: called read_file" in built["messages"][1]["content"]
+
+
+# --- T8 (FR-07) ---
+
+class _Session:
+    def __init__(self):
+        self.calls = []
+
+    async def call_tool(self, name, arguments):
+        self.calls.append((name, arguments))
+        return SimpleNamespace(content=[SimpleNamespace(text=f"{name} ok")])
+
+
+def _mcp_client():
+    from mcp_client import MCPClient
+    client = MCPClient({})
+    session = _Session()
+    for name in ("read_file", "write_file"):
+        client._tools[name] = {"server": "fs", "description": name, "input_schema": {"type": "object"}}
+    client._sessions["fs"] = session
+    return client, session
+
+
+def test_t8_offered_tools_and_call_time_refusal(tmp_path):
+    root = fx.build(tmp_path / "proj", MANIFEST)
+    client, session = _mcp_client()
+    ts = tools.ToolSet(root, MANIFEST, client)
+    assert sorted(ts.names) == ["read_file", "read_guide", "read_template", "work_status"]
+    assert "write_file" not in json.dumps(ts.offered)
+
+    result = asyncio.run(ts.dispatch("write_file", {"path": "x", "content": "y"}))
+    assert result.startswith("Error: tool 'write_file' is not offered") and session.calls == []
+    assert asyncio.run(ts.dispatch("read_file", {"path": "a"})) == "read_file ok"
+    assert session.calls == [("read_file", {"path": "a"})]
+
+    guides = sorted(tools.guide_files(root, MANIFEST))
+    assert guides and "guide-audit-loop.md" in guides
+    for bad in ("../x", "/etc/passwd", str(MODEL_DIR / "doc" / "guide-audit-loop.md"), "guide-audit-loop"):
+        assert asyncio.run(ts.dispatch("read_guide", {"name": bad})).startswith("Error: unknown guide")
+    text = asyncio.run(ts.dispatch("read_guide", {"name": "guide-audit-loop.md"}))
+    assert text == tools.truncate((MODEL_DIR / "doc" / "guide-audit-loop.md").read_text())
+
+    kind = sorted(MANIFEST.documents)[0]
+    assert asyncio.run(ts.dispatch("read_template", {"kind": kind})).startswith(
+        Path(MANIFEST.documents[kind].template).read_text()[:50])
+    status = json.loads(asyncio.run(ts.dispatch("work_status", {"uuid": B})))
+    assert status["uuid"] == B and status["current_stage"] == "implement"
+    assert [i["uuid"] for i in json.loads(asyncio.run(ts.dispatch("work_status", {})))["items"]] == ["aaaaaaa1", B]
+
+
+def test_t8_truncation_and_substitution():
+    assert tools.truncate("a" * 25000).startswith("a" * 20000)
+    assert "[truncated: 5000 of 25000 characters omitted]" in tools.truncate("a" * 25000)
+    servers = {"fs": {"command": "{PROJECT_ROOT}/bin/x", "args": ["-y", "{PROJECT_ROOT}"], "env": {"P": "{PROJECT_ROOT}/p"}}}
+    out = tools.substitute_project_root(servers, "/proj")
+    assert out["fs"] == {"command": "/proj/bin/x", "args": ["-y", "/proj"], "env": {"P": "/proj/p"}}
+    assert servers["fs"]["args"] == ["-y", "{PROJECT_ROOT}"]
+
+
+def test_t8_mcp_failure_offers_gui_tools_and_reports_once(tmp_path):
+    class Failing:
+        def __init__(self, servers, timeout):
+            self._sessions, self.closed = {}, False
+
+        async def connect(self):
+            pass   # MCPClient reports failed servers only in its output
+
+        async def close(self):
+            self.closed = True
+
+    async def go():
+        m = tools.MCPTools(tmp_path, factory=Failing)
+        client = await m.ensure({"mcp_servers": {"fs": {"command": "x"}}})
+        notices = [m.take_notice(), m.take_notice()]
+        absent = tools.MCPTools(tmp_path, factory=Failing)
+        none = await absent.ensure({})
+        await m.close()
+        return client, notices, none, absent.take_notice()
+
+    client, notices, none, absent_notice = asyncio.run(go())
+    assert client is None and none is None and absent_notice is None
+    assert notices[0] and "fs" in notices[0] and notices[1] is None
+
+
+def test_t8_round_limit(tmp_path):
+    """FR-07: after 8 tool rounds the model is asked without tools (the 9th call)."""
+    root = fx.build(tmp_path / "proj", MANIFEST)
+    (root / "ai" / "config.yaml").write_text(CONFIG)
+
+    def step(offered):
+        if offered and len(provider.calls) <= 12:
+            return tool_reply("work_status", {"uuid": B}, call_id=f"c{len(provider.calls):08d}")
+        return text_reply("Final answer.")
+
+    provider = StubProvider(default=step)
+
+    async def go():
+        svc = runner.ChatService(root, lambda t, d: None)
+        svc.providers.factory = factory_for(provider)
+        svc.window_query = lambda m, u: None
+        await svc.start("project", "Where does B stand?")
+        while svc.running:
+            await asyncio.sleep(0.01)
+        await svc.close()
+        return svc
+
+    svc = asyncio.run(go())
+    assert len(provider.calls) == 9
+    assert all(c["tools"] for c in provider.calls[:8]) and provider.calls[8]["tools"] is None
+    assert "tool round limit of 8" in provider.calls[8]["messages"][-1]["content"]
+    events, _ = svc.store.read_events("project")
+    assert sum(1 for e in events if e.get("role") == "tool") == 8
+    assert events[-1]["role"] == "assistant" and events[-1]["content"] == "Final answer."
