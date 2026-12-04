@@ -207,3 +207,22 @@ def test_7517_t3_fill_screen_bounded():
     assert re.search(r"\.fill\.split>\.tscroll\{[^}]*flex:var\(--split", css)
     assert re.search(r"\.fill\.split>\.details\{[^}]*flex:calc\(1 - var\(--split", css)
     assert re.search(r"\.splitbar\{[^}]*height:6px[^}]*cursor:row-resize[^}]*\}", css)
+
+
+# --- change-ea3a0388 (prompt-ea3a0388 T1, T2) ---
+
+def test_ea3_t1_list_shrinks():
+    """change-ea3a0388 FR-01: the list of a fill screen sets no minimum height above 0, so it can
+    shrink until every part of the screen ends inside the context panel."""
+    css = (REPO / "ai" / "webui" / "static" / "app.css").read_text()
+    rule = re.search(r"\.fill>\.tscroll\{([^}]*)\}", css).group(1)
+    heights = re.findall(r"min-height:([^;}]*)", rule)
+    assert heights and all(h.strip() in ("0", "0px") for h in heights)
+
+
+def test_ea3_t2_details_bottom_padding():
+    """change-ea3a0388 FR-02: the details area has bottom padding, so the last card's bottom border
+    stays inside the rounded scroll range."""
+    css = (REPO / "ai" / "webui" / "static" / "app.css").read_text()
+    rule = re.search(r"\.fill\.split>\.details\{([^}]*)\}", css).group(1)
+    assert re.search(r"padding-bottom:[1-9]\d*px", rule)
