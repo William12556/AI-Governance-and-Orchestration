@@ -94,3 +94,64 @@ def build(root: Path, manifest) -> Path:
     git(root, "add", "ai/approvals.yaml")
     git(root, "commit", "-q", "-m", "approvals")
     return root
+
+
+# --- change-b82c3087: documents of every kind for the documents service ---
+
+D = "ddddddd4"
+
+CHANGE_DOC = f"""Created: 2026 December 4
+
+# Change
+
+```yaml
+change_info:
+  id: "change-{D}"
+  title: "Delta change"
+  date: 2026-12-04
+  author: "Planner"
+  status: "approved"
+  priority: "low"
+  iteration: 1
+  coupled_docs:
+    issue_ref: "issue-{D}"
+source:
+  type: "issue"
+  reference: "issue-{D}"
+version_history:
+  - version: "1.0"
+    date: 2026-12-04
+    changes: ["Initial"]
+metadata:
+  copyright: "MIT"
+```
+"""
+
+
+def add_documents(root: Path) -> dict[str, str]:
+    """
+    Documents of uuid D (change-b82c3087): an active issue with an extra
+    top-level key, a closed change, a prompt whose yaml cannot be parsed, a
+    test, a test/result, plus 'issue-XYZ-bad.md' and a non-document file.
+    Returns {kind: project-relative path}.
+    """
+    ws = "ai/workspace"
+    paths = {
+        "issue": f"{ws}/issues/issue-{D}-delta.md",
+        "change": f"{ws}/change/closed/change-{D}-delta.md",
+        "prompt": f"{ws}/prompt/prompt-{D}-delta.md",
+        "test": f"{ws}/test/test-{D}-delta.md",
+        "result": f"{ws}/test/result/result-{D}-delta.md",
+    }
+    write(root, paths["issue"],
+          doc("issue_info", title="Delta issue", status="open") + "\n```yaml\nignored: 1\n```\n")
+    text = (root / paths["issue"]).read_text().replace(
+        '  status: "open"\n```', '  status: "open"\nsource:\n  origin: "x"\nextra_key: [1, 2]\n```', 1)
+    (root / paths["issue"]).write_text(text)
+    write(root, paths["change"], CHANGE_DOC)
+    write(root, paths["prompt"], "```yaml\nprompt_info:\n  id: [unclosed\n```\n")
+    write(root, paths["test"], doc("test_info", title="Delta test", status="planned"))
+    write(root, paths["result"], doc("result_info", title="Delta result", status="passed"))
+    write(root, f"{ws}/issues/issue-XYZ-bad.md", doc("issue_info", title="Bad"))
+    write(root, f"{ws}/issues/notes.md", "Not a document.\n")
+    return paths

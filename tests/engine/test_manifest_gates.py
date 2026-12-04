@@ -33,6 +33,11 @@ def _write_manifest(tmp_path, data, name="model"):
     d.mkdir(parents=True, exist_ok=True)
     p = d / "manifest.yaml"
     p.write_text(yaml.safe_dump(data))
+    # change-b82c3087 (prompt-b82c3087 amendment 1): a copied manifest with
+    # documents: finds its templates through a link to the model's templates/
+    templates = d / "templates"
+    if not templates.exists():
+        os.symlink(os.path.join(os.path.dirname(SE_MANIFEST), "templates"), templates)
     return str(p)
 
 
