@@ -184,6 +184,7 @@ EXCLUDES=(
     --exclude='/logs'                # engine run-log archive (log_archive_dir)
     --exclude='/dashboard-alerts.md' # overwatch write target
     --exclude='/approvals.yaml'      # operator approvals, committed by approve.py (change-ee5357ec)
+    --exclude='/chat'                # GUI profiles and sessions (design-7d400678 §9.1) (change-b82c3087)
     --exclude='.DS_Store'
     --exclude='__pycache__'
     --exclude='*.pyc'
@@ -194,6 +195,7 @@ is_declared() {
     case "$1" in
         config.yaml|context.md|task.md|dashboard-alerts.md|approvals.yaml) return 0 ;;
         workspace|workspace/*|state|state/*|logs|logs/*) return 0 ;;
+        chat|chat/*) return 0 ;;  # GUI profiles and sessions (change-b82c3087)
     esac
     return 1
 }
