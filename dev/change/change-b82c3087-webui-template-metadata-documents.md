@@ -5,7 +5,7 @@ change_info:
   id: "change-b82c3087"
   title: "Template metadata, ai/chat/ project-owned, read-only Documents screen (work item 2a)"
   date: "2026-12-04"
-  status: "approved"  # operator approval 2026-12-04
+  status: "implemented"  # operator approval 2026-12-04; implemented and merged 2026-12-04 (61d87d8)
   priority: "medium"
   iteration: 1
   coupled_docs:
@@ -109,6 +109,9 @@ version_history:
   - version: "1.3"
     date: "2026-12-04"
     changes: ["Amendment 2 (operator approval 2026-12-04): Documents plugin id docs, so its routes mount at /api/docs/ (report-b82c3087 v1.1 §5.0 item 6 option a); test_t10_routes may list the third screen. Resumed again on branch claude/happy-clarke-1zmjr3"]
+  - version: "1.4"
+    date: "2026-12-04"
+    changes: ["Implemented in three sessions per prompt-b82c3087 with amendments 1 and 2 (report-b82c3087 v1.2; merged 61d87d8, fast-forward). Governance 12.16 (P10.2, P10.6) and manifest model.version 12.16 by the planner. Operator browser check in GTach 2026-12-04: Documents in the sidebar; list of active documents; a prose-format audit report opens with 'Parse error: no yaml block' shown as an error (cosmetic; noted for work item 2c, which changes the Documents screen). Open for 2c: a public parse-error helper in docs.py instead of the private one used by the documents service"]
 
 metadata:
   copyright: "Copyright (c) 2026 William Watson. MIT License."

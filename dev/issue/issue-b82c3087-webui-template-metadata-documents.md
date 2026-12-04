@@ -5,7 +5,7 @@ issue_info:
   id: "issue-b82c3087"
   title: "Web GUI work item 2a: no template metadata, ai/chat/ not project-owned, no Documents screen"
   date: "2026-12-04"
-  status: "open"
+  status: "resolved"  # change-b82c3087 implemented and merged 2026-12-04 (61d87d8)
   severity: "medium"
   type: "requirement_change"
   iteration: 1
@@ -69,6 +69,9 @@ version_history:
   - version: "1.0"
     date: "2026-12-04"
     changes: ["Initial issue"]
+  - version: "1.1"
+    date: "2026-12-04"
+    changes: ["Status resolved: change-b82c3087 implemented and merged (61d87d8, fast-forward); verification audit open"]
 
 metadata:
   copyright: "Copyright (c) 2026 William Watson. MIT License."

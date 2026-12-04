@@ -586,6 +586,7 @@ ai/workspace/report/
 ai/workspace/ai/
 ai/state/
 ai/dashboard-alerts.md
+ai/chat/sessions/
 ai-local/
 
 # Worker and Reviewer
@@ -610,7 +611,7 @@ test.txt
   - P10.5 Traceability Matrix
      - Create skeleton trace-traceability-matrix-master.md in ai/workspace/trace/
   - P10.6 Project folder structure
-    - ai/ holds framework files plus only the project files declared in the layout below (config.yaml, context.md, task.md, approvals.yaml, state/, logs/, dashboard-alerts.md, workspace/)
+    - ai/ holds framework files plus only the project files declared in the layout below (config.yaml, context.md, task.md, approvals.yaml, state/, logs/, dashboard-alerts.md, chat/, workspace/)
     - Framework-owned folders: ai/engine/, ai/core/, ai/webui/, ai/governance/<model>/, ai/profiles/; propagation replaces their contents. All other ai/ content is project-owned (proposal-5bcd46ad)
     - A project in the pre-5bcd46ad layout (ai/ael/, ai/governance.md) is migrated once with bin/migrate-layout.sh before propagation
     - Any other project file belongs outside ai/; bin/propagate.sh relocates such files, and retired framework files, to ai-local/ and logs them in ai-local/RELOCATED.md
@@ -623,8 +624,8 @@ test.txt
         │   ├── governance/
         │   │   └── software-engineering/  # Framework-owned: governance model (this document, templates)
         │   ├── profiles/             # Framework-owned: model profiles
-        │   ├── core/                 # Framework-owned: shared code (reserved)
-        │   ├── webui/                # Framework-owned: central UI component (current module: overwatch)
+        │   ├── core/                 # Framework-owned: code shared by engine and web GUI
+        │   ├── webui/                # Framework-owned: web GUI (ai/webui/start) and Overwatch
         │   ├── config.yaml           # Engine configuration (project-owned, git-tracked)
         │   ├── context.md            # engine profile only — worker/reviewer context (team shared)
         │   ├── task.md                # open-work register (git-tracked)
@@ -632,6 +633,7 @@ test.txt
         │   ├── state/                # engine loop state (ephemeral, excluded from git)
         │   ├── logs/                 # engine run-log archive (log_archive_dir)
         │   ├── dashboard-alerts.md   # overwatch output (excluded from git)
+        │   ├── chat/                 # web GUI planner chat: profiles.yaml (git-tracked), sessions/ (excluded from git); never changed by propagation
         │   └── workspace/            # Framework execution space
         │       ├── report/            # Reports (excluded from git)
         │       │   └── closed/
@@ -1312,6 +1314,7 @@ See [workflow.md](workflow.md).
 | 12.13 | 2026-11-18 | P02.10 audit classes (verification, ad-hoc) and P02.11 triage and stop conditions; P02.2 verification trigger; P02.4.1 info severity; P02.6 disposition per P02.11; P02.8.2 follow-up audit replaced by the verification audit; T08 1.5: optional `class`, `observations` and `info` findings. Non-breaking. |
 | 12.14 | 2026-11-25 | P02.2 milestone-based and baseline triggers are occasions for a human-requested ad-hoc audit; P02.11 high findings may be mitigated with documented human acceptance (P02.8.1); P02.7, P02.8.4 "follow-up" → verification; P13.2 `target_profile` value `mistral_vibe`; T08 1.6 `relationship` value `verification` replaces `follow_up` (report-2d9784da F-02, F-03; report-b80f9e6e F-01). Non-breaking. |
 | 12.15 | 2026-11-30 | Appendix A.5: `linter.py` and `protocol_checker.py` report no finding on documents in `closed/` (immutable, P00.14.6); closed documents remain reference targets; pair findings are reported on an active document; the `(closed record)` warnings are retired (change-8df7d823). Non-breaking. |
+| 12.16 | 2026-12-04 | P10.2 .gitignore: `ai/chat/sessions/`; P10.6: `ai/chat/` declared project-owned (web GUI profiles and sessions; never changed by propagation) and shown in the layout; layout comments for `ai/core/` and `ai/webui/` updated; manifest `documents:` block (template metadata) added (change-b82c3087). Non-breaking. |
 
 ---
 [Return to Table of Contents](#table-of-contents)
