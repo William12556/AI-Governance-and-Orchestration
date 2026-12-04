@@ -34,7 +34,7 @@ scope:
     - { name: "governance manifest", file_path: "ai/governance/software-engineering/manifest.yaml", change_type: "modify" }  # A (documents: block only; version by the planner)
     - { name: "manifest loader", file_path: "ai/core/src/manifest.py", change_type: "modify" }  # A
     - { name: "propagation, release", file_path: "bin/propagate.sh, bin/release.sh", change_type: "modify" }  # B
-    - { name: "documents service and plugin", file_path: "ai/webui/src/services/documents.py, ai/webui/src/plugins/documents/", change_type: "add" }  # C
+    - { name: "documents service and plugin", file_path: "ai/webui/src/services/documents.py, ai/webui/src/plugins/docs/", change_type: "add" }  # C
     - { name: "Work items screen", file_path: "ai/webui/src/plugins/items/screen.js, ai/webui/static/app.css", change_type: "modify" }  # D
     - { name: "tests", file_path: "tests/core/, tests/webui/, tests/engine/test_bin_scripts.py", change_type: "add" }
     - { name: "governance", file_path: "ai/governance/software-engineering/governance.md", change_type: "modify" }  # planner after review: P10.2 .gitignore 'ai/chat/sessions/', P10.6 layout, version 12.16; manifest model.version 12.16
@@ -66,7 +66,7 @@ technical_details:
     - { component: "release", file: "bin/release.sh", change_summary: "B", functions_affected: ["tar excludes"] }
   interface_changes:
     - { interface: "manifest.yaml documents:", change_type: "addition", details: "optional block; loader validates it when present", backward_compatible: "yes" }
-    - { interface: "GET /api/docs/, GET /api/docs/{uuid}/{kind}", change_type: "addition", details: "read-only JSON", backward_compatible: "yes" }
+    - { interface: "GET /api/docs/, GET /api/docs/view?path=<project-relative path>", change_type: "addition", details: "read-only JSON; only listed documents are read (amendment 1)", backward_compatible: "yes" }
 
 dependencies:
   external: []
@@ -103,6 +103,12 @@ version_history:
   - version: "1.1"
     date: "2026-12-04"
     changes: ["Approved by the operator on 2026-12-04, before implementation"]
+  - version: "1.2"
+    date: "2026-12-04"
+    changes: ["Amendment 1 (operator approval 2026-12-04): test_manifest_gates._write_manifest links the model's templates/ (report-b82c3087 v1.0 §5.0 option a); document view endpoint GET /api/docs/view?path= (design-7d400678 v1.5 §5.2). Resumed on branch claude/happy-clarke-1zmjr3"]
+  - version: "1.3"
+    date: "2026-12-04"
+    changes: ["Amendment 2 (operator approval 2026-12-04): Documents plugin id docs, so its routes mount at /api/docs/ (report-b82c3087 v1.1 §5.0 item 6 option a); test_t10_routes may list the third screen. Resumed again on branch claude/happy-clarke-1zmjr3"]
 
 metadata:
   copyright: "Copyright (c) 2026 William Watson. MIT License."

@@ -3,7 +3,7 @@
 Created: 2026 November 30
 
 **UUID:** `7d400678`
-**Status:** Approved 2026-11-30 (v1.0); amended 2026-12-03 (v1.1 to v1.3) and 2026-12-04 (v1.4).
+**Status:** Approved 2026-11-30 (v1.0); amended 2026-12-03 (v1.1 to v1.3) and 2026-12-04 (v1.4, v1.5).
 **Requirements:** `dev/requirements/requirements-7d400678-web-gui.md` v1.0 (approved 2026-11-30)
 **Prototype:** `dev/mockups/webui-prototype.html`
 
@@ -118,7 +118,7 @@ browser ──HTTP/SSE──> GUI server (one process, asyncio)
 | Shell | `GET /api/shell` | Project, governance model and version, address, screen registry, help catalogue |
 | Status | `GET /api/dashboard` | Cards, Waiting for you, pipeline counts, notices, activity (FR-08) |
 | Work items | `GET /api/items`, `GET /api/items/{uuid}` | Stage report, next action, session info, details (FR-06) |
-| Documents | `GET /api/docs`, `GET /api/docs/{uuid}/{kind}`, `POST /api/docs/{uuid}/{kind}` | List, read in structured form, direct edit (FR-05-05) |
+| Documents | `GET /api/docs`, `GET /api/docs/view?path=<document>`, `POST /api/docs/{uuid}/{kind}` | List, read in structured form (v1.5: by the path of a listed document, so closed documents and several documents of one kind are unambiguous; no other path is read), direct edit (FR-05-05) |
 | Proposals | `POST /api/proposals/{id}/accept`, `…/reject`, `…/edit` | Decide on a proposal (FR-04) |
 | Approvals | `POST /api/approvals` `{uuid, stage, commit_first}` | Run the approval sequence (FR-07) |
 | Engine | `GET /api/engine`, `POST /api/engine/start`, `…/stop`, `…/reset`, `GET /api/engine/runs/{id}` | FR-09 |
@@ -579,6 +579,7 @@ Internal documents only:
 | 1.2 | 2026-12-03 | §3.2 polling file watch; §6.0 cookie on every request, Origin required on POST, CSP and nosniff; §14.0 increment 1 as work items 1a, 1b, 1c, screens without placeholders, `paths.py` in 1b and read-only `engine_control.py` in 1c, both used by `engine-mcp` (operator decisions 2026-12-03) |
 | 1.3 | 2026-12-03 | §7.1 work item 1c: engine status from `run.json` with Overwatch's rules in `engine_control.py`; title from the earliest document's title field (`docs.py`); details panel scope; closed item definition (operator decisions 2026-12-03) |
 | 1.4 | 2026-12-04 | §14.0 increment 2 as work items 2a to 2d; planner profile in 2b, `atomic.py` in 2c; approvals by subprocess; commit-first deferred to increment 3; template metadata rule (operator decisions 2026-12-04) |
+| 1.5 | 2026-12-04 | §5.2 document view by path of a listed document (change-b82c3087 amendment 1, operator approval 2026-12-04) |
 
 ---
 
