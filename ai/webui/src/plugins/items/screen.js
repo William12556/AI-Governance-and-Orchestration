@@ -8,9 +8,12 @@
   selection. api.params: {stage} sets the filter, {uuid} selects an item.
   Document paths in the details panel open the Documents screen
   (change-b82c3087).
+  List and details are divided by a draggable divider (change-7517d2b2).
   Text is set with textContent only; no inline script or style (CSP).
   Copyright (c) 2026 William Watson. MIT License.
 */
+
+import { splitPane } from '/static/split.js';
 
 function el(tag, className, text) {
   const node = document.createElement(tag);
@@ -115,6 +118,7 @@ export async function render(api) {
   const page = el('div', 'fill');
   page.append(head, tableCard, status, details);
   root.replaceChildren(page);
+  splitPane(page, tableCard, details, 'items');  // change-7517d2b2; the status note stays with the list
 
   /* ---------- drawing ---------- */
   function rank(item) {

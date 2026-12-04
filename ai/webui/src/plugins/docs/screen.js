@@ -8,9 +8,12 @@
   section; keys outside the template are marked "not in template"; a parse
   error is shown as text. Read-only. api.params: {path} selects that
   document. Re-fetched on state events, keeping search, filter and selection.
+  List and details are divided by a draggable divider (change-7517d2b2).
   Text is set with textContent only; no inline script or style (CSP).
   Copyright (c) 2026 William Watson. MIT License.
 */
+
+import { splitPane } from '/static/split.js';
 
 function el(tag, className, text) {
   const node = document.createElement(tag);
@@ -110,6 +113,7 @@ export async function render(api) {
   const page = el('div', 'fill');
   page.append(head, tableCard, details);
   root.replaceChildren(page);
+  splitPane(page, tableCard, details, 'docs');  // change-7517d2b2
 
   /* ---------- drawing ---------- */
   function visible() {

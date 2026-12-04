@@ -79,7 +79,15 @@ button.link:hover{text-decoration:underline}
    card's top padding left a band where scrolled rows showed above the header: no top padding */
 .tscroll{padding-top:0}
 .tscroll thead th{position:sticky;top:0;background:var(--bg);z-index:1}
-main:has(> .fill){padding-bottom:18px}
+main:has(> .fill){padding-bottom:18px;overflow:hidden}
+/* change-7517d2b2 (FR-01, FR-02): a fill screen is as high as the context panel, which does not
+   scroll (rule above); with details shown, list and details share the height by --split
+   (split.js) on each side of a draggable divider, each scrolling on its own */
+.splitbar{display:none;height:6px;margin:6px 0;cursor:row-resize;background:var(--border);touch-action:none}
+.splitbar:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.fill.split>.splitbar{display:block}
+.fill.split>.tscroll{flex:var(--split,.45) 1 0;min-height:0}
+.fill.split>.details{flex:calc(1 - var(--split,.45)) 1 0;max-height:none;min-height:0;overflow:auto}
 /* Documents screen (change-b82c3087, FR-05): mappings and lists as indented text; collapsible groups */
 .doctext{font-family:var(--mono);font-size:12.5px;white-space:pre-wrap;overflow-wrap:anywhere;margin:6px 0 0}
 td .doctext{margin:0}
