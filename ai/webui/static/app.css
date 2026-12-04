@@ -80,3 +80,7 @@ button.link:hover{text-decoration:underline}
 .tscroll{padding-top:0}
 .tscroll thead th{position:sticky;top:0;background:var(--bg);z-index:1}
 main:has(> .fill){padding-bottom:18px}
+/* Documents screen (change-b82c3087, FR-05): mappings and lists as indented text; collapsible groups */
+.doctext{font-family:var(--mono);font-size:12.5px;white-space:pre-wrap;overflow-wrap:anywhere;margin:6px 0 0}
+td .doctext{margin:0}
+details>summary{cursor:pointer}

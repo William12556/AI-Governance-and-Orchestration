@@ -60,9 +60,10 @@ help: {}             # optional; not used yet
 | Plugin | Label | Order | Routes | Purpose |
 |---|---|---|---|---|
 | `dashboard` | Dashboard | 10 | `GET /api/dashboard/` | Engine, context budget and git cards; Waiting for you; pipeline counts; notices (read-only) |
-| `items` | Work items | 20 | `GET /api/items/`, `GET /api/items/{uuid}` | Work items table with search, stage filter and Show closed; details panel (read-only) |
+| `items` | Work items | 20 | `GET /api/items/`, `GET /api/items/{uuid}` | Work items table with search, stage filter and Show closed; details panel with document links (read-only) |
+| `docs` | Documents | 30 | `GET /api/docs/`, `GET /api/docs/view?path=` | Governance documents of the manifest's `documents:` kinds with search, kind filter and Show closed; structured view of one document (read-only; change-b82c3087) |
 
-Both use the services in `ai/webui/src/services/` (change-1577d969).
+All use the services in `ai/webui/src/services/` (change-1577d969, change-b82c3087).
 
 [Return to Table of Contents](#table-of-contents)
 
@@ -74,6 +75,7 @@ Both use the services in `ai/webui/src/services/` (change-1577d969).
 |---|---|---|
 | 1.0 | 2026-12-03 | Initial document (change-12dc7ae4) |
 | 1.1 | 2026-12-03 | §2.0 api.open, api.params, ctx.hub; §3.0 reserved ids; §4.0 core plugins (change-1577d969) |
+| 1.2 | 2026-12-04 | §4.0 core plugin docs (change-b82c3087) |
 
 ---
 
