@@ -56,6 +56,7 @@ context:
     - "Read-only GUI: no endpoint or screen writes a file. No new dependency; front end in plain JavaScript and CSS with text set by textContent or element creation, no inline script or style attribute."
     - "ai/core/ imports no other component; ai/webui/ may import ai/core/src/ and must not import ai/engine/."
     - "Scripts stay compatible with bash 3.2 and macOS BSD tools."
+    - "Amendment 1 (operator approval 2026-12-04): in tests/engine/test_manifest_gates.py, _write_manifest may link (os.symlink) the real model folder's templates/ into the temporary model folder, so a copied manifest with documents: finds its templates; no assertion of any existing test changes. manifest.py must not import any other module of ai/core/src/ (test_engine_mcp copies manifest.py on its own into an old layout); read the template's YAML block with a self-contained reader."
     - "Governance changes are limited to creating the report named in deliverable.files and moving this prompt to dev/prompt/closed/. Do not edit dev/design/, dev/requirements/, ai/core/README.md or dev/task.md; ai/webui/src/plugins/README.md may list the new core plugin."
     - "Do not fix anything outside FR-01 to FR-08, even if you notice it. Record such observations in report §6.0, one line each (governance P02.10.1)."
     - "Git (CLAUDE.md §4.0): work on your session branch. Record the starting commit before any edit. Commit to the session branch and push it; do not merge into main, open a pull request, force-push or rewrite history."
@@ -169,7 +170,7 @@ success_criteria:
   - "git diff <starting commit>..HEAD touches only the files in deliverable.files and the prompt move"
   - "Commits pushed to the session branch, not merged; report §7.0 lists the branch, starting commit and commit hashes"
 
-notes: "The planner reviews the session branch and, after review, amends governance P10.2 (.gitignore: ai/chat/sessions/) and P10.6 (layout: ai/chat/), and sets governance and manifest model.version to 12.16. The operator checks the Documents screen in GTach before merging fast-forward only. A verification audit by an independent session follows (governance P02.10.1). Work item 2b (planner chat and planner profile) follows."
+notes: "Amendment 1 (operator approval 2026-12-04): the first session (branch claude/happy-clarke-1zmjr3, report v1.0) implemented FR-01, FR-03 and FR-07 and stopped because FR-02 conflicts with test_valid_fixture_loads (manifest copied without templates). Resume on that branch: keep its commits; apply the amendment 1 change to _write_manifest; implement FR-02, FR-04, FR-05 (endpoint GET /api/docs/view?path= as specified; the design is aligned by the planner) and FR-06; add the remaining tests (T2, T3, T6 to T9) and run M1 to M9; add a version row to the report and update its sections; then close this prompt. The planner reviews the session branch and, after review, amends governance P10.2 (.gitignore: ai/chat/sessions/) and P10.6 (layout: ai/chat/), and sets governance and manifest model.version to 12.16. The operator checks the Documents screen in GTach before merging fast-forward only. A verification audit by an independent session follows (governance P02.10.1). Work item 2b (planner chat and planner profile) follows."
 ```
 
 Copyright (c) 2026 William Watson. MIT License.
