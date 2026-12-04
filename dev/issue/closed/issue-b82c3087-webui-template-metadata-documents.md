@@ -5,7 +5,7 @@ issue_info:
   id: "issue-b82c3087"
   title: "Web GUI work item 2a: no template metadata, ai/chat/ not project-owned, no Documents screen"
   date: "2026-12-04"
-  status: "resolved"  # change-b82c3087 implemented and merged 2026-12-04 (61d87d8)
+  status: "closed"  # change-b82c3087 verified 2026-12-04
   severity: "medium"
   type: "requirement_change"
   iteration: 1
@@ -27,7 +27,7 @@ affected_scope:
   components:
     - { name: "manifest", file_path: "ai/governance/software-engineering/manifest.yaml, ai/core/src/manifest.py" }
     - { name: "propagation and release", file_path: "bin/propagate.sh, bin/release.sh" }
-    - { name: "web GUI", file_path: "ai/webui/src/services/, ai/webui/src/plugins/documents/, ai/webui/src/plugins/items/" }
+    - { name: "web GUI", file_path: "ai/webui/src/services/, ai/webui/src/plugins/docs/, ai/webui/src/plugins/items/" }
   designs:
     - { design_ref: "design-7d400678 v1.4 §7.2, §9.1, §10.1, §14.0" }
   version: "main f51f443; governance 12.15"
@@ -72,6 +72,9 @@ version_history:
   - version: "1.1"
     date: "2026-12-04"
     changes: ["Status resolved: change-b82c3087 implemented and merged (61d87d8, fast-forward); verification audit open"]
+  - version: "1.2"
+    date: "2026-12-04"
+    changes: ["Status closed: change-b82c3087 verified (audit-b82c3087-verification-2026-12-04). affected_scope corrected to plugins/docs/ (audit O-01). Approver: operator, 2026-12-04"]
 
 metadata:
   copyright: "Copyright (c) 2026 William Watson. MIT License."

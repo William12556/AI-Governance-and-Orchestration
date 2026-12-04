@@ -5,7 +5,7 @@ change_info:
   id: "change-7517d2b2"
   title: "List and details separated by a draggable divider on Work items and Documents"
   date: "2026-12-04"
-  status: "approved"  # operator approval 2026-12-04
+  status: "implemented"  # operator approval 2026-12-04; implemented and merged 2026-12-04 (7b1ae0b)
   priority: "medium"
   iteration: 1
   coupled_docs:
@@ -88,6 +88,9 @@ version_history:
   - version: "1.1"
     date: "2026-12-04"
     changes: ["Approved by the operator on 2026-12-04, before implementation"]
+  - version: "1.2"
+    date: "2026-12-04"
+    changes: ["Implemented per prompt-7517d2b2 (report-7517d2b2; merged 7b1ae0b, fast-forward). Operator browser check in GTach 2026-12-04: list and details split by the divider on Documents; details scroll on their own; dark mode follows the system. Cosmetic defect seen: the details area cannot be scrolled far enough to show the bottom edge of its last card (the bottom of the fill screen lies under the panel edge); recorded in dev/task.md for work item 2c with a fixed details heading"]
 
 metadata:
   copyright: "Copyright (c) 2026 William Watson. MIT License."

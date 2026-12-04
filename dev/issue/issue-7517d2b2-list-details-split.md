@@ -5,7 +5,7 @@ issue_info:
   id: "issue-7517d2b2"
   title: "Work items and Documents: the list pushes the details panel out of view"
   date: "2026-12-04"
-  status: "open"
+  status: "resolved"  # change-7517d2b2 implemented and merged 2026-12-04 (7b1ae0b)
   severity: "medium"
   type: "defect"
   iteration: 1
@@ -63,6 +63,9 @@ version_history:
   - version: "1.0"
     date: "2026-12-04"
     changes: ["Initial issue"]
+  - version: "1.1"
+    date: "2026-12-04"
+    changes: ["Status resolved: change-7517d2b2 implemented and merged (7b1ae0b, fast-forward); verification audit open"]
 
 metadata:
   copyright: "Copyright (c) 2026 William Watson. MIT License."
