@@ -351,3 +351,48 @@ def test_t7_audit_review_recipe_has_no_duration_limit_marker():
         guide = fh.read()
     assert "DURATION_LIMIT" not in guide
     assert "TIMEOUT: iteration N" in guide
+
+
+# --- ai/chat/ is project-owned (change-b82c3087, prompt-b82c3087 T4, T5) ------------------------
+
+def test_b82_t4_propagate_never_touches_ai_chat(tmp_path, framework):
+    """change-b82c3087 FR-03: ai/chat/ in the target stays unchanged, is neither relocated nor
+    backed up, and ai/chat/x of the source is not copied; the preview names nothing under chat/."""
+    root, env = framework
+    (root / "ai" / "chat").mkdir()
+    (root / "ai" / "chat" / "x").write_text("framework copy\n")
+    project, _ = _up_to_date_target(tmp_path, root)
+    shutil.rmtree(project / "ai" / "chat")
+    profiles = project / "ai" / "chat" / "profiles.yaml"
+    session = project / "ai" / "chat" / "sessions" / "a.jsonl"
+    session.parent.mkdir(parents=True)
+    profiles.write_text("profiles: []\n")
+    session.write_text('{"type": "message"}\n')
+
+    added = root / "ai" / "engine" / "b82-added.txt"  # one framework file to add, so the copy runs
+    added.write_text("new\n")
+
+    preview = _propagate(root, env, project)  # stdin is not a terminal, no --yes: preview only
+    assert "add          engine/b82-added.txt" in preview.stdout, preview.stdout + preview.stderr
+    assert "chat/" not in preview.stdout
+
+    proc = _propagate(root, env, project, "--yes")
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "chat/" not in proc.stdout
+    if shutil.which("rsync", path=env["PATH"]) and "fake-rsync" not in shutil.which("rsync", path=env["PATH"]):
+        assert (project / "ai" / "engine" / "b82-added.txt").is_file()
+    assert profiles.read_text() == "profiles: []\n"
+    assert session.read_text() == '{"type": "message"}\n'
+    assert sorted(p.name for p in (project / "ai" / "chat").rglob("*")) == ["a.jsonl", "profiles.yaml", "sessions"]
+    assert not (project / "ai-local").exists() or not any((project / "ai-local").rglob("*chat*"))
+
+
+def test_b82_t5_release_excludes_ai_chat_and_scripts_parse():
+    """change-b82c3087 FR-03: the release tarball excludes ai/chat; bash -n passes for both scripts."""
+    with open(os.path.join(REPO, "bin", "release.sh"), encoding="utf-8") as fh:
+        text = fh.read()
+    tar = text[text.index("tar -cz"):text.index("ai/\n", text.index("tar -cz"))]
+    assert "--exclude='ai/chat'" in tar
+    for script in ("propagate.sh", "release.sh"):
+        proc = _run(["bash", "-n", os.path.join(REPO, "bin", script)])
+        assert proc.returncode == 0, proc.stderr

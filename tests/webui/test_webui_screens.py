@@ -131,3 +131,14 @@ def test_t14_aiohttp_floor():
     """FR-09 (audit-12dc7ae4 F-02): aiohttp 3.10 or later."""
     lines = (REPO / "ai" / "webui" / "requirements.txt").read_text().splitlines()
     assert "aiohttp>=3.10,<4" in lines
+
+
+# --- change-b82c3087 (prompt-b82c3087 T9, FR-07 part) ---
+
+def test_b82_t9_table_header_rule():
+    """change-b82c3087 FR-07: the sticky header has top 0 and an opaque background, and the
+    scroll card has no top padding, so no scrolled row shows above the header."""
+    css = (REPO / "ai" / "webui" / "static" / "app.css").read_text()
+    rule = re.search(r"\.tscroll thead th\{([^}]*)\}", css).group(1)
+    assert "position:sticky" in rule and "top:0" in rule and "background:var(--bg)" in rule
+    assert re.search(r"\.tscroll\{[^}]*padding-top:0[^}]*\}", css)
