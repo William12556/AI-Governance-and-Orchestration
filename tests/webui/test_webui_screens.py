@@ -23,7 +23,8 @@ from services import status as status_service
 
 MANIFEST = load_manifest(locate_manifest(str(REPO / "ai" / "governance")))
 PLUGINS = REPO / "ai" / "webui" / "src" / "plugins"
-SCREENS = [PLUGINS / "dashboard" / "screen.js", PLUGINS / "items" / "screen.js"]
+SCREENS = [PLUGINS / "dashboard" / "screen.js", PLUGINS / "items" / "screen.js",
+           PLUGINS / "docs" / "screen.js"]  # docs: change-b82c3087 (prompt-b82c3087 amendment 2)
 APP_JS = REPO / "ai" / "webui" / "static" / "app.js"
 
 
@@ -49,7 +50,8 @@ def test_t10_routes(server, fixture_root):
 
     got = with_client(app, go)
     screens = [(s["id"], s["label"], s["order"]) for s in got["/api/shell"][2]["screens"]]
-    assert screens == [("dashboard", "Dashboard", 10), ("items", "Work items", 20)]
+    assert screens == [("dashboard", "Dashboard", 10), ("items", "Work items", 20),
+                       ("docs", "Documents", 30)]  # docs: change-b82c3087 (amendment 2)
 
     status, ctype, body = got["/api/dashboard/"]
     assert status == 200 and ctype.startswith("application/json")
@@ -142,3 +144,27 @@ def test_b82_t9_table_header_rule():
     rule = re.search(r"\.tscroll thead th\{([^}]*)\}", css).group(1)
     assert "position:sticky" in rule and "top:0" in rule and "background:var(--bg)" in rule
     assert re.search(r"\.tscroll\{[^}]*padding-top:0[^}]*\}", css)
+
+
+# --- change-b82c3087 (prompt-b82c3087 T9, FR-05 and FR-06 parts) ---
+
+def test_b82_t9_docs_screen():
+    """change-b82c3087 FR-05: the Documents screen reads only /api/docs/, follows api.params.path,
+    re-fetches on state events and sets no service data as HTML."""
+    text = (PLUGINS / "docs" / "screen.js").read_text()
+    assert re.search(r"^export async function render\(api\)", text, re.M)
+    assert "api.get('/api/docs/')" in text and "api.get(`/api/docs/view?path=${encodeURIComponent(" in text
+    assert "params.path" in text and "api.on('state', refresh)" in text
+    assert "api.post" not in text
+    assert "'generated'" in text and "'not in template'" in text and "Show closed" in text
+    plugin = (PLUGINS / "docs" / "plugin.yaml").read_text()
+    assert re.search(r"^id: docs$", plugin, re.M) and re.search(r"^order: 30$", plugin, re.M)
+
+
+def test_b82_t9_items_links_open_docs():
+    """change-b82c3087 FR-06: each document path in the Work items details panel is a link
+    calling api.open('docs', {path}); no path is shown as plain code."""
+    text = (PLUGINS / "items" / "screen.js").read_text()
+    assert re.search(r"addEventListener\('click', \(\) => api\.open\('docs', \{ path \}\)\)", text)
+    assert len(re.findall(r"docLink\(api, d\.path\)", text)) == 2
+    assert "el('code', 'small', d.path)" not in text

@@ -1,4 +1,4 @@
-"""Documents service (change-b82c3087, prompt-b82c3087 T6, T7).
+"""Documents service and routes (change-b82c3087, prompt-b82c3087 T6, T7, T8).
 
 The fixture project of fixture_project.py with the documents of
 add_documents (uuid D). No network.
@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from webui_support import REPO
+from webui_support import PORT, REPO, TOKEN, headers, with_client
 
 import fixture_project as fx
 from fixture_project import D
@@ -118,3 +118,40 @@ def test_b82_t7_cached_by_generation(project):
     assert second is not first
     assert paths["test"] not in [d["path"] for d in second]
     assert documents_service.cached_view(root, hub, lambda: MANIFEST, paths["test"]) is None
+
+
+# --- T8 ---
+
+def test_b82_t8_routes(server, project):
+    """change-b82c3087 FR-05: GET /api/docs/ and /api/docs/view; any unlisted path gives 404."""
+    root, paths = project
+    app = server.create_app(root, TOKEN, PORT)  # the real plugin folder
+    queries = {"listed": paths["change"], "dotdot": "../config.yaml",
+               "absolute": str((root / paths["issue"]).absolute()),
+               "unlisted": "ai/workspace/issues/notes.md"}
+
+    async def go(client):
+        out = {}
+        r = await client.get("/api/docs/", headers=headers())
+        out["list"] = (r.status, r.headers.get("Content-Type", ""), await r.json())
+        for name, path in queries.items():
+            r = await client.get("/api/docs/view", params={"path": path}, headers=headers())
+            out[name] = (r.status, r.headers.get("Content-Type", ""), await r.json())
+        r = await client.get("/api/docs/", headers=headers(cookie=None))
+        out["no-cookie"] = r.status
+        return out
+
+    got = with_client(app, go)
+    status, ctype, body = got["list"]
+    assert status == 200 and ctype.startswith("application/json")
+    assert body == {"documents": documents_service.list_documents(root, MANIFEST),
+                    "kinds": documents_service.kinds(MANIFEST)}
+    assert [k["kind"] for k in body["kinds"]] == list(MANIFEST.documents)
+
+    status, _, body = got["listed"]
+    assert status == 200 and body == documents_service.view(root, MANIFEST, paths["change"])
+
+    for name in ("dotdot", "absolute", "unlisted"):
+        status, ctype, body = got[name]
+        assert status == 404 and ctype.startswith("application/json") and "error" in body, name
+    assert got["no-cookie"] == 401
