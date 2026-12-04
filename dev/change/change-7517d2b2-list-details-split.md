@@ -91,6 +91,9 @@ version_history:
   - version: "1.2"
     date: "2026-12-04"
     changes: ["Implemented per prompt-7517d2b2 (report-7517d2b2; merged 7b1ae0b, fast-forward). Operator browser check in GTach 2026-12-04: list and details split by the divider on Documents; details scroll on their own; dark mode follows the system. Cosmetic defect seen: the details area cannot be scrolled far enough to show the bottom edge of its last card (the bottom of the fill screen lies under the panel edge); recorded in dev/task.md for work item 2c with a fixed details heading"]
+  - version: "1.3"
+    date: "2026-12-04"
+    changes: ["audit-7517d2b2-verification-2026-12-04: F-01 (low; regression: at chat 85 % without selection the list ends 20 px below the panel). Operator decision 2026-12-04: one remediation round (P02.11) by change-ea3a0388, which also covers the bottom-edge defect from the browser check (moved out of the 2c list)"]
 
 metadata:
   copyright: "Copyright (c) 2026 William Watson. MIT License."
