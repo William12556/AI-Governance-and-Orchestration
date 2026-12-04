@@ -5,7 +5,7 @@ change_info:
   id: "change-7517d2b2"
   title: "List and details separated by a draggable divider on Work items and Documents"
   date: "2026-12-04"
-  status: "implemented"  # operator approval 2026-12-04; implemented and merged 2026-12-04 (7b1ae0b)
+  status: "verified"  # operator approval 2026-12-04; implemented 2026-12-04 (7b1ae0b); remediated by change-ea3a0388; verified 2026-12-04 (audit-ea3a0388)
   priority: "medium"
   iteration: 1
   coupled_docs:
@@ -94,6 +94,9 @@ version_history:
   - version: "1.3"
     date: "2026-12-04"
     changes: ["audit-7517d2b2-verification-2026-12-04: F-01 (low; regression: at chat 85 % without selection the list ends 20 px below the panel). Operator decision 2026-12-04: one remediation round (P02.11) by change-ea3a0388, which also covers the bottom-edge defect from the browser check (moved out of the 2c list)"]
+  - version: "1.4"
+    date: "2026-12-04"
+    changes: ["Status verified: audit-ea3a0388-verification-2026-12-04 with remediation change-ea3a0388. Its F-01 (low: in windows about 700 px high or less, chat 85 %, a row selected, the fixed parts exceed the panel) remains after the one remediation round and is recorded in dev/task.md for work item 2c (P02.11). Approver: operator, 2026-12-04"]
 
 metadata:
   copyright: "Copyright (c) 2026 William Watson. MIT License."

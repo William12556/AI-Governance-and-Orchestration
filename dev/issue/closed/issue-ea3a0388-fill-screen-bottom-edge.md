@@ -5,7 +5,7 @@ issue_info:
   id: "issue-ea3a0388"
   title: "List screens extend below the context panel, so their last row or card cannot be fully shown"
   date: "2026-12-04"
-  status: "open"
+  status: "closed"  # change-ea3a0388 verified 2026-12-04
   severity: "low"
   type: "defect"
   iteration: 1
@@ -55,6 +55,9 @@ version_history:
   - version: "1.0"
     date: "2026-12-04"
     changes: ["Initial issue"]
+  - version: "1.1"
+    date: "2026-12-04"
+    changes: ["Status closed: change-ea3a0388 implemented and merged (f252a56) and verified (audit-ea3a0388-verification-2026-12-04). Approver: operator, 2026-12-04"]
 
 metadata:
   copyright: "Copyright (c) 2026 William Watson. MIT License."

@@ -5,7 +5,7 @@ change_info:
   id: "change-ea3a0388"
   title: "List screens fit inside the context panel at every divider position"
   date: "2026-12-04"
-  status: "approved"  # operator approval 2026-12-04, before implementation
+  status: "verified"  # operator approval 2026-12-04; implemented 2026-12-04 (f252a56); verified 2026-12-04 (audit-ea3a0388)
   priority: "medium"
   iteration: 1
   coupled_docs:
@@ -84,6 +84,9 @@ version_history:
   - version: "1.1"
     date: "2026-12-04"
     changes: ["Operator browser check in Safari in GTach 2026-12-04: list and details fit; the last details card's bottom edge is visible. Cosmetic point seen: when the details open, the selected row is not scrolled into the middle of the shrunken list; recorded for work item 2c"]
+  - version: "1.2"
+    date: "2026-12-04"
+    changes: ["Status verified: audit-ea3a0388-verification-2026-12-04, together with change-7517d2b2. F-01 (low) recorded in dev/task.md for work item 2c (P02.11: no second remediation round). Approver: operator, 2026-12-04"]
 
 metadata:
   copyright: "Copyright (c) 2026 William Watson. MIT License."
