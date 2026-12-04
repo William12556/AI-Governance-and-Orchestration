@@ -6,6 +6,8 @@
   first. Selecting a row shows the details panel below the table. Read-only:
   no action buttons. Re-fetched on state events, keeping search, filter and
   selection. api.params: {stage} sets the filter, {uuid} selects an item.
+  Document paths in the details panel open the Documents screen
+  (change-b82c3087).
   Text is set with textContent only; no inline script or style (CSP).
   Copyright (c) 2026 William Watson. MIT License.
 */
@@ -47,6 +49,15 @@ function chips(item) {
 function nextAction(item) {
   const na = item.next_action;
   return na.who ? `${na.who}: ${na.what}` : na.what;
+}
+
+/* change-b82c3087 (FR-06): a document path opens the Documents screen on that document */
+function docLink(api, path) {
+  const b = el('button', 'link');
+  b.type = 'button';
+  b.append(el('code', 'small', path));
+  b.addEventListener('click', () => api.open('docs', { path }));
+  return b;
 }
 
 function cell(content, className) {
@@ -180,7 +191,7 @@ export async function render(api) {
       if (!docs.length) paths.append(el('span', 'muted small', '—'));
       for (const d of docs) {
         const line = el('div');
-        line.append(el('code', 'small', d.path));
+        line.append(docLink(api, d.path));
         paths.append(line);
       }
       const statuses = docs.map(d => d.status).filter(s => s !== null && s !== undefined);
@@ -198,7 +209,7 @@ export async function render(api) {
     if (!item.documents.length) docsCard.append(el('div', 'muted small', 'No documents.'));
     for (const d of item.documents) {
       const line = el('div', 'row between');
-      line.append(el('code', 'small', d.path),
+      line.append(docLink(api, d.path),
         el('span', 'muted small', [d.status, d.closed ? 'closed' : 'active'].filter(Boolean).join(' · ')));
       docsCard.append(line);
     }
