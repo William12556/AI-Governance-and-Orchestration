@@ -75,5 +75,8 @@ button.link:hover{text-decoration:underline}
 .fill{display:flex;flex-direction:column;height:100%;min-height:0}.fill>*{flex:none}
 .fill>.tscroll{flex:1 1 auto;min-height:90px;overflow:auto}
 .fill>.details{flex:0 1 auto;max-height:55%;min-height:0;overflow:auto}
+/* change-b82c3087 (FR-07): a sticky header sticks at the scrollport's content edge, so the
+   card's top padding left a band where scrolled rows showed above the header: no top padding */
+.tscroll{padding-top:0}
 .tscroll thead th{position:sticky;top:0;background:var(--bg);z-index:1}
 main:has(> .fill){padding-bottom:18px}
