@@ -73,7 +73,8 @@ button.link:hover{text-decoration:underline}
 .pcount{display:inline-flex;flex-direction:column;align-items:center;min-width:76px;padding:6px 10px}
 /* FR-01-08: the table takes the space available and scrolls; the details panel stays visible below it */
 .fill{display:flex;flex-direction:column;height:100%;min-height:0}.fill>*{flex:none}
-.fill>.tscroll{flex:1 1 auto;min-height:90px;overflow:auto}
+/* change-ea3a0388 (FR-01): the list may shrink to any height, so no part ends below the panel */
+.fill>.tscroll{flex:1 1 auto;min-height:0;overflow:auto}
 .fill>.details{flex:0 1 auto;max-height:55%;min-height:0;overflow:auto}
 /* change-b82c3087 (FR-07): a sticky header sticks at the scrollport's content edge, so the
    card's top padding left a band where scrolled rows showed above the header: no top padding */
@@ -87,7 +88,9 @@ main:has(> .fill){padding-bottom:18px;overflow:hidden}
 .splitbar:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
 .fill.split>.splitbar{display:block}
 .fill.split>.tscroll{flex:var(--split,.45) 1 0;min-height:0}
-.fill.split>.details{flex:calc(1 - var(--split,.45)) 1 0;max-height:none;min-height:0;overflow:auto}
+/* change-ea3a0388 (FR-02): the details height is fractional and its scroll range is rounded, which
+   clipped a fraction of a pixel of the last card's bottom border: 2px of bottom padding keeps it inside */
+.fill.split>.details{flex:calc(1 - var(--split,.45)) 1 0;max-height:none;min-height:0;overflow:auto;padding-bottom:2px}
 /* Documents screen (change-b82c3087, FR-05): mappings and lists as indented text; collapsible groups */
 .doctext{font-family:var(--mono);font-size:12.5px;white-space:pre-wrap;overflow-wrap:anywhere;margin:6px 0 0}
 td .doctext{margin:0}
