@@ -5,7 +5,7 @@ change_info:
   id: "change-e534ddb0"
   title: "Planner chat core, planner profile and chat region (work item 2b1)"
   date: "2026-12-04"
-  status: "proposed"  # awaits operator approval
+  status: "approved"  # operator approval 2026-12-04
   priority: "medium"
   iteration: 1
   coupled_docs:
@@ -104,6 +104,9 @@ version_history:
   - version: "1.0"
     date: "2026-12-04"
     changes: ["Initial change record"]
+  - version: "1.1"
+    date: "2026-12-04"
+    changes: ["Approved by the operator on 2026-12-04, before implementation"]
 
 metadata:
   copyright: "Copyright (c) 2026 William Watson. MIT License."
