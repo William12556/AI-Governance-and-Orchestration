@@ -26,6 +26,7 @@ PLUGINS = REPO / "ai" / "webui" / "src" / "plugins"
 SCREENS = [PLUGINS / "dashboard" / "screen.js", PLUGINS / "items" / "screen.js",
            PLUGINS / "docs" / "screen.js"]  # docs: change-b82c3087 (prompt-b82c3087 amendment 2)
 APP_JS = REPO / "ai" / "webui" / "static" / "app.js"
+SPLIT_JS = REPO / "ai" / "webui" / "static" / "split.js"  # change-7517d2b2
 
 
 @pytest.fixture
@@ -108,7 +109,8 @@ def test_t12_generation_counts_state_events(tmp_path):
 
 # --- T13 ---
 
-@pytest.mark.parametrize("path", SCREENS + [APP_JS], ids=lambda p: p.parent.name + "/" + p.name)
+@pytest.mark.parametrize("path", SCREENS + [APP_JS, SPLIT_JS],  # split.js: change-7517d2b2 (T4)
+                          ids=lambda p: p.parent.name + "/" + p.name)
 def test_t13_static_checks(path):
     """FR-07 to FR-09: no external URL; no innerHTML; screens export render."""
     text = path.read_text()
@@ -168,3 +170,40 @@ def test_b82_t9_items_links_open_docs():
     assert re.search(r"addEventListener\('click', \(\) => api\.open\('docs', \{ path \}\)\)", text)
     assert len(re.findall(r"docLink\(api, d\.path\)", text)) == 2
     assert "el('code', 'small', d.path)" not in text
+
+
+# --- change-7517d2b2 (prompt-7517d2b2 T1 to T3) ---
+
+def test_7517_t1_split_helper():
+    """change-7517d2b2 FR-02: split.js exports splitPane, uses storage only inside try, keeps the
+    share under 'aigo.split.' + key within 0.15 to 0.85 with default 0.45."""
+    text = SPLIT_JS.read_text()
+    assert re.search(r"^export function splitPane\(container, list, details, key\)", text, re.M)
+    assert not re.search(r"https?://", text)
+    assert "innerHTML" not in text and "outerHTML" not in text and "insertAdjacentHTML" not in text
+    uses = [line for line in text.splitlines() if "localStorage" in line]
+    assert uses and all(re.search(r"\btry \{", line) for line in uses)
+    assert "const PREFIX = 'aigo.split.';" in text and "PREFIX + key" in text
+    assert "const MIN = 0.15;" in text and "const MAX = 0.85;" in text and "const DEFAULT = 0.45;" in text
+    assert "const STEP = 0.05;" in text and "'ArrowUp'" in text and "'ArrowDown'" in text
+    assert "bar.tabIndex = 0;" in text and "setProperty('--split'" in text
+    assert ".style." not in text.replace("container.style.setProperty", "")
+
+
+@pytest.mark.parametrize("name", ["items", "docs"])
+def test_7517_t2_screens_use_split(name):
+    """change-7517d2b2 FR-03: each screen imports splitPane and splits its table card and details panel."""
+    text = (PLUGINS / name / "screen.js").read_text()
+    assert re.search(r"^import \{ splitPane \} from '/static/split\.js';$", text, re.M)
+    assert re.search(rf"splitPane\(page, tableCard, details, '{name}'\)", text)
+
+
+def test_7517_t3_fill_screen_bounded():
+    """change-7517d2b2 FR-01: the context panel does not scroll when its child is a fill container;
+    the divider and the shared height rules are present."""
+    css = (REPO / "ai" / "webui" / "static" / "app.css").read_text()
+    assert re.search(r"main:has\(> \.fill\)\{[^}]*overflow:hidden[^}]*\}", css)
+    assert re.search(r"\.fill\.split>\.splitbar\{display:block\}", css)
+    assert re.search(r"\.fill\.split>\.tscroll\{[^}]*flex:var\(--split", css)
+    assert re.search(r"\.fill\.split>\.details\{[^}]*flex:calc\(1 - var\(--split", css)
+    assert re.search(r"\.splitbar\{[^}]*height:6px[^}]*cursor:row-resize[^}]*\}", css)
