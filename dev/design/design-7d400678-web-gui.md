@@ -3,7 +3,7 @@
 Created: 2026 November 30
 
 **UUID:** `7d400678`
-**Status:** Approved 2026-11-30 (v1.0); amended 2026-12-03 (v1.1 to v1.3) and 2026-12-04 (v1.4, v1.5).
+**Status:** Approved 2026-11-30 (v1.0); amended 2026-12-03 (v1.1 to v1.3) and 2026-12-04 (v1.4 to v1.6).
 **Requirements:** `dev/requirements/requirements-7d400678-web-gui.md` v1.0 (approved 2026-11-30)
 **Prototype:** `dev/mockups/webui-prototype.html`
 
@@ -258,7 +258,7 @@ Sequence for `POST /api/approvals` (FR-07):
 
 ### 8.1 Providers and Streaming
 
-- Uses `make_provider` and the `providers:` block from `ai/core/providers.py`. The planner's default binding is `roles.planner` (FR-13-03).
+- Uses `make_provider` and the `providers:` block from `ai/core/providers.py`. The planner's default binding is `webui.planner` (FR-13-03; v1.6: not under `roles:`, whose engine rules require worker and reviewer).
 - Adds a `stream()` method to the provider interface (OpenAI-compatible and Anthropic), yielding text, reasoning and tool-call deltas. The engine keeps using `complete()`.
 
 ### 8.2 Sessions and Context
@@ -321,10 +321,8 @@ The GUI validates a proposal against the template metadata before showing it; an
 ### 9.2 `ai/config.yaml` Additions
 
 ```yaml
-roles:
-  planner: { provider: omlx, model: "<model>" }   # default planner (FR-13-03)
-
 webui:
+  planner: { provider: omlx, model: "<model>" }   # default planner (FR-13-03); v1.6: was roles.planner
   port: 8731
   python: "~/.venvs/ael/bin/python"                # optional
   readable_paths: [src/, tests/, logs/]
@@ -487,7 +485,7 @@ Each increment is one work item (issue, change, prompt) with a verification audi
 | Increment | Content | Requirements | Dependencies done here |
 |---|---|---|---|
 | 1 | `ai/core/` move; server, security, shell, plugin loader, SSE; Dashboard and Work items read-only; start command (v1.2: three work items — 1a `ai/core/` move; 1b server, security, start command, plugin loader, SSE, shell, `paths.py`; 1c read-only Dashboard and Work items, read-only part of `engine_control.py`) | CON-02 to CON-04, FR-01, FR-02, FR-06 (read), FR-08 (read), NFR-01, NFR-07 | DEP-06 |
-| 2 | Chat (providers streaming, sessions, profiles, model and chat tabs, tools); proposals; Documents; approvals (v1.4: four work items — 2a template metadata, `ai/chat/` propagation, Documents read-only; 2b planner chat with the planner profile; 2c proposals and document writes with `atomic.py`; 2d approvals) | FR-03, FR-04, FR-05, FR-06-01, FR-07 | DEP-02, DEP-03 (propagation entry), DEP-05 |
+| 2 | Chat (providers streaming, sessions, profiles, model and chat tabs, tools); proposals; Documents; approvals (v1.4: four work items — 2a template metadata, `ai/chat/` propagation, Documents read-only; 2b planner chat with the planner profile (v1.6: 2b1 chat core and chat region, 2b2 settings drawer, project profiles, model load and unload, message edit, delete and regenerate); 2c proposals and document writes with `atomic.py`; 2d approvals) | FR-03, FR-04, FR-05, FR-06-01, FR-07 | DEP-02, DEP-03 (propagation entry), DEP-05 |
 | 3 | Engine control with Stop; run history; Git | FR-09, FR-12 | DEP-01 |
 | 4 | Task register, Audits, Settings | FR-10, FR-11, FR-13 | DEP-04 |
 | 5 | Tests, Logs, Help and tips; removal of Overwatch | FR-14, FR-15, FR-16, FR-17 | DEP-10, DEP-11 |
@@ -580,6 +578,7 @@ Internal documents only:
 | 1.3 | 2026-12-03 | §7.1 work item 1c: engine status from `run.json` with Overwatch's rules in `engine_control.py`; title from the earliest document's title field (`docs.py`); details panel scope; closed item definition (operator decisions 2026-12-03) |
 | 1.4 | 2026-12-04 | §14.0 increment 2 as work items 2a to 2d; planner profile in 2b, `atomic.py` in 2c; approvals by subprocess; commit-first deferred to increment 3; template metadata rule (operator decisions 2026-12-04) |
 | 1.5 | 2026-12-04 | §5.2 document view by path of a listed document (change-b82c3087 amendment 1, operator approval 2026-12-04) |
+| 1.6 | 2026-12-04 | §8.1, §9.2 default planner binding `webui.planner` instead of `roles.planner`; §14.0 work item 2b as 2b1 and 2b2; planner profile text drafted by the planner for operator approval (operator decisions 2026-12-04) |
 
 ---
 

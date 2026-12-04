@@ -81,6 +81,9 @@ version_history:
   - version: "1.0"
     date: "2026-12-04"
     changes: ["Initial change record; approved by the operator on 2026-12-04, before implementation"]
+  - version: "1.1"
+    date: "2026-12-04"
+    changes: ["Operator browser check in Safari in GTach 2026-12-04: list and details fit; the last details card's bottom edge is visible. Cosmetic point seen: when the details open, the selected row is not scrolled into the middle of the shrunken list; recorded for work item 2c"]
 
 metadata:
   copyright: "Copyright (c) 2026 William Watson. MIT License."
