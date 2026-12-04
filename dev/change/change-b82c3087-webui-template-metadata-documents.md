@@ -66,7 +66,7 @@ technical_details:
     - { component: "release", file: "bin/release.sh", change_summary: "B", functions_affected: ["tar excludes"] }
   interface_changes:
     - { interface: "manifest.yaml documents:", change_type: "addition", details: "optional block; loader validates it when present", backward_compatible: "yes" }
-    - { interface: "GET /api/docs/, GET /api/docs/{uuid}/{kind}", change_type: "addition", details: "read-only JSON", backward_compatible: "yes" }
+    - { interface: "GET /api/docs/, GET /api/docs/view?path=<project-relative path>", change_type: "addition", details: "read-only JSON; only listed documents are read (amendment 1)", backward_compatible: "yes" }
 
 dependencies:
   external: []
@@ -103,6 +103,9 @@ version_history:
   - version: "1.1"
     date: "2026-12-04"
     changes: ["Approved by the operator on 2026-12-04, before implementation"]
+  - version: "1.2"
+    date: "2026-12-04"
+    changes: ["Amendment 1 (operator approval 2026-12-04): test_manifest_gates._write_manifest links the model's templates/ (report-b82c3087 v1.0 §5.0 option a); document view endpoint GET /api/docs/view?path= (design-7d400678 v1.5 §5.2). Resumed on branch claude/happy-clarke-1zmjr3"]
 
 metadata:
   copyright: "Copyright (c) 2026 William Watson. MIT License."
