@@ -622,7 +622,7 @@ test.txt
         ├── ai/                       # Framework — operational rules + execution space
         │   ├── engine/               # Framework-owned: orchestrator, recipes, engine-mcp
         │   ├── governance/
-        │   │   └── software-engineering/  # Framework-owned: governance model (this document, templates)
+        │   │   └── software-engineering/  # Framework-owned: governance model (this document, templates, planner-profile.yaml)
         │   ├── profiles/             # Framework-owned: model profiles
         │   ├── core/                 # Framework-owned: code shared by engine and web GUI
         │   ├── webui/                # Framework-owned: web GUI (ai/webui/start) and Overwatch
@@ -1315,6 +1315,7 @@ See [workflow.md](workflow.md).
 | 12.14 | 2026-11-25 | P02.2 milestone-based and baseline triggers are occasions for a human-requested ad-hoc audit; P02.11 high findings may be mitigated with documented human acceptance (P02.8.1); P02.7, P02.8.4 "follow-up" → verification; P13.2 `target_profile` value `mistral_vibe`; T08 1.6 `relationship` value `verification` replaces `follow_up` (report-2d9784da F-02, F-03; report-b80f9e6e F-01). Non-breaking. |
 | 12.15 | 2026-11-30 | Appendix A.5: `linter.py` and `protocol_checker.py` report no finding on documents in `closed/` (immutable, P00.14.6); closed documents remain reference targets; pair findings are reported on an active document; the `(closed record)` warnings are retired (change-8df7d823). Non-breaking. |
 | 12.16 | 2026-12-04 | P10.2 .gitignore: `ai/chat/sessions/`; P10.6: `ai/chat/` declared project-owned (web GUI profiles and sessions; never changed by propagation) and shown in the layout; layout comments for `ai/core/` and `ai/webui/` updated; manifest `documents:` block (template metadata) added (change-b82c3087). Non-breaking. |
+| 12.17 | 2026-12-06 | P10.6 layout: the governance model folder holds `planner-profile.yaml`, the planner profile used by the web GUI planner chat (requirements-7d400678 DEP-05; change-e534ddb0). Non-breaking. |
 
 ---
 [Return to Table of Contents](#table-of-contents)

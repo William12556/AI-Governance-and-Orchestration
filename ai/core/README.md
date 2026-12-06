@@ -16,7 +16,7 @@ Created: 2026 October 23
 
 `ai/core/` holds code shared between framework components (`ai/engine/`, `ai/webui/`). Code moves here only when more than one component needs it.
 
-Since change-3ea20c48 (2026-12-03), `src/` holds `providers.py`, `mcp_client.py`, `manifest.py`, `stages.py`, `parser.py` and `scope.py`, moved from `ai/engine/src/` for the web GUI (`design-7d400678` §13.0). Since change-12dc7ae4, `paths.py` holds the state folder rule (`loop.state_dir`, else `ai/state`), used by `engine-mcp` and the web GUI; its tests are in `tests/core/`. Since change-1577d969, `engine_control.py` holds the read-only engine status (run record `run.json`, context budget, state files), used by `engine-mcp` and the web GUI, and `docs.py` reads a document's first YAML block and title; their tests are in `tests/core/`. Their requirements are in `requirements.txt`. Their tests are in `tests/engine/`, because they also exercise the engine; `tests/core/` is for tests that use `ai/core/` alone.
+Since change-3ea20c48 (2026-12-03), `src/` holds `providers.py`, `mcp_client.py`, `manifest.py`, `stages.py`, `parser.py` and `scope.py`, moved from `ai/engine/src/` for the web GUI (`design-7d400678` §13.0). Since change-12dc7ae4, `paths.py` holds the state folder rule (`loop.state_dir`, else `ai/state`), used by `engine-mcp` and the web GUI; its tests are in `tests/core/`. Since change-1577d969, `engine_control.py` holds the read-only engine status (run record `run.json`, context budget, state files), used by `engine-mcp` and the web GUI, and `docs.py` reads a document's first YAML block and title; their tests are in `tests/core/`. Since change-e534ddb0, `providers.py` also offers streamed completions (`stream()`) for the web GUI's planner chat, and `atomic.py` writes a file atomically (temporary file in the same folder, then replace); the engine keeps its own write helpers for now. Their requirements are in `requirements.txt`. Their tests are in `tests/engine/`, because they also exercise the engine; `tests/core/` is for tests that use `ai/core/` alone.
 
 [Return to Table of Contents](#table-of-contents)
 
@@ -41,6 +41,7 @@ Since change-3ea20c48 (2026-12-03), `src/` holds `providers.py`, `mcp_client.py`
 | 1.2 | 2026-12-03 | §1.0: holds the six shared modules; §2.0 rule 3: other components located by path, not imported (change-3ea20c48) |
 | 1.3 | 2026-12-03 | §1.0: `paths.py` (change-12dc7ae4) |
 | 1.4 | 2026-12-03 | §1.0: `engine_control.py` and `docs.py` (change-1577d969) |
+| 1.5 | 2026-12-06 | §1.0: `atomic.py` and `providers.stream()` (change-e534ddb0) |
 
 ---
 

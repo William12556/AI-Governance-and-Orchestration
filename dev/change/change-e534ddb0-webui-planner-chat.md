@@ -5,7 +5,7 @@ change_info:
   id: "change-e534ddb0"
   title: "Planner chat core, planner profile and chat region (work item 2b1)"
   date: "2026-12-04"
-  status: "approved"  # operator approval 2026-12-04
+  status: "implemented"  # operator approval 2026-12-04; implemented and merged 2026-12-06 (4280595)
   priority: "medium"
   iteration: 1
   coupled_docs:
@@ -107,6 +107,9 @@ version_history:
   - version: "1.1"
     date: "2026-12-04"
     changes: ["Approved by the operator on 2026-12-04, before implementation"]
+  - version: "1.2"
+    date: "2026-12-06"
+    changes: ["Implemented per prompt-e534ddb0 (report-e534ddb0; merged 4280595, fast-forward). Operator live check in GTach 2026-12-06 with Magistral-Small-2509 on oMLX: two system messages accepted; native tool calls (work_status, MCP read); MCP filesystem started on first use with {PROJECT_ROOT}; result truncation; write request answered without a write; statistics from the usage chunk; context window 40,960 from oMLX; no separate reasoning from oMLX. Seen for 2b2: tokens/s on short tool-call messages is misleading (rate from the first token), and the context indicator estimated 2,392 tokens while the request used about 5,000 (tool schemas not counted). Governance 12.17 (planner profile in P10.6) and ai/core/README.md 1.5 by the planner"]
 
 metadata:
   copyright: "Copyright (c) 2026 William Watson. MIT License."
