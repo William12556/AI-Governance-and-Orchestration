@@ -372,3 +372,127 @@ def test_t8_round_limit(tmp_path):
     events, _ = svc.store.read_events("project")
     assert sum(1 for e in events if e.get("role") == "tool") == 8
     assert events[-1]["role"] == "assistant" and events[-1]["content"] == "Final answer."
+
+
+# --- change-6f872f37 (audit-e534ddb0 F-01, O-02, O-03) ---
+
+def test_6f872f37_t3_failed_construction_remembered(tmp_path):
+    """FR-02: a ConfigError of the factory is remembered for FAILURE_TTL while the configuration is unchanged."""
+    (tmp_path / "ai").mkdir()
+    config = tmp_path / "ai" / "config.yaml"
+    config.write_text(CONFIG)
+    made = []
+
+    def failing(name, pcfg):
+        made.append(name)
+        raise ConfigError(f"provider '{name}': no key in the Keychain (attempt {len(made)})")
+
+    now = [0.0]
+    p = binding.Providers(tmp_path, factory=failing, clock=lambda: now[0])
+    texts = []
+    for _ in range(2):
+        with pytest.raises(ConfigError) as info:
+            p.provider("local")
+        texts.append(str(info.value))
+    assert len(made) == 1 and texts[0] == texts[1] and "attempt 1" in texts[0]
+
+    now[0] = binding.FAILURE_TTL + 1                       # expired
+    with pytest.raises(ConfigError, match="attempt 2"):
+        p.provider("local")
+    assert len(made) == 2
+
+    config.write_text(CONFIG.replace('base_url: "http://127.0.0.1:9/v1"',
+                                     'base_url: "http://127.0.0.1:9/v1"\n    request_timeout_seconds: 5'))
+    with pytest.raises(ConfigError, match="attempt 3"):  # configuration changed
+        p.provider("local")
+    assert len(made) == 3
+
+    p.invalidate()
+    with pytest.raises(ConfigError, match="attempt 4"):  # invalidate() clears it
+        p.provider("local")
+    assert len(made) == 4
+
+    def broken(name, pcfg):                               # other exceptions are not cached
+        made.append(name)
+        raise RuntimeError("transient")
+
+    p2 = binding.Providers(tmp_path, factory=broken, clock=lambda: 0.0)
+    for _ in range(2):
+        with pytest.raises(RuntimeError):
+            p2.provider("local")
+    assert len(made) == 6
+
+    built = []
+    stub = StubProvider()
+    p3 = binding.Providers(tmp_path, factory=lambda n, c: built.append(n) or stub, clock=lambda: 0.0)
+    assert p3.provider("local") is stub and p3.provider("local") is stub and built == ["local"]
+
+
+def test_6f872f37_t4_item_title_restored(tmp_path, monkeypatch):
+    """FR-03: open_item restores '<uuid> <title>' after a rebuilt index titled the session with its uuid."""
+    root = fx.build(tmp_path / "proj", MANIFEST)
+    (root / "ai" / "config.yaml").write_text(CONFIG)
+    svc = runner.ChatService(root, lambda t, d: None)
+    sid = sessions.item_id(B)
+    svc.store.create(sid, title="A")
+    index = root / "ai" / "chat" / "sessions" / "index.json"
+    index.unlink()
+    assert svc.store.get(sid)["title"] == B                # rebuilt from the session file
+    expected = f"{B} {context.item_status(root, MANIFEST, B)['title']}"
+    entry, created = svc.open_item(B)
+    assert not created and entry["title"] == expected and svc.store.get(sid)["title"] == expected
+
+    writes = []
+    original = sessions.write_atomic
+    monkeypatch.setattr(sessions, "write_atomic", lambda *a, **k: (writes.append(a[0]), original(*a, **k))[1])
+    same, created = svc.store.create(sid)
+    assert same["title"] == expected and not created
+    again, created = svc.store.create(sid, title=expected)
+    assert again == same and not created
+    assert writes == []
+    asyncio.run(svc.close())
+
+
+def _unpaired_events() -> list[dict]:
+    return [{"type": "message", "role": "user", "content": "q " * 600, "time": "t1"},
+            {"type": "message", "role": "assistant", "content": "", "time": "t2",
+             "tool_calls": [{"id": "c1", "name": "read_file", "arguments": {"path": "a"}},
+                            {"id": "c2", "name": "read_file", "arguments": {"path": "b"}}]},
+            {"type": "message", "role": "tool", "tool_call_id": "c1", "name": "read_file",
+             "content": "r " * 600, "time": "t3"},
+            {"type": "message", "role": "user", "content": "last", "time": "t4"}]
+
+
+def test_6f872f37_t5_placeholder_for_unpaired_call(tmp_path):
+    """FR-04: a tool call without a result gets a placeholder in the request only."""
+    store = sessions.SessionStore(tmp_path)
+    for e in _unpaired_events():
+        store.append("project", e)
+    path = tmp_path / "ai" / "chat" / "sessions" / "project.jsonl"
+    before = path.read_bytes()
+    events, _ = store.read_events("project")
+    messages = context.build(None, "B", events, 10 ** 9)["messages"]
+    roles = [(m["role"], m.get("tool_call_id")) for m in messages]
+    assert roles == [("system", None), ("user", None), ("assistant", None), ("tool", "c1"),
+                     ("tool", "c2"), ("user", None)]
+    assert messages[4] == {"role": "tool", "tool_call_id": "c2", "content": context.MISSING_RESULT}
+    assert path.read_bytes() == before
+
+    paired = _unpaired_events()
+    paired.insert(3, {"type": "message", "role": "tool", "tool_call_id": "c2", "name": "read_file",
+                      "content": "s", "time": "t3"})
+    expected = [{"role": "system", "content": "B"}] + [context.to_openai(e) for e in paired]
+    assert context.build(None, "B", paired, 10 ** 9)["messages"] == expected
+
+
+def test_6f872f37_t6_placeholder_cut_with_its_call():
+    """FR-04: under a summary cut no tool message of the request lacks its assistant tool call."""
+    built = context.build(None, "B", _unpaired_events(), 400)
+    assert built["summarised"] >= 2
+    called = set()
+    for m in built["messages"]:
+        if m["role"] == "assistant":
+            called |= {c["id"] for c in m.get("tool_calls") or []}
+        if m["role"] == "tool":
+            assert m["tool_call_id"] in called
+    assert built["messages"][-1] == {"role": "user", "content": "last"}

@@ -270,3 +270,54 @@ def test_t13_config_template_planner_line():
     block = text[text.index("# webui:"):]
     assert ('#   planner: { provider: omlx, model: "<model>" }   # default planner model '
             '(design-7d400678 §9.2)') in block.splitlines()
+
+
+# --- change-6f872f37 (audit-e534ddb0 F-01): providers are built off the event loop ---
+
+LAG_LIMIT = 0.2  # seconds, against a 0.5 s blocking factory
+
+
+def test_6f872f37_t1_models_off_loop(server, root):
+    from chat_support import LoopLag, slow_factory_for
+    provider = StubProvider()
+    app, svc, _ = make_app(server, root, provider)
+    made: list[str] = []
+    svc.providers.factory = slow_factory_for(provider, 0.5, made)
+
+    async def go(client):
+        async with LoopLag() as lag:
+            r = await client.get("/api/chat/models", headers=headers())
+            body = await r.json()
+        return r.status, body, lag.largest
+
+    status, body, largest = with_client(app, go)
+    assert status == 200 and made == ["local"]
+    assert [e["name"] for e in body["providers"]] == ["local"] and PLANNER_MODEL in body["providers"][0]["models"]
+    assert largest < LAG_LIMIT, f"event loop blocked for {largest:.3f} s"
+
+
+def test_6f872f37_t2_reply_off_loop(server, root):
+    from chat_support import LoopLag, slow_factory_for
+    provider = StubProvider(script=[text_reply("Built off the loop.")])
+    app, svc, _ = make_app(server, root, provider)
+    made: list[str] = []
+    svc.providers.factory = slow_factory_for(provider, 0.5, made)
+
+    async def go(client):
+        r = await client.get("/api/chat/models", headers=headers())   # model list cached
+        assert r.status == 200
+        # a changed provider configuration empties the instance cache; the list stays cached
+        (root / "ai" / "config.yaml").write_text(CONFIG.replace(
+            'base_url: "http://127.0.0.1:9/v1"', 'base_url: "http://127.0.0.1:9/v1"\n    request_timeout_seconds: 5'))
+        async with LoopLag() as lag:
+            r = await client.post("/api/chat/sessions/project/messages", headers=post_headers(),
+                                  json={"content": "Build it", "model": f"local/{PLANNER_MODEL}"})
+            status = r.status
+            await wait_idle(svc)
+        view = await (await client.get("/api/chat/sessions/project", headers=headers())).json()
+        return status, view, lag.largest
+
+    status, view, largest = with_client(app, go)
+    assert status == 202 and made == ["local", "local"]
+    assert view["events"][-1]["role"] == "assistant" and view["events"][-1]["content"] == "Built off the loop."
+    assert largest < LAG_LIMIT, f"event loop blocked for {largest:.3f} s"

@@ -99,3 +99,48 @@ context:
   model_context_windows:
     {PLANNER_MODEL}: 32768
 """
+
+
+# --- change-6f872f37 ---
+
+def slow_factory_for(provider: Any, seconds: float = 0.5, made: list | None = None):
+    """A make_provider stand-in that blocks its thread for seconds (a slow Keychain read)."""
+    import time
+
+    def factory(name: str, pcfg: dict) -> Any:
+        if made is not None:
+            made.append(name)
+        time.sleep(seconds)
+        return provider
+    return factory
+
+
+class LoopLag:
+    """The largest gap between ticks of a 10 ms task on the running loop."""
+
+    def __init__(self, interval: float = 0.01) -> None:
+        self.interval = interval
+        self.largest = 0.0
+        self._task: asyncio.Task | None = None
+
+    async def _tick(self) -> None:
+        loop = asyncio.get_running_loop()
+        last = loop.time()
+        while True:
+            await asyncio.sleep(self.interval)
+            now = loop.time()
+            self.largest = max(self.largest, now - last)
+            last = now
+
+    async def __aenter__(self) -> "LoopLag":
+        self._task = asyncio.create_task(self._tick())
+        await asyncio.sleep(0)
+        return self
+
+    async def __aexit__(self, *exc: Any) -> None:
+        assert self._task is not None
+        self._task.cancel()
+        try:
+            await self._task
+        except asyncio.CancelledError:
+            pass
