@@ -13,7 +13,8 @@ A plugin is a folder in ai/webui/src/plugins/ holding plugin.yaml:
 An invalid plugin, or two plugins with one id, stops the server start with
 PluginError naming the folder and the field, in one line (change-1577d969,
 audit-12dc7ae4 F-01). The ids 'shell' and 'events' are reserved for the
-server's own /api/shell and /api/events (change-1577d969). A plugin's routes are added to
+server's own /api/shell and /api/events (change-1577d969), and 'chat' for
+/api/chat/ (change-b6ea5352). A plugin's routes are added to
 its own sub-application mounted at /api/<id>/, so it cannot add routes
 elsewhere; the security middleware covers them. Its static files are the
 .js and .css files directly inside its folder.
@@ -34,7 +35,8 @@ import paths
 from manifest import Manifest, load_manifest, locate_manifest
 
 ID_PATTERN = re.compile(r"^[a-z][a-z0-9-]*$")
-RESERVED_IDS = ("shell", "events")  # change-1577d969: server routes /api/shell, /api/events
+# change-1577d969: server routes /api/shell, /api/events; change-b6ea5352 (FR-10): /api/chat/
+RESERVED_IDS = ("shell", "events", "chat")
 STATIC_SUFFIXES = (".js", ".css")
 _FILE_NAME = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]*$")
 

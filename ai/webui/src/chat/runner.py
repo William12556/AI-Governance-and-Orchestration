@@ -15,6 +15,12 @@ providers and model list, the MCP client and the replies running. One reply:
 
 A provider error or any exception appends an error event with redacted text
 (NFR-02) and publishes chat.message. One reply per session at a time.
+
+change-b6ea5352 (work item 2b2a): project profiles and their changes
+(FR-01), accepted sampling fields (FR-02), Custom Parameters and the tool
+round limit per session (FR-03), model information (FR-04), oMLX load and
+unload (FR-05), the tool list (FR-06) and the tool schemas in the estimate
+(FR-11). Every blocking call runs in a worker thread.
 """
 
 from __future__ import annotations
@@ -26,14 +32,17 @@ import time
 from pathlib import Path
 from typing import Any, Callable
 
+import engine_control
+import paths
 from manifest import load_manifest, locate_manifest
-from providers import query_omlx_context_window
+from providers import ConfigError, query_omlx_context_window
 from services import items as items_service
 
-from chat import binding, context, profiles, sessions, tools
+from chat import binding, context, omlx_admin, profiles, sessions, tools
 
 log = logging.getLogger("webui.chat")
 WINDOW_TTL = 60.0
+MAX_ROUNDS_LIMIT = 32  # change-b6ea5352 (FR-03): the largest tool round limit of a session
 ROUND_LIMIT_NOTE = ("\n\n[The tool round limit of {n} is reached. Give your final answer now; "
                     "no tools are available.]")
 
@@ -67,6 +76,7 @@ class ChatService:
         self.running: dict[str, str] = {}      # session id -> reply id
         self._tasks: set[asyncio.Task] = set()
         self._windows: dict[tuple[str, str], tuple[float, int]] = {}
+        self._offered: list[dict] | None = None  # change-b6ea5352: schemas of the last ToolSet built
 
     # --- project data ---
 
@@ -74,11 +84,69 @@ class ChatService:
         return load_manifest(locate_manifest(str(self.project_root / "ai" / "governance")))
 
     def profiles(self) -> tuple[list[profiles.Profile], str | None]:
-        """(available profiles, error text or None). An invalid planner profile leaves System Default."""
+        """
+        (available profiles, error text or None). An invalid planner profile
+        leaves System Default; an invalid ai/chat/profiles.yaml leaves the
+        others (change-b6ea5352, FR-01). Project profiles follow the planner's.
+        """
+        errors = []
         try:
-            return profiles.profiles(self.manifest()), None
+            available = profiles.profiles(self.manifest())
         except profiles.ProfileError as e:
-            return [profiles.system_default()], f"Planner profile: {e}"
+            available = [profiles.system_default()]
+            errors.append(f"Planner profile: {e}")
+        planner = next((p for p in available if p.kind == "planner"), None)
+        try:
+            available += profiles.load_project_profiles(self.project_root, profiles.reserved_names(planner))
+        except profiles.ProfileError as e:
+            errors.append(f"Project profiles: {e}")
+        return available, "; ".join(errors) or None
+
+    def profile_listing(self) -> dict[str, Any]:
+        """
+        GET /api/chat/profiles: {profiles, default, error, custom, accepted}
+        (change-b6ea5352, FR-01 to FR-03). custom describes the Custom
+        Parameters entry of the picker; accepted maps each configured provider
+        to the sampling fields the drawer shows.
+        """
+        available, error = self.profiles()
+        accepted: dict[str, list[str]] = {}
+        try:
+            for name, pcfg in binding.providers_config(self.providers.config()).items():
+                accepted[name] = binding.accepted_sampling(pcfg.get("kind") if isinstance(pcfg, dict) else None)
+        except ConfigError:
+            pass  # the models list shows the configuration error
+        return {"profiles": [p.as_dict() for p in available],
+                "default": profiles.default_profile(available).name, "error": error,
+                "custom": {"name": profiles.CUSTOM, "kind": "custom", "read_only": False},
+                "accepted": accepted}
+
+    def change_profile(self, body: dict) -> dict[str, Any]:
+        """
+        POST /api/chat/profiles {action, name, new_name, prompt, sampling}
+        (change-b6ea5352, FR-01). Blocking: run in a thread. Rename moves the
+        index entries to the new name; delete sets them to the default
+        profile. Returns profile_listing().
+        """
+        available, _ = self.profiles()
+        planner = next((p for p in available if p.kind == "planner"), None)
+        try:
+            _, moved = profiles.change_project_profiles(
+                self.project_root, profiles.reserved_names(planner), body.get("action"), body)
+        except profiles.FieldError as e:
+            raise RequestError(400, str(e), e.field) from None
+        except PermissionError as e:
+            raise RequestError(400, str(e), "name") from None
+        except LookupError as e:
+            raise RequestError(404, str(e.args[0]), "name") from None
+        except profiles.ProfileError as e:
+            raise RequestError(409, f"Project profiles: {e}; correct the file first", "file") from None
+        if moved is not None:
+            old, new = moved
+            if new is None:
+                new = profiles.default_profile(self.profiles()[0]).name
+            self.store.replace_profile(old, new)
+        return self.profile_listing()
 
     def defaults(self) -> tuple[str, dict | None]:
         """(default profile name, planner binding or None) for a new session."""
@@ -166,6 +234,7 @@ class ChatService:
     def _profile(self, name: str | None, entry: dict) -> profiles.Profile:
         available, _ = self.profiles()
         by_name = {p.name: p for p in available}
+        by_name[profiles.CUSTOM] = profiles.custom_profile(entry)  # change-b6ea5352 (FR-03)
         if name is not None:
             if name not in by_name:
                 raise RequestError(400, f"profile '{name}' is not available", "profile")
@@ -199,18 +268,206 @@ class ChatService:
             provider_name, model = parts
         profile = self._profile(None, entry)
         window = await self.window(provider_name, model)
-        built = await asyncio.to_thread(self._build, session_id, entry, profile, window, None)
+        built = await asyncio.to_thread(self._build, session_id, entry, profile, window, None,
+                                        self._offered, True)
         return {"estimate": built["estimate"], "window": built["window"]}
 
     def _build(self, session_id: str, entry: dict, profile: profiles.Profile, window: int,
-               manifest: Any) -> dict:
+               manifest: Any, tool_schemas: list[dict] | None = None, gui_default: bool = False) -> dict:
+        """
+        The request of the session. tool_schemas are counted in the estimate
+        (change-b6ea5352, FR-11); with gui_default and no schemas, those of the
+        GUI tools are counted.
+        """
         manifest = manifest or self.manifest()
         item = None
         if entry["kind"] == "item":
             item = context.item_status(self.project_root, manifest, entry["uuid"], self.hub)
         events, _ = self.store.read_events(session_id)
         block = context.context_block(self.project_root, manifest, item)
-        return context.build(profile.prompt, block, events, window)
+        if tool_schemas is None and gui_default:
+            tool_schemas = tools.ToolSet(self.project_root, manifest, None, self.hub).offered
+        return context.build(profile.prompt, block, events, window, tool_schemas)
+
+    # --- session settings (change-b6ea5352, FR-03) ---
+
+    @staticmethod
+    def max_rounds(entry: dict | None) -> int:
+        """The session's tool round limit: entry max_rounds when valid, else tools.MAX_ROUNDS."""
+        value = (entry or {}).get("max_rounds")
+        if isinstance(value, int) and not isinstance(value, bool) and 1 <= value <= MAX_ROUNDS_LIMIT:
+            return value
+        return tools.MAX_ROUNDS
+
+    @staticmethod
+    def _validate_settings(body: dict) -> dict:
+        changes: dict[str, Any] = {}
+        unknown = sorted(set(body) - {"custom", "max_rounds"})
+        if unknown:
+            raise RequestError(400, f"{unknown[0]}: not a session setting; use custom, max_rounds", unknown[0])
+        if not body:
+            raise RequestError(400, "give custom or max_rounds")
+        try:
+            if "custom" in body:
+                custom = body["custom"]
+                if custom is None:
+                    changes["custom"] = None
+                elif not isinstance(custom, dict):
+                    raise profiles.FieldError("custom", "must be a mapping {prompt, sampling}")
+                else:
+                    extra = sorted(set(custom) - {"prompt", "sampling"})
+                    if extra:
+                        raise profiles.FieldError(f"custom.{extra[0]}", "not a field; use prompt, sampling")
+                    changes["custom"] = {
+                        "prompt": profiles.validate_prompt(custom.get("prompt"), "custom.prompt"),
+                        "sampling": profiles.validate_sampling(custom.get("sampling"), "custom.sampling")}
+        except profiles.FieldError as e:
+            raise RequestError(400, str(e), e.field) from None
+        if "max_rounds" in body:
+            value = body["max_rounds"]
+            if value is not None and (isinstance(value, bool) or not isinstance(value, int)
+                                      or not 1 <= value <= MAX_ROUNDS_LIMIT):
+                raise RequestError(400, f"max_rounds: must be an integer from 1 to {MAX_ROUNDS_LIMIT}",
+                                   "max_rounds")
+            changes["max_rounds"] = value
+        return changes
+
+    async def settings(self, session_id: str, body: dict) -> dict:
+        """
+        POST /api/chat/sessions/{id}/settings {custom?, max_rounds?}: stored in
+        the index entry; None removes a setting. 404 unknown session, 409 while
+        a reply runs. Returns {session}.
+        """
+        entry = await asyncio.to_thread(self.entry, session_id)
+        if entry is None:
+            raise RequestError(404, f"session {session_id}: not found")
+        if session_id in self.running:
+            raise RequestError(409, f"session {session_id}: a reply is running")
+        changes = self._validate_settings(body)
+
+        def store() -> dict:
+            if entry.get("created") is None:  # the project session before its first use
+                self.store.create(session_id, profile=entry.get("profile"), model=entry.get("model"))
+            return self.store.update(session_id, changes)
+
+        return {"session": await asyncio.to_thread(store)}
+
+    # --- model information, load and unload (change-b6ea5352, FR-04, FR-05) ---
+
+    async def _resolve_model(self, session_id: str | None, key: str | None) -> tuple[dict | None, str, str]:
+        entry = None
+        if session_id:
+            entry = await asyncio.to_thread(self.entry, session_id)
+            if entry is None:
+                raise RequestError(404, f"session {session_id}: not found")
+        if key:
+            parts = binding.split_model_key(key)
+            if parts is None:
+                raise RequestError(400, f"model '{key}': expected <provider>/<model>", "model")
+            return entry, parts[0], parts[1]
+        saved = (entry or {}).get("model") or self.providers.planner()[0]
+        if not saved:
+            raise RequestError(400, binding.NO_PLANNER, "model")
+        return entry, saved["provider"], saved["model"]
+
+    def _provider_config(self, config: dict, provider_name: str) -> dict:
+        pcfg = binding.providers_config(config).get(provider_name)
+        if not isinstance(pcfg, dict):
+            raise RequestError(400, f"provider '{provider_name}' is not defined under providers:", "model")
+        return pcfg
+
+    async def _omlx_key(self, provider_name: str, config: dict) -> tuple[Any, str]:
+        """(provider, key) of a built provider; built off the loop (change-6f872f37)."""
+        provider = await asyncio.to_thread(self.providers.provider, provider_name, config)
+        key = getattr(getattr(provider, "client", None), "api_key", "") or ""
+        return provider, str(key)
+
+    async def load_state(self, provider_name: str, model: str, config: dict) -> dict[str, Any]:
+        """{state, error} of an oMLX model; unknown with a redacted error when oMLX does not answer."""
+        pcfg = self._provider_config(config, provider_name)
+        try:
+            provider, key = await self._omlx_key(provider_name, config)
+        except ConfigError as e:
+            return {"state": "unknown", "error": str(e)}
+        try:
+            listing = await asyncio.to_thread(omlx_admin.models, pcfg.get("base_url") or "", key)
+        except omlx_admin.OMLXAdminError as e:
+            return {"state": "unknown", "error": provider.redact(str(e))}
+        return omlx_admin.load_state(listing, model)
+
+    async def model_info(self, session_id: str | None, key: str | None) -> dict[str, Any]:
+        """
+        GET /api/chat/model: {provider, kind, endpoint, key_source, model,
+        window, window_source, context, roles, load}. No key value (NFR-02).
+        """
+        entry, provider_name, model = await self._resolve_model(session_id, key)
+        config = await asyncio.to_thread(self.providers.config)
+        pcfg = self._provider_config(config, provider_name)
+        kind = pcfg.get("kind")
+        window, source = await asyncio.to_thread(context.context_window_source, config, model, kind,
+                                                 pcfg.get("base_url"), self.window_query)
+        use = None
+        if entry is not None:
+            use = await self.context_use(session_id, binding.model_key(provider_name, model))
+        load = await self.load_state(provider_name, model, config) if kind == "omlx" else None
+        return {"provider": provider_name, "kind": kind, "endpoint": binding.endpoint(pcfg.get("base_url")),
+                "key_source": binding.key_source(config, provider_name), "model": model,
+                "window": window, "window_source": source, "context": use,
+                "roles": binding.roles_of(config, provider_name, model), "load": load}
+
+    async def load_model(self, key: Any, action: str) -> dict[str, Any]:
+        """
+        POST /api/chat/model/load and /unload {model}. 400 for a provider not of
+        kind omlx; unload 409 while a running engine uses the model by its role
+        binding. oMLX errors keep a 4xx status, else 502, with redacted text.
+        Returns the new load object.
+        """
+        if not isinstance(key, str) or binding.split_model_key(key) is None:
+            raise RequestError(400, "model: must be '<provider>/<model>'", "model")
+        provider_name, model = binding.split_model_key(key)  # type: ignore[misc]
+        config = await asyncio.to_thread(self.providers.config)
+        pcfg = self._provider_config(config, provider_name)
+        if pcfg.get("kind") != "omlx":
+            raise RequestError(400, f"provider '{provider_name}' is not of kind omlx: no load or unload",
+                               "model")
+        if action == "unload":
+            roles = binding.roles_of(config, provider_name, model)
+            if roles:
+                state = await asyncio.to_thread(engine_control.engine_state, paths.state_dir(self.project_root))
+                if state.get("status") == "running":
+                    raise RequestError(409, f"Unload refused: a running engine uses {model} as "
+                                            f"{' and '.join(roles)}")
+        try:
+            provider, api_key = await self._omlx_key(provider_name, config)
+        except ConfigError as e:
+            raise RequestError(400, str(e), "model") from None
+        call = omlx_admin.load if action == "load" else omlx_admin.unload
+        try:
+            status, _ = await asyncio.to_thread(call, pcfg.get("base_url") or "", api_key, model)
+        except omlx_admin.OMLXAdminError as e:
+            http = e.status if e.status is not None and 400 <= e.status < 500 else 502
+            raise RequestError(http, provider.redact(str(e))) from None
+        if action == "load":
+            return {"state": "loaded", "error": None}
+        return {"state": "unloading" if status == 202 else "unloaded", "error": None}
+
+    # --- tool list (change-b6ea5352, FR-06) ---
+
+    async def tool_list(self, session_id: str) -> dict[str, Any]:
+        """GET /api/chat/tools: {tools: [{name, description, source}], notice, max_rounds}."""
+        entry = await asyncio.to_thread(self.entry, session_id)
+        if entry is None:
+            raise RequestError(404, f"session {session_id}: not found")
+        config = await asyncio.to_thread(self.providers.config)
+        manifest = await asyncio.to_thread(self.manifest)
+        client = await self.mcp.ensure(config)
+        toolset = await asyncio.to_thread(tools.ToolSet, self.project_root, manifest, client, self.hub)
+        self._offered = toolset.offered
+        listed = [{"name": t["function"]["name"], "description": t["function"].get("description") or "",
+                   "source": "gui" if t["function"]["name"] in tools.GUI_TOOL_NAMES else "mcp"}
+                  for t in toolset.offered]
+        notice = f"Only the GUI tools are offered: {self.mcp.failure}" if self.mcp.failure else None
+        return {"tools": listed, "notice": notice, "max_rounds": self.max_rounds(entry)}
 
     # --- replies ---
 
@@ -262,16 +519,19 @@ class ChatService:
             if notice:
                 await self._append(session_id, {"type": "error", "text": notice, "time": _now()})
             toolset = await asyncio.to_thread(tools.ToolSet, self.project_root, manifest, client, self.hub)
+            self._offered = toolset.offered  # change-b6ea5352 (FR-06, FR-11)
             window = await self.window(provider_name, model)
             entry = self.entry(session_id) or {"kind": sessions.kind_of(session_id)}
+            limit = self.max_rounds(entry)  # change-b6ea5352 (FR-03)
             rounds = 0
             while True:
-                built = await asyncio.to_thread(self._build, session_id, entry, profile, window, manifest)
+                offer = toolset.offered if rounds < limit else None
+                # change-b6ea5352 (FR-11): the offered schemas count in the estimate
+                built = await asyncio.to_thread(self._build, session_id, entry, profile, window, manifest, offer)
                 messages = built["messages"]
-                offer = toolset.offered if rounds < tools.MAX_ROUNDS else None
                 if offer is None and messages and messages[-1].get("role") == "tool":
                     last = dict(messages[-1])
-                    last["content"] = (last.get("content") or "") + ROUND_LIMIT_NOTE.format(n=tools.MAX_ROUNDS)
+                    last["content"] = (last.get("content") or "") + ROUND_LIMIT_NOTE.format(n=limit)
                     messages = messages[:-1] + [last]
                 text, reasoning, calls, stats = await self._stream(
                     session_id, reply, provider, model, messages, offer, profile.sampling)

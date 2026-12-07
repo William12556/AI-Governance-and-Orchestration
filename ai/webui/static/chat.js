@@ -16,10 +16,20 @@
   chat.delta events update the running reply in place; chat.message reloads
   the session. No external library; text is set through textContent and
   created elements only; no inline script or style.
+
+  change-b6ea5352: a Settings button in the chat region's title row opens the
+  settings drawer (chat-settings.js, FR-07); the profile picker lists Custom
+  Parameters (FR-03); tokens/s is shown only for a message with text and at
+  least MIN_RATE_TOKENS generated tokens (FR-10); initChat returns
+  {openItem(uuid)}, which opens a work item's session (FR-08).
   Copyright (c) 2026 William Watson. MIT License.
 */
 
+import { createSettings } from '/static/chat-settings.js';  // change-b6ea5352
+
 const PREF_KEY = 'aigo.chat';
+const CUSTOM = 'Custom Parameters';   // change-b6ea5352 (FR-03)
+const MIN_RATE_TOKENS = 16;           // change-b6ea5352 (FR-10)
 const RESULT_CHARS = 2000;   // tool result shown in the browser; the model gets up to 20000
 
 /* ---------- small helpers ---------- */
@@ -123,7 +133,7 @@ export function renderText(text) {
 
 /* ---------- the chat region ---------- */
 export function initChat(api) {
-  const { element, region, get, post, on } = api;
+  const { element, region, get, post, on, show } = api;
   const prefs = loadPrefs();
   const state = {
     sessions: [], current: 'project', view: null, models: null, profiles: null,
@@ -170,6 +180,34 @@ export function initChat(api) {
   const main = el('div', 'cmain');
   main.append(bar, notices, msgs, composer);
   element.replaceChildren(sessPane, main);
+
+  /* --- settings drawer (change-b6ea5352, FR-07) --- */
+  const settings = createSettings({
+    get, post, host: element,
+    session: () => (state.view ? state.view.session : null),
+    sessionId: () => state.current,
+    modelKey: () => modelKey(),
+    currentProfile: () => profileSel.value || null,
+    profiles: () => state.profiles,
+    changed: async what => {
+      if (what === 'profiles') await loadProfiles();
+      await loadSession();
+    },
+    closed: () => settingsBtn.focus(),
+  });
+  const settingsBtn = button('Settings', 'b sm csettings', () => settings.toggle());
+  settingsBtn.setAttribute('aria-label', 'Chat settings');
+  const chead = region.querySelector('.chead');
+  if (chead) chead.insertBefore(settingsBtn, chead.lastElementChild);
+  else bar.append(settingsBtn);
+
+  async function loadProfiles() {
+    try {
+      state.profiles = await get('/api/chat/profiles');
+    } catch (err) {
+      state.profiles = { profiles: [], default: null, error: `Profiles could not be loaded: ${err.message}` };
+    }
+  }
 
   function applyList() {
     sessPane.hidden = !prefs.listOpen;
@@ -250,7 +288,7 @@ export function initChat(api) {
     const match = options.find(o => o.value === wanted) || options[0];
     if (match) modelSel.value = match.value;
 
-    const profiles = state.profiles ? state.profiles.profiles : [];
+    const profiles = state.profiles ? [...state.profiles.profiles, { name: CUSTOM, kind: 'custom' }] : [];
     profileSel.replaceChildren(...profiles.map(p => {
       const o = el('option', '', p.read_only && p.kind === 'planner' ? `${p.name} (read-only)` : p.name);
       o.value = p.name;
@@ -280,15 +318,16 @@ export function initChat(api) {
     }
   }
 
-  modelSel.addEventListener('change', refreshContext);
+  modelSel.addEventListener('change', () => { refreshContext(); settings.refresh(); });
 
   /* --- messages --- */
-  function statsLine(stats) {
+  function statsLine(stats, hasText) {
     if (!stats) return null;
     const parts = [];
     if (stats.prompt_tokens != null) parts.push(`${stats.prompt_tokens} prompt tokens`);
     if (stats.completion_tokens != null) parts.push(`${stats.completion_tokens} generated`);
-    if (stats.tokens_per_s != null) parts.push(`${stats.tokens_per_s} tokens/s`);
+    // change-b6ea5352 (FR-10): a rate only for a message with text and enough generated tokens
+    if (stats.tokens_per_s != null && hasText && stats.completion_tokens >= MIN_RATE_TOKENS) parts.push(`${stats.tokens_per_s} tokens/s`);
     if (stats.duration_s != null) parts.push(`${stats.duration_s} s`);
     return parts.length ? el('div', 'mstat', parts.join(' · ')) : null;
   }
@@ -324,7 +363,7 @@ export function initChat(api) {
       if (e.reasoning) box.append(thinkElement(e.reasoning).d);
       for (const call of e.tool_calls || []) box.append(toolElement(call, results.get(call.id)).d);
       if (e.content) { const t = el('div', 'mtext'); t.append(renderText(e.content)); box.append(t); }
-      const s = statsLine(e.stats);
+      const s = statsLine(e.stats, Boolean(e.content && e.content.trim()));
       if (s) box.append(s);
       nodes.push(box);
     }
@@ -410,7 +449,16 @@ export function initChat(api) {
     state.pending = null;
     composerErr.textContent = '';
     renderList();
-    loadSession();
+    loadSession().then(() => settings.refresh());
+  }
+
+  /* change-b6ea5352 (FR-08): the Planner session control of Work items */
+  async function openItem(uuid) {
+    const body = await post('/api/chat/sessions', { kind: 'item', uuid });
+    if (show) show();
+    await loadList();
+    openSession(body.session.id);
+    return body.session;
   }
 
   /* --- composer --- */
@@ -466,4 +514,5 @@ export function initChat(api) {
     openSession('project');
   }
   start();
+  return { openItem };  // change-b6ea5352 (FR-08)
 }

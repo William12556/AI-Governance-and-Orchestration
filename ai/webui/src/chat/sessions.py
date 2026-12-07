@@ -18,6 +18,11 @@ Events:
      tool_call_id, name, stats, model, profile, time}
     {type: error, text, time}
 
+change-b6ea5352: an entry may hold custom {prompt, sampling} (Custom
+Parameters, FR-03) and max_rounds (the session's tool round limit). A new
+session is titled 'New session <YYYY-MM-DD HH:MM>' and, when its first user
+message is stored, the first non-empty line of that message (FR-09).
+
 Reading skips a line that is not valid JSON (a truncated last line after a
 crash) and reports it once in the session's warnings. An index that is
 missing or invalid is rebuilt from the session files.
@@ -42,6 +47,20 @@ ID_PATTERN = re.compile(r"^(project|item-[0-9a-f]{8}|new-[0-9a-f]{8})$")
 UUID_PATTERN = re.compile(r"^[0-9a-f]{8}$")
 TITLES = {"project": "Project", "new": "New session"}
 COUNTED_ROLES = ("user", "assistant")
+TITLE_CHARS = 60  # change-b6ea5352 (FR-09)
+
+
+def new_title() -> str:
+    """'New session <YYYY-MM-DD HH:MM>' in local time (change-b6ea5352, FR-09)."""
+    return f"{TITLES['new']} {datetime.datetime.now():%Y-%m-%d %H:%M}"
+
+
+def title_from_message(content: str) -> str | None:
+    """The first non-empty line, at most TITLE_CHARS characters with '…' when cut (change-b6ea5352, FR-09)."""
+    line = next((ln.strip() for ln in (content or "").splitlines() if ln.strip()), None)
+    if line is None:
+        return None
+    return line if len(line) <= TITLE_CHARS else line[:TITLE_CHARS - 1] + "…"
 
 
 def now_iso() -> str:
@@ -219,7 +238,7 @@ class SessionStore:
             stamp = now_iso()
             entry = {"id": session_id, "kind": kind,
                      "uuid": session_id[len("item-"):] if kind == "item" else None,
-                     "title": title or TITLES.get(kind, session_id),
+                     "title": title or (new_title() if kind == "new" else TITLES.get(kind, session_id)),
                      "profile": profile, "model": model, "created": stamp, "last_use": stamp,
                      "messages": 0}
             self.folder.mkdir(parents=True, exist_ok=True)
@@ -238,6 +257,10 @@ class SessionStore:
             self._append_line(session_id, event)
             entry = dict(entry)
             entry["last_use"] = event["time"]
+            # change-b6ea5352 (FR-09): the first user message titles a new session
+            if (entry.get("kind") == "new" and event.get("type") == "message" and event.get("role") == "user"
+                    and not int(entry.get("messages") or 0)):
+                entry["title"] = title_from_message(event.get("content") or "") or entry.get("title")
             if _counts(event):
                 entry["messages"] = int(entry.get("messages") or 0) + 1
             if event.get("type") == "message" and event.get("role") == "user":
@@ -247,6 +270,43 @@ class SessionStore:
                     entry["profile"] = event["profile"]
             self._put(entry)
             return event
+
+    def update(self, session_id: str, changes: dict) -> dict:
+        """
+        Store changes in an existing entry (index.json through write_atomic) and
+        return it (change-b6ea5352, FR-03). A key whose value is None is removed.
+        Raises KeyError for an unknown session.
+        """
+        with self._lock:
+            entry = self.get(session_id)
+            if entry is None:
+                raise KeyError(session_id)
+            entry = dict(entry)
+            for key, value in changes.items():
+                if value is None:
+                    entry.pop(key, None)
+                else:
+                    entry[key] = value
+            self._put(entry)
+            return entry
+
+    def replace_profile(self, old: str, new: str) -> int:
+        """
+        Set profile new in every entry whose profile is old; returns the count
+        (change-b6ea5352, FR-01: rename and delete of a project profile).
+        """
+        with self._lock:
+            entries = self.entries()
+            changed = 0
+            out = []
+            for e in entries:
+                if e.get("profile") == old:
+                    e = {**e, "profile": new}
+                    changed += 1
+                out.append(e)
+            if changed:
+                self._write_index(out)
+            return changed
 
     def list(self, query: str | None = None) -> list[dict]:
         """Entries sorted by last use, newest first; query filters by title or uuid (case-insensitive)."""

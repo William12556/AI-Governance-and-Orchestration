@@ -23,6 +23,10 @@ A tool call without a stored result (a reply interrupted between the call
 and its result) is given a placeholder result, MISSING_RESULT, in the
 request only; the session file is not changed (change-6f872f37,
 audit-e534ddb0 O-03).
+
+change-b6ea5352 (FR-11): the offered tool schemas count in the estimate
+(json.dumps of the schemas, characters / 4, rounded up); (FR-04)
+context_window_source names the branch the window came from.
 """
 
 from __future__ import annotations
@@ -49,17 +53,27 @@ _SENTENCE = re.compile(r"(?<=[.!?])\s")
 def context_window(config: dict, model: str, kind: str | None, base_url: str | None,
                    query: Callable[[str, str], int | None] = query_omlx_context_window) -> int:
     """The context window of model: configured entry, live oMLX query, else DEFAULT_WINDOW."""
+    return context_window_source(config, model, kind, base_url, query)[0]
+
+
+def context_window_source(config: dict, model: str, kind: str | None, base_url: str | None,
+                          query: Callable[[str, str], int | None] = query_omlx_context_window
+                          ) -> tuple[int, str]:
+    """
+    (window, source) of model, source 'ai/config.yaml', 'oMLX' or 'default'
+    (change-b6ea5352, FR-04); context_window returns the window.
+    """
     windows = ((config.get("context") or {}) if isinstance(config.get("context"), dict) else {}
                ).get("model_context_windows")
     if isinstance(windows, dict):
         value = windows.get(model)
         if isinstance(value, int) and not isinstance(value, bool) and value > 0:
-            return value
+            return value, "ai/config.yaml"
     if kind == "omlx" and base_url:
         live = query(model, base_url)
         if isinstance(live, int) and live > 0:
-            return live
-    return DEFAULT_WINDOW
+            return live, "oMLX"
+    return DEFAULT_WINDOW, "default"
 
 
 def estimate_tokens(messages: list[dict]) -> int:
@@ -70,6 +84,13 @@ def estimate_tokens(messages: list[dict]) -> int:
         if m.get("tool_calls"):
             chars += len(json.dumps(m["tool_calls"]))
     return -(-chars // 4)
+
+
+def estimate_tool_tokens(tools: list[dict] | None) -> int:
+    """json.dumps of the offered tool schemas / 4, rounded up; 0 without tools (change-b6ea5352, FR-11)."""
+    if not tools:
+        return 0
+    return -(-len(json.dumps(tools)) // 4)
 
 
 # --- context block ---
@@ -197,11 +218,14 @@ def _paired(history: list[tuple[dict, dict]]) -> list[tuple[dict, dict]]:
     return out
 
 
-def build(system_prompt: str | None, block: str, events: list[dict], window: int) -> dict[str, Any]:
+def build(system_prompt: str | None, block: str, events: list[dict], window: int,
+          tools: list[dict] | None = None) -> dict[str, Any]:
     """
     {messages, estimate, window, summarised}: the request messages within
-    LIMIT of window where the history allows it.
+    LIMIT of window where the history allows it. The estimate includes the
+    tool schemas offered with the request (change-b6ea5352, FR-11).
     """
+    tool_tokens = estimate_tool_tokens(tools)
     head: list[dict] = []
     if system_prompt:
         head.append({"role": "system", "content": system_prompt})
@@ -220,11 +244,11 @@ def build(system_prompt: str | None, block: str, events: list[dict], window: int
 
     cut = 0
     messages = assemble(cut)
-    while estimate_tokens(messages) > LIMIT * window and cut < last_user:
+    while estimate_tokens(messages) + tool_tokens > LIMIT * window and cut < last_user:
         cut += 1
         # a tool result is replaced with the call that produced it
         while cut < last_user and history[cut][0].get("role") == "tool":
             cut += 1
         messages = assemble(cut)
-    return {"messages": messages, "estimate": estimate_tokens(messages), "window": window,
+    return {"messages": messages, "estimate": estimate_tokens(messages) + tool_tokens, "window": window,
             "summarised": cut}

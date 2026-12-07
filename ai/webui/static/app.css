@@ -131,3 +131,22 @@ details.tool{font-family:var(--mono);border-left:2px solid var(--border);padding
 .ring{font-size:11.5px;color:var(--muted);margin-left:auto}
 button.p{background:var(--accent);color:var(--accent-fg);border-color:var(--accent)}
 button.b:disabled{opacity:.5;cursor:default}
+/* Chat settings drawer (change-b6ea5352, FR-07): inside the chat body, so it stays within the chat
+   region in both layouts and at every divider position; its body scrolls */
+.cbody{position:relative}
+.chead .csettings{margin-left:auto}
+aside.collapsed .chead .csettings{display:none}
+.cdrawer{position:absolute;top:0;right:0;bottom:0;width:min(440px,100%);display:flex;flex-direction:column;
+ background:var(--panel);border-left:1px solid var(--border);box-shadow:-4px 0 12px light-dark(rgba(0,0,0,.08),rgba(0,0,0,.4));z-index:5}
+.cdrawer[hidden]{display:none}
+.cdhead{display:flex;align-items:center;gap:8px;padding:6px 10px;border-bottom:1px solid var(--border);flex:none}
+.cdhead button.b{margin-left:auto}
+.cdbody{flex:1 1 auto;min-height:0;overflow:auto;padding:10px 12px}
+.cform{display:flex;flex-direction:column;gap:8px;margin-top:10px}
+.cfield{display:flex;flex-direction:column;gap:2px}
+.cgrid{display:grid;gap:6px 10px;grid-template-columns:repeat(auto-fill,minmax(140px,1fr))}
+.cprompt{font:inherit;font-size:12.5px;color:var(--fg);background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:6px 8px;resize:vertical;width:100%}
+.cprompt:disabled,.cdrawer input:disabled{opacity:.65}
+.cdl{display:grid;grid-template-columns:max-content 1fr;gap:4px 12px;margin:0 0 10px}
+.cdl dt{color:var(--muted);font-size:12px}.cdl dd{margin:0;overflow-wrap:anywhere}
+.cdbody table{margin:6px 0 10px}.cdbody td{vertical-align:top}

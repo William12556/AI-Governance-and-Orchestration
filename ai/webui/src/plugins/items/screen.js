@@ -9,6 +9,9 @@
   Document paths in the details panel open the Documents screen
   (change-b82c3087).
   List and details are divided by a draggable divider (change-7517d2b2).
+  change-b6ea5352 (FR-08): the details area has a 'Planner session' button
+  that opens the item's planner session in the chat region
+  (api.openPlannerSession).
   Text is set with textContent only; no inline script or style (CSP).
   Copyright (c) 2026 William Watson. MIT License.
 */
@@ -182,6 +185,21 @@ export async function render(api) {
     const h2 = el('h2', '', 'Details: ');
     h2.append(el('span', 'uuid', item.uuid), document.createTextNode(` ${item.title}`));
     if (item.path) h2.append(el('span', 'muted small', ` · path ${item.path}`));
+    const head = el('div', 'row between');
+    head.append(h2);
+    if (api.openPlannerSession) {  // change-b6ea5352 (FR-08)
+      const planner = el('button', 'b sm', 'Planner session');
+      planner.type = 'button';
+      planner.title = `Open the planner chat session of ${item.uuid}`;
+      const err = el('span', 'err small');
+      planner.addEventListener('click', () => {
+        err.textContent = '';
+        api.openPlannerSession(item.uuid).catch(e => { err.textContent = `Planner session: ${e.message}`; });
+      });
+      const side = el('span', 'row');
+      side.append(err, planner);
+      head.append(side);
+    }
 
     const stageTable = el('table');
     const sh = el('tr');
@@ -225,7 +243,7 @@ export async function render(api) {
     grid.append(docsCard, anomaliesCard);
     grid.classList.add('gap-top');
 
-    details.replaceChildren(h2, stagesCard, grid);
+    details.replaceChildren(head, stagesCard, grid);
   }
 
   function draw() {

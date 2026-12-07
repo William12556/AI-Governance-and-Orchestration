@@ -6,6 +6,8 @@
   and passes params to its render as api.params (undefined from the sidebar).
   change-e534ddb0 (FR-10): the chat region is filled by chat.js; its event
   callbacks stay registered whichever screen is active.
+  change-b6ea5352 (FR-08): api.openPlannerSession(uuid) opens a work item's
+  planner session in the chat region, showing the region if it is hidden.
   No external library, no inline script or style (Content-Security-Policy).
   Copyright (c) 2026 William Watson. MIT License.
 */
@@ -82,6 +84,7 @@ function onShell(type, callback) {  // change-e534ddb0
 let screens = [];
 let active = null;
 let generation = 0;
+let chat = null;  // change-b6ea5352: the object initChat returns
 
 function message(text, isError) {
   const p = document.createElement('p');
@@ -119,6 +122,7 @@ async function select(id, params) {
     post,
     params,  // change-1577d969: set by api.open, undefined from the sidebar
     open(screenId, openParams) { if (mine === generation) select(screenId, openParams); },
+    openPlannerSession(uuid) { return chat ? chat.openItem(uuid) : Promise.reject(new Error('chat not ready')); },  // change-b6ea5352
     on(type, callback) {
       if (mine !== generation) return;
       listen(type);
@@ -157,6 +161,13 @@ for (const b of document.querySelectorAll('#layoutSeg button')) {
 
 $('chatToggle').addEventListener('click', () => { prefs.chatOpen = !prefs.chatOpen; savePrefs(); applyLayout(); });
 
+function showChat() {  // change-b6ea5352 (FR-08)
+  if (prefs.chatOpen) return;
+  prefs.chatOpen = true;
+  savePrefs();
+  applyLayout();
+}
+
 $('split').addEventListener('pointerdown', e => {
   e.preventDefault();
   const total = window.innerHeight - $('main').getBoundingClientRect().top;
@@ -177,7 +188,8 @@ $('split').addEventListener('pointerdown', e => {
 /* ---------- start ---------- */
 async function start() {
   applyLayout();
-  initChat({ element: $('chatBody'), region: $('chat'), get, post, on: onShell });  // change-e534ddb0
+  // change-e534ddb0; change-b6ea5352: show opens a hidden chat region, the result opens item sessions
+  chat = initChat({ element: $('chatBody'), region: $('chat'), get, post, on: onShell, show: showChat });
   let shell;
   try {
     shell = await get('/api/shell');

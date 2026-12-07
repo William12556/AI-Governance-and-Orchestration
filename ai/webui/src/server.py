@@ -60,8 +60,8 @@ if web is not None:
     import events  # noqa: E402
     import plugins as plugin_loader  # noqa: E402
     import security  # noqa: E402
-    from chat.profiles import default_profile  # noqa: E402  change-e534ddb0
     from chat.runner import ChatService, RequestError  # noqa: E402  change-e534ddb0
+    from providers import ConfigError  # noqa: E402  change-b6ea5352
 
 HOST = "127.0.0.1"  # CON-04, design §6.0: never 0.0.0.0
 DEFAULT_PORT = 8731
@@ -251,8 +251,17 @@ def _add_chat_routes(app: "web.Application", chat: "ChatService") -> None:
         GET  /api/chat/sessions/{id}             session, events, warnings, status, reply
         POST /api/chat/sessions/{id}/messages    {content, model?, profile?} -> 202 {reply}
         GET  /api/chat/models                    providers and their models, planner, notice
-        GET  /api/chat/profiles                  profiles, default, error
+        GET  /api/chat/profiles                  profiles, default, error, custom, accepted
         GET  /api/chat/context?session=&model=   {estimate, window}
+
+    change-b6ea5352 (work item 2b2a), JSON POSTs under the security middleware:
+
+        POST /api/chat/profiles                  {action, name, new_name, prompt, sampling}
+        POST /api/chat/sessions/{id}/settings    {custom?, max_rounds?}
+        GET  /api/chat/model?model=&session=     model information and oMLX load state
+        POST /api/chat/model/load                {model}
+        POST /api/chat/model/unload              {model}
+        GET  /api/chat/tools?session=            tools offered, MCP notice, round limit
 
     Services run in threads or as tasks, so the poller is not blocked; the
     route handlers read the service from app[CHAT_KEY].
@@ -274,6 +283,8 @@ def _add_chat_routes(app: "web.Application", chat: "ChatService") -> None:
             return _error(e.message, e.status, e.field)
         except ManifestError as e:
             return _error(str(e), 500)
+        except ConfigError as e:  # change-b6ea5352: ai/config.yaml cannot be used; no key in the text
+            return _error(f"Configuration: {e}", 500)
 
     async def json_body(request: web.Request) -> dict:
         try:
@@ -328,9 +339,40 @@ def _add_chat_routes(app: "web.Application", chat: "ChatService") -> None:
 
     async def profiles_(request: web.Request) -> web.Response:
         async def go():
-            available, error = await asyncio.to_thread(service(request).profiles)
-            return web.json_response({"profiles": [p.as_dict() for p in available],
-                                      "default": default_profile(available).name, "error": error})
+            return web.json_response(await asyncio.to_thread(service(request).profile_listing))
+        return await guarded(go)
+
+    # --- change-b6ea5352 (FR-01 to FR-06) ---
+
+    async def change_profile(request: web.Request) -> web.Response:
+        async def go():
+            body = await json_body(request)
+            return web.json_response(await asyncio.to_thread(service(request).change_profile, body))
+        return await guarded(go)
+
+    async def session_settings(request: web.Request) -> web.Response:
+        async def go():
+            body = await json_body(request)
+            return web.json_response(await service(request).settings(request.match_info["id"], body))
+        return await guarded(go)
+
+    async def model_info(request: web.Request) -> web.Response:
+        async def go():
+            return web.json_response(await service(request).model_info(
+                request.query.get("session") or None, request.query.get("model") or None))
+        return await guarded(go)
+
+    def model_action(action: str):
+        async def handler(request: web.Request) -> web.Response:
+            async def go():
+                body = await json_body(request)
+                return web.json_response(await service(request).load_model(body.get("model"), action))
+            return await guarded(go)
+        return handler
+
+    async def tool_list(request: web.Request) -> web.Response:
+        async def go():
+            return web.json_response(await service(request).tool_list(request.query.get("session", "")))
         return await guarded(go)
 
     async def context_use(request: web.Request) -> web.Response:
@@ -347,6 +389,12 @@ def _add_chat_routes(app: "web.Application", chat: "ChatService") -> None:
     app.router.add_get("/api/chat/models", models)
     app.router.add_get("/api/chat/profiles", profiles_)
     app.router.add_get("/api/chat/context", context_use)
+    app.router.add_post("/api/chat/profiles", change_profile)  # change-b6ea5352
+    app.router.add_post("/api/chat/sessions/{id}/settings", session_settings)
+    app.router.add_get("/api/chat/model", model_info)
+    app.router.add_post("/api/chat/model/load", model_action("load"))
+    app.router.add_post("/api/chat/model/unload", model_action("unload"))
+    app.router.add_get("/api/chat/tools", tool_list)
 
 
 # --- main (FR-02, FR-03, FR-08) ---

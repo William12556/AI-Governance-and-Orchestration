@@ -26,20 +26,33 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import threading
 import time
+import urllib.parse
 from pathlib import Path
 from typing import Any, Callable
 
 import yaml
 
-from providers import ConfigError, make_provider
+from providers import ROLES, SAMPLING_KEYS, ConfigError, make_provider
 
 NO_PLANNER = "No planner model configured (webui.planner in ai/config.yaml)."
 ANTHROPIC_REASON = "not usable: streaming is not supported for kind anthropic (FR-03-02)"
 MODELS_TTL = 60.0
 FAILURE_TTL = 60.0  # seconds a failed provider construction is remembered (change-6f872f37)
 LIST_TIMEOUT = 10.0  # seconds for one GET /models, so an unreachable provider does not hold the list
+# change-b6ea5352 (FR-02): sampling fields shown per provider kind; any other kind: all SAMPLING_KEYS
+ACCEPTED_SAMPLING: dict[str, tuple[str, ...]] = {
+    "omlx": tuple(SAMPLING_KEYS),
+    "mistral": tuple(SAMPLING_KEYS),
+    "anthropic": (),
+}
+
+
+def accepted_sampling(kind: str | None) -> list[str]:
+    """The sampling fields shown for a provider kind (change-b6ea5352, FR-02)."""
+    return list(ACCEPTED_SAMPLING.get(kind or "", tuple(SAMPLING_KEYS)))
 
 
 def read_config(project_root: str | Path) -> dict:
@@ -70,6 +83,76 @@ def providers_config(config: dict) -> dict[str, dict]:
         if "request_timeout_seconds" in omlx_cfg:
             out["omlx"]["request_timeout_seconds"] = omlx_cfg["request_timeout_seconds"]
     return out
+
+
+def key_source(config: dict, name: str) -> str:
+    """
+    Where provider name's key comes from, never the key (change-b6ea5352, FR-04, NFR-02).
+
+    Follows the order of providers._resolve_api_key: an api_key_env that is
+    set; api_key_keychain; an api_key_env that is not set; a literal api_key;
+    else none. The legacy omlx: block counts as literal only when it holds
+    api_key.
+    """
+    raw = config.get("providers") if isinstance(config.get("providers"), dict) else {}
+    if name not in raw and name == "omlx" and isinstance(config.get("omlx"), dict):
+        return "literal value in ai/config.yaml" if "api_key" in config["omlx"] else "none"
+    pcfg = providers_config(config).get(name)
+    if not isinstance(pcfg, dict):
+        return "none"
+    env, service = pcfg.get("api_key_env"), pcfg.get("api_key_keychain")
+    if env and os.environ.get(str(env)):
+        return f"environment variable {env}"
+    if service:
+        return f"Keychain service {service}"
+    if env:
+        return f"environment variable {env}"
+    if "api_key" in pcfg:
+        return "literal value in ai/config.yaml"
+    return "none"
+
+
+def endpoint(base_url: Any) -> str | None:
+    """base_url without query, fragment or credentials (change-b6ea5352, FR-04)."""
+    if not isinstance(base_url, str) or not base_url:
+        return None
+    parts = urllib.parse.urlsplit(base_url)
+    host = parts.hostname or ""
+    if ":" in host:
+        host = f"[{host}]"
+    netloc = host + (f":{parts.port}" if parts.port else "") if parts.netloc else ""
+    return urllib.parse.urlunsplit((parts.scheme, netloc, parts.path, "", ""))
+
+
+def engine_roles(config: dict) -> dict[str, tuple[str, str]]:
+    """
+    role -> (provider, model) of the engine roles in ai/config.yaml, resolved as
+    providers.build_role_bindings without constructing providers or CLI
+    overrides (change-b6ea5352, FR-04); {} for a configuration it would refuse.
+    """
+    roles_cfg = config.get("roles")
+    omlx_cfg = config.get("omlx")
+    out: dict[str, tuple[str, str]] = {}
+    if roles_cfg is None:
+        if not isinstance(omlx_cfg, dict):
+            return {}
+        for role in ROLES:
+            model = omlx_cfg.get(f"{role}_model") or omlx_cfg.get("default_model")
+            if model:
+                out[role] = ("omlx", str(model))
+        return out
+    if not isinstance(roles_cfg, dict):
+        return {}
+    for role in ROLES:
+        rcfg = roles_cfg.get(role)
+        if isinstance(rcfg, dict) and rcfg.get("provider") and rcfg.get("model"):
+            out[role] = (str(rcfg["provider"]), str(rcfg["model"]))
+    return out
+
+
+def roles_of(config: dict, provider: str, model: str) -> list[str]:
+    """The engine roles bound to provider and model (change-b6ea5352, FR-04)."""
+    return [role for role, bound in engine_roles(config).items() if bound == (provider, model)]
 
 
 def planner_binding(config: dict) -> dict[str, str] | None:
