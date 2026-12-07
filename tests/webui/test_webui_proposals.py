@@ -475,7 +475,8 @@ def test_t10_reject_and_refusals(server, root):
     assert stored.index(decision) < stored.index(user[0])
     assert [e["content"] for e in stored if e.get("role") == "assistant"] == ["Revised."]
     sent = provider.calls[0]["messages"]
-    assert {"role": "system", "content": f"Proposal {pid} rejected: Use severity high."} in sent
+    # change-b93e1a9b (FR-05): no system decision line; the rejection message is not repeated
+    assert not any(m["role"] == "system" and f"Proposal {pid}" in (m["content"] or "") for m in sent)
     assert sent[-1] == {"role": "user", "content": f"Proposal {pid} rejected: Use severity high."}
 
 
@@ -508,14 +509,19 @@ def test_t11_build_after_proposal_and_decision(server, root):
     entry = svc.store.get("project")
     messages = svc._build("project", entry, svc._profile(None, entry), 32768, None)["messages"]
     roles = [m["role"] for m in messages]
-    assert roles[-5:] == ["user", "assistant", "tool", "assistant", "system"]
-    assert messages[-4]["tool_calls"][0]["function"]["name"] == "propose_document"
-    assert messages[-3]["tool_call_id"] == messages[-4]["tool_calls"][0]["id"]
-    assert messages[-1]["content"] == f"Proposal {pid} accepted: ai/workspace/issues/issue-12345678-x.md"
+    # change-b93e1a9b (FR-05): the decision waits for the next operator message
+    assert roles[-4:] == ["user", "assistant", "tool", "assistant"]
+    assert messages[-3]["tool_calls"][0]["function"]["name"] == "propose_document"
+    assert messages[-2]["tool_call_id"] == messages[-3]["tool_calls"][0]["id"]
+    assert not any(f"Proposal {pid} accepted" in (m["content"] or "") for m in messages)
+    svc.store.append("project", {"type": "message", "role": "user", "content": "Next."})
+    messages = svc._build("project", entry, svc._profile(None, entry), 32768, None)["messages"]
+    assert messages[-1] == {"role": "user", "content": f"Proposal {pid} accepted: "
+                                                       f"ai/workspace/issues/issue-12345678-x.md\n\nNext."}
     superseded = {"type": "decision", "proposal": "p-00000001", "state": "superseded", "reason": "r"}
     assert context.to_openai(superseded) is None
     rejected = {"type": "decision", "proposal": "p-00000001", "state": "rejected", "reason": "No."}
-    assert context.to_openai(rejected) == {"role": "system", "content": "Proposal p-00000001 rejected: No."}
+    assert context.to_openai(rejected) is None
     assert context.to_openai(view["events"][2]) is None
 
 
