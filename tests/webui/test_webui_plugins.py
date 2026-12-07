@@ -85,7 +85,7 @@ def test_t9_invalid_plugins(tmp_path, case, field):
     assert "\n" not in message, message  # change-1577d969: one line
 
 
-@pytest.mark.parametrize("reserved", ["shell", "events"])
+@pytest.mark.parametrize("reserved", ["shell", "events", "chat"])  # chat: change-b6ea5352 (prompt-b6ea5352 T10)
 def test_t11_reserved_ids_refused(tmp_path, reserved):
     """change-1577d969 (FR-09): the server's own route names cannot be plugin ids."""
     d = tmp_path / "plugins"

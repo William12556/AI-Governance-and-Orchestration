@@ -28,6 +28,7 @@ SCREENS = [PLUGINS / "dashboard" / "screen.js", PLUGINS / "items" / "screen.js",
 APP_JS = REPO / "ai" / "webui" / "static" / "app.js"
 CHAT_JS = REPO / "ai" / "webui" / "static" / "chat.js"  # change-e534ddb0
 SPLIT_JS = REPO / "ai" / "webui" / "static" / "split.js"  # change-7517d2b2
+SETTINGS_JS = REPO / "ai" / "webui" / "static" / "chat-settings.js"  # change-b6ea5352
 
 
 @pytest.fixture
@@ -110,7 +111,7 @@ def test_t12_generation_counts_state_events(tmp_path):
 
 # --- T13 ---
 
-@pytest.mark.parametrize("path", SCREENS + [APP_JS, SPLIT_JS, CHAT_JS],  # split.js: change-7517d2b2 (T4); chat.js: change-e534ddb0 (T12)
+@pytest.mark.parametrize("path", SCREENS + [APP_JS, SPLIT_JS, CHAT_JS, SETTINGS_JS],  # split.js: change-7517d2b2 (T4); chat.js: change-e534ddb0 (T12); chat-settings.js: change-b6ea5352 (T11)
                           ids=lambda p: p.parent.name + "/" + p.name)
 def test_t13_static_checks(path):
     """FR-07 to FR-09: no external URL; no innerHTML; screens export render."""
@@ -227,3 +228,55 @@ def test_ea3_t2_details_bottom_padding():
     css = (REPO / "ai" / "webui" / "static" / "app.css").read_text()
     rule = re.search(r"\.fill\.split>\.details\{([^}]*)\}", css).group(1)
     assert re.search(r"padding-bottom:[1-9]\d*px", rule)
+
+
+# --- change-b6ea5352 (prompt-b6ea5352 T11: FR-07, FR-08, FR-10) ---
+
+@pytest.mark.parametrize("path", [SETTINGS_JS, CHAT_JS, APP_JS, PLUGINS / "items" / "screen.js"],
+                         ids=lambda p: p.name if p.parent.name == "static" else p.parent.name + "/" + p.name)
+def test_b6e_t11_no_inline_style_or_script(path):
+    """No inline style attribute or element style, no inline script, no HTML strings (CSP)."""
+    text = path.read_text()
+    assert not re.search(r"\.style\.(?!setProperty\('--chf')", text), "inline style"
+    assert "setAttribute('style'" not in text and 'setAttribute("style"' not in text
+    assert "<script" not in text and "eval(" not in text and "new Function" not in text
+
+
+def test_b6e_t11_settings_drawer():
+    """FR-07: the drawer module, its tabs, Escape, and Save only with an edit; chat.js opens it."""
+    text = SETTINGS_JS.read_text()
+    assert re.search(r"^export function createSettings\(ctx\)", text, re.M)
+    for tab in ("['profile', 'Profile']", "['model', 'Model']", "['chat', 'Chat']"):
+        assert tab in text
+    assert "e.key === 'Escape'" in text and "window.confirm(" in text
+    assert "save.disabled = view.busy || readOnly || same(" in text
+    for route in ("/api/chat/profiles", "/settings", "/api/chat/model?", "/api/chat/model/${action}", "/api/chat/tools?"):
+        assert route in text, route
+    chat = CHAT_JS.read_text()
+    assert "import { createSettings } from '/static/chat-settings.js';" in chat
+    assert "button('Settings'" in chat and "region.querySelector('.chead')" in chat
+    css = (REPO / "ai" / "webui" / "static" / "app.css").read_text()
+    assert re.search(r"\.cbody\{position:relative\}", css)
+    assert re.search(r"\.cdrawer\{position:absolute;top:0;right:0;bottom:0;[^}]*\}", css)
+    assert re.search(r"\.cdbody\{[^}]*overflow:auto[^}]*\}", css)
+
+
+def test_b6e_t11_tokens_per_second_rule():
+    """FR-10: tokens/s only for a message with text and at least 16 generated tokens."""
+    chat = CHAT_JS.read_text()
+    assert "const MIN_RATE_TOKENS = 16;" in chat
+    assert "stats.tokens_per_s != null && hasText && stats.completion_tokens >= MIN_RATE_TOKENS" in chat
+    assert "statsLine(e.stats, Boolean(e.content && e.content.trim()))" in chat
+
+
+def test_b6e_t11_planner_session_control():
+    """FR-08: Work items details have a Planner session button; app.js passes openPlannerSession;
+    initChat returns openItem, which posts {kind: item, uuid} and shows the chat region."""
+    items = (PLUGINS / "items" / "screen.js").read_text()
+    assert "'Planner session'" in items and "api.openPlannerSession(item.uuid)" in items
+    app = APP_JS.read_text()
+    assert re.search(r"openPlannerSession\(uuid\) \{[^}]*chat\.openItem\(uuid\)", app)
+    assert "chat = initChat({" in app and "show: showChat" in app
+    chat = CHAT_JS.read_text()
+    assert "return { openItem };" in chat
+    assert "post('/api/chat/sessions', { kind: 'item', uuid })" in chat and "if (show) show();" in chat

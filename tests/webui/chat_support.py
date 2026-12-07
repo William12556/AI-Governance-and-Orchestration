@@ -147,3 +147,82 @@ class LoopLag:
             await self._task
         except asyncio.CancelledError:
             pass
+
+
+# --- change-b6ea5352 (prompt-b6ea5352 T6, T12): a stub oMLX admin server ---
+
+class StubAdmin:
+    """
+    An oMLX admin API stand-in: aiohttp on a free 127.0.0.1 port, in its own
+    thread and event loop, so blocking urllib calls reach it from any thread.
+
+    models: the answer of GET /admin/api/models. answers: (action, model) ->
+    (status, body) for POST .../<model>/<action>; default 200. delay: seconds
+    each POST waits. requests: (method, path, Authorization header or None).
+    """
+
+    def __init__(self, models: list[dict] | None = None, delay: float = 0.0) -> None:
+        self.models = models or []
+        self.answers: dict[tuple[str, str], tuple[int, dict]] = {}
+        self.delay = delay
+        self.requests: list[tuple[str, str, str | None]] = []
+        self.port = 0
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._runner = None
+        self._thread = None
+
+    @property
+    def base_url(self) -> str:
+        return f"http://127.0.0.1:{self.port}/v1"
+
+    def _app(self):
+        from aiohttp import web
+
+        async def list_models(request):
+            self.requests.append(("GET", request.raw_path, request.headers.get("Authorization")))
+            return web.json_response({"models": self.models})
+
+        async def action(request):
+            self.requests.append(("POST", request.raw_path, request.headers.get("Authorization")))
+            if self.delay:
+                await asyncio.sleep(self.delay)
+            model, act = request.match_info["model"], request.match_info["action"]
+            status, body = self.answers.get((act, model), (200, {"status": "ok", "model_id": model,
+                                                                   "message": f"{act} done"}))
+            return web.json_response(body, status=status)
+
+        app = web.Application()
+        app.router.add_get("/admin/api/models", list_models)
+        app.router.add_post("/admin/api/models/{model}/{action}", action)
+        return app
+
+    def __enter__(self) -> "StubAdmin":
+        import threading
+        from aiohttp import web
+
+        ready = threading.Event()
+
+        def run() -> None:
+            loop = asyncio.new_event_loop()
+            self._loop = loop
+            asyncio.set_event_loop(loop)
+            runner = web.AppRunner(self._app())
+            loop.run_until_complete(runner.setup())
+            site = web.TCPSite(runner, "127.0.0.1", 0)
+            loop.run_until_complete(site.start())
+            self.port = site._server.sockets[0].getsockname()[1]
+            self._runner = runner
+            ready.set()
+            loop.run_forever()
+            loop.run_until_complete(runner.cleanup())
+            loop.close()
+
+        self._thread = threading.Thread(target=run, daemon=True)
+        self._thread.start()
+        assert ready.wait(10), "stub oMLX admin server did not start"
+        return self
+
+    def __exit__(self, *exc: Any) -> None:
+        assert self._loop is not None and self._thread is not None
+        self._loop.call_soon_threadsafe(self._loop.stop)
+        self._thread.join(10)
