@@ -33,6 +33,16 @@
   first when the input holds text. No action is shown while a reply runs.
   After an action the view, the session list and the context indicator are
   refreshed.
+
+  change-22173e83 (work item 2c1, FR-09): a proposal event is shown as a
+  card: document kind, op, work item (or 'new work item'), the summary, the
+  proposed fields and groups as a collapsible YAML-like list, and its state.
+  A pending card offers Accept and Reject; Reject asks for a reason in an
+  inline input and starts the planner's reply. Accept shows the written
+  path, the linter's warnings and a status reset notice; a refused accept
+  (a linter ERROR) shows the error and the card stays pending. Decided cards
+  show their state and reason. No card action while a reply runs. Decision
+  events are shown only through their proposal's card.
   Copyright (c) 2026 William Watson. MIT License.
 */
 
@@ -149,6 +159,7 @@ export function initChat(api) {
   const prefs = loadPrefs();
   const state = {
     sessions: [], current: 'project', view: null, models: null, profiles: null,
+    cardNotes: new Map(),   // change-22173e83: p-id -> {error} or {reset} shown on the card
     pending: null,   // {reply, box, think, thinkText, tools, toolEls, textEl, text, frame}
     query: '', listTimer: 0, stateTimer: 0,
   };
@@ -431,6 +442,119 @@ export function initChat(api) {
     });
   }
 
+  /* change-22173e83 (FR-09): proposal cards */
+  function yamlLines(value, indent, out) {
+    const pad = '  '.repeat(indent);
+    if (Array.isArray(value)) {
+      if (!value.length) out.push(`${pad}[]`);
+      for (const item of value) {
+        if (item !== null && typeof item === 'object') {
+          const sub = [];
+          yamlLines(item, indent + 1, sub);
+          if (sub.length) sub[0] = `${pad}- ${sub[0].trimStart()}`;
+          out.push(...sub);
+        } else out.push(`${pad}- ${scalar(item)}`);
+      }
+    } else if (value !== null && typeof value === 'object') {
+      for (const [k, v] of Object.entries(value)) {
+        if (v !== null && typeof v === 'object' && Object.keys(v).length) {
+          out.push(`${pad}${k}:`);
+          yamlLines(v, indent + 1, out);
+        } else out.push(`${pad}${k}: ${v !== null && typeof v === 'object' ? (Array.isArray(v) ? '[]' : '{}') : scalar(v)}`);
+      }
+    } else out.push(`${pad}${scalar(value)}`);
+    return out;
+  }
+
+  function scalar(v) {
+    if (v === null || v === undefined) return 'null';
+    if (typeof v === 'string') return v === '' || /[:#\n]/.test(v) ? JSON.stringify(v) : v;
+    return String(v);
+  }
+
+  function proposalCard(e, running) {
+    const p = e.proposal || {};
+    const d = e.decision || null;
+    const st = p.state || 'pending';
+    const card = el('div', `msg prop ${st}`);
+    const head = el('div', 'prophead');
+    head.append(el('strong', '', `Proposal: ${p.op === 'group' ? 'revise' : 'create'} ${p.doc || ''}`),
+      el('span', `chip pstate ${st}`, st));
+    const groups = p.groups || {};
+    const groupName = p.op === 'group' ? Object.keys(groups)[0] : null;
+    const meta = el('div', 'small muted');
+    meta.textContent = `${p.uuid ? `Work item ${p.uuid}` : 'new work item'}${groupName ? ` · group ${groupName}` : ''} · ${p.id || ''}`;
+    card.append(head, meta);
+    if (p.summary) card.append(el('div', 'mtext', p.summary));
+    const content = {};
+    if (p.fields && Object.keys(p.fields).length) content.fields = p.fields;
+    for (const [k, v] of Object.entries(groups)) content[k] = v;
+    const det = el('details', 'propbody');
+    det.append(el('summary', '', 'Proposed fields and groups'), el('pre', 'code', yamlLines(content, 0, []).join('\n') || '(none)'));
+    card.append(det);
+    const note = state.cardNotes.get(p.id) || {};
+    if (d && st === 'accepted') {
+      const ok = el('div', 'small');
+      ok.append(document.createTextNode('Written: '), el('code', '', d.path || ''));
+      card.append(ok);
+      if (note.reset) card.append(el('div', 'alert notice small', `Status reset: ${note.reset.field} ${note.reset.from} → ${note.reset.to}; the approval of this stage is stale.`));
+    } else if (d && d.reason) {
+      card.append(el('div', 'small muted', `${st === 'rejected' ? 'Reason' : 'Note'}: ${d.reason}`));
+    }
+    for (const w of (d && d.warnings) || []) card.append(el('div', 'alert info small', w));
+    const err = el('div', 'err small', note.error || '');
+    if (note.error) card.append(err);
+    if (st === 'pending' && !running) card.append(proposalActions(p, card, err));
+    return card;
+  }
+
+  function proposalActions(p, card, err) {
+    const accept = button('Accept', 'b sm p', () => {
+      act('Accept', async () => {
+        state.cardNotes.delete(p.id);
+        try {
+          const out = await post(`/api/proposals/${encodeURIComponent(p.id)}/accept`, { session: state.current });
+          if (out.status_reset) state.cardNotes.set(p.id, { reset: out.status_reset });
+          showView(out.view);
+          if (out.linked) loadSession();
+        } catch (e) {
+          state.cardNotes.set(p.id, { error: e.message });
+          await loadSession();
+        }
+      });
+    });
+    const reject = button('Reject', 'b sm', () => {
+      row.hidden = true;
+      ask.hidden = false;
+      reason.focus();
+    });
+    const row = actionRow(accept, reject);
+    const reason = el('input', 'preason');
+    reason.type = 'text';
+    reason.placeholder = 'Reason for the planner';
+    reason.setAttribute('aria-label', 'Rejection reason');
+    const sendReject = button('Send rejection', 'b sm p', () => {
+      if (!reason.value.trim()) { err.textContent = 'Give a reason.'; card.append(err); reason.focus(); return; }
+      const body = { session: state.current, reason: reason.value.trim() };
+      if (modelKey()) body.model = modelKey();
+      if (profileSel.value) body.profile = profileSel.value;
+      act('Reject', async () => {
+        await post(`/api/proposals/${encodeURIComponent(p.id)}/reject`, body);
+        await loadSession();
+      });
+    });
+    const cancel = button('Cancel', 'b sm', () => { ask.hidden = true; row.hidden = false; });
+    reason.addEventListener('keydown', ev => {
+      if (ev.key === 'Enter' && !ev.isComposing) { ev.preventDefault(); sendReject.click(); }
+    });
+    const ask = el('div', 'mact rejrow');
+    ask.append(reason, sendReject, cancel);
+    ask.hidden = true;
+    const box = el('div');
+    box.append(row, ask);
+    return box;
+  }
+
   function actionRow(...buttons) {
     const row = el('div', 'mact');
     row.append(...buttons);
@@ -444,6 +568,7 @@ export function initChat(api) {
     // change-fba779c0 (FR-07): reply groups of the shown events
     const shown = [];     // {e, node}
     for (const e of events) {
+      if (e.type === 'proposal') { nodes.push(proposalCard(e, running)); continue; }  // change-22173e83
       if (e.type === 'error') {
         const n = el('div', 'alert notice small');
         n.append(el('div', '', e.text));

@@ -14,6 +14,7 @@ Routes:
     GET /api/shell              project, governance model, address, screens
     GET /api/events             Server-Sent Events (events.py)
     /api/chat/...               planner chat (change-e534ddb0; chat/, _add_chat_routes)
+    /api/proposals/...          proposal decisions (change-22173e83; _add_chat_routes)
     /api/<id>/...               plugin routes (plugins.py)
 
 Every request passes the security middleware (security.py, design §6.0).
@@ -62,6 +63,7 @@ if web is not None:
     import security  # noqa: E402
     from chat.runner import ChatService, RequestError  # noqa: E402  change-e534ddb0
     from providers import ConfigError  # noqa: E402  change-b6ea5352
+    from services.writer import WriteError  # noqa: E402  change-22173e83
 
 HOST = "127.0.0.1"  # CON-04, design §6.0: never 0.0.0.0
 DEFAULT_PORT = 8731
@@ -269,6 +271,12 @@ def _add_chat_routes(app: "web.Application", chat: "ChatService") -> None:
         POST /api/chat/sessions/{id}/edit        {event} -> {content, view}
         POST /api/chat/sessions/{id}/regenerate  {model?, profile?} -> 202 {reply}
 
+    change-22173e83 (work item 2c1, design §5.2, FR-08):
+
+        POST /api/proposals/{id}/accept          {session} -> {path, uuid, warnings, status_reset,
+                                                 linked, view}; 422 {error, findings} on a linter ERROR
+        POST /api/proposals/{id}/reject          {session, reason, model?, profile?} -> 202 {reply}
+
     Services run in threads or as tasks, so the poller is not blocked; the
     route handlers read the service from app[CHAT_KEY].
     """
@@ -291,6 +299,8 @@ def _add_chat_routes(app: "web.Application", chat: "ChatService") -> None:
             return _error(str(e), 500)
         except ConfigError as e:  # change-b6ea5352: ai/config.yaml cannot be used; no key in the text
             return _error(f"Configuration: {e}", 500)
+        except WriteError as e:  # change-22173e83 (FR-06): every write of the accept is undone
+            return web.json_response({"error": e.message, "findings": e.findings}, status=e.status)
 
     async def json_body(request: web.Request) -> dict:
         try:
@@ -403,6 +413,21 @@ def _add_chat_routes(app: "web.Application", chat: "ChatService") -> None:
             return web.json_response({"reply": reply}, status=202)
         return await guarded(go)
 
+    # --- change-22173e83 (FR-08) ---
+
+    async def accept_proposal(request: web.Request) -> web.Response:
+        async def go():
+            body = await json_body(request)
+            return web.json_response(await service(request).accept(request.match_info["id"], body))
+        return await guarded(go)
+
+    async def reject_proposal(request: web.Request) -> web.Response:
+        async def go():
+            body = await json_body(request)
+            reply = await service(request).reject(request.match_info["id"], body)
+            return web.json_response({"reply": reply}, status=202)
+        return await guarded(go)
+
     async def context_use(request: web.Request) -> web.Response:
         async def go():
             session_id = request.query.get("session", "")
@@ -426,6 +451,8 @@ def _add_chat_routes(app: "web.Application", chat: "ChatService") -> None:
     app.router.add_post("/api/chat/sessions/{id}/delete", delete_event)  # change-fba779c0
     app.router.add_post("/api/chat/sessions/{id}/edit", edit_event)
     app.router.add_post("/api/chat/sessions/{id}/regenerate", regenerate)
+    app.router.add_post("/api/proposals/{id}/accept", accept_proposal)  # change-22173e83
+    app.router.add_post("/api/proposals/{id}/reject", reject_proposal)
 
 
 # --- main (FR-02, FR-03, FR-08) ---

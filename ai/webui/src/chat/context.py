@@ -31,6 +31,13 @@ is left out of the request, so no tool result is sent without its call.
 change-b6ea5352 (FR-11): the offered tool schemas count in the estimate
 (json.dumps of the schemas, characters / 4, rounded up); (FR-04)
 context_window_source names the branch the window came from.
+
+change-22173e83 (FR-03, FR-08): a proposal event is not sent (the model has
+the tool result already stored with its call); an accepted or rejected
+decision is sent as one system line ('Proposal p-.. accepted: <path>' or
+'Proposal p-.. rejected: <reason>'); a superseded decision is not sent (it
+is written during a tool round, between a call and its result). A session
+linked to a work item gets that item's context block (runner.py).
 """
 
 from __future__ import annotations
@@ -43,6 +50,8 @@ from typing import Any, Callable
 import stages
 from providers import query_omlx_context_window
 from services import items as items_service
+
+from chat import proposals
 
 CONTEXT_MD_CHARS = 8000
 DEFAULT_WINDOW = 32768
@@ -153,6 +162,9 @@ def context_block(project_root: str | Path, manifest: Any, item: dict | None) ->
 
 def to_openai(event: dict) -> dict | None:
     """One session message event as an OpenAI chat message; None for other events."""
+    if event.get("type") == "decision":  # change-22173e83 (FR-03)
+        line = proposals.context_line(event)
+        return {"role": "system", "content": line} if line else None
     if event.get("type") != "message":
         return None
     role = event.get("role")
@@ -181,6 +193,8 @@ def first_sentence(text: str) -> str:
 
 def summary_line(event: dict) -> str:
     """'<role> <time>: <first sentence>' for one message event."""
+    if event.get("type") == "decision":  # change-22173e83
+        return f"system {event.get('time') or '?'}: {proposals.context_line(event) or ''}"
     role, stamp = event.get("role") or "?", event.get("time") or "?"
     text = first_sentence(event.get("content") or "")
     if not text and event.get("tool_calls"):

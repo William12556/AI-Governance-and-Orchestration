@@ -9,10 +9,13 @@ Offered tools:
               '{PROJECT_ROOT}' substituted in command, args and env values as
               the engine does; connected on first use and closed with the
               application.
-    GUI       work_status, read_template, read_guide.
+    GUI       work_status, read_template, read_guide, propose_document.
 
 No write tool is ever offered, and dispatch() refuses at call time every name
-that is not in the offered set (CON-09). No command is run on behalf of the
+that is not in the offered set (CON-09). change-22173e83: propose_document
+validates a document proposal (chat/proposals.py) and records it in the
+session through the ToolSet's record callable; it writes no project file.
+The operator's accept writes the document (services/writer.py). No command is run on behalf of the
 model. Results are truncated to MAX_RESULT_CHARS. A reply uses at most
 MAX_ROUNDS tool rounds (runner.py). When mcp_servers is absent or fails to
 connect, only the GUI tools are offered and the failure is reported once.
@@ -29,11 +32,13 @@ from typing import Any, Callable
 from providers import ConfigError, validate_timeout
 from services import items as items_service
 
+from chat import proposals
+
 MAX_ROUNDS = 8
 MAX_RESULT_CHARS = 20000
 DEFAULT_MCP_TIMEOUT = 120.0
 PLACEHOLDER = "{PROJECT_ROOT}"
-GUI_TOOL_NAMES = ("work_status", "read_template", "read_guide")
+GUI_TOOL_NAMES = ("work_status", "read_template", "read_guide", "propose_document")  # change-22173e83
 
 
 def truncate(text: str, limit: int = MAX_RESULT_CHARS) -> str:
@@ -180,11 +185,12 @@ class ToolSet:
     """The tools offered for one reply and their dispatcher."""
 
     def __init__(self, project_root: str | Path, manifest: Any, mcp_client: Any = None,
-                 hub: Any = None) -> None:
+                 hub: Any = None, record: Callable[[dict], str] | None = None) -> None:
         self.project_root = Path(project_root)
         self.manifest = manifest
         self.mcp = mcp_client
         self.hub = hub
+        self.record = record  # change-22173e83: stores a valid proposal in the session; returns its id
         self.guides = guide_files(project_root, manifest)
         self.kinds = sorted(manifest.documents)
         self.offered: list[dict] = []
@@ -211,6 +217,27 @@ class ToolSet:
             tool("read_guide",
                  f"One guide by exact file name. Available: {guides}.",
                  _schema({"name": _choice(list(self.guides))}, ["name"])),
+            # change-22173e83 (FR-01)
+            tool("propose_document",
+                 "Record a governance document proposal for the operator, who accepts or rejects it in "
+                 "the chat. This tool writes nothing; an accepted proposal is written from the template "
+                 "and checked by the linter. op create: a new document of kind doc for work item uuid "
+                 "(null for the first document of a new work item), with fields (the root fields) and "
+                 "groups (top-level groups of the template). op group: the revision of one group of the "
+                 "existing document of doc and uuid; groups holds exactly one group, the name 'fields' "
+                 "standing for the root fields. Never supply generated keys (id, date, iteration, "
+                 "coupled_docs, version_history, metadata). Use read_template for the keys and allowed "
+                 "values. An invalid proposal returns an error listing every problem.",
+                 _schema({"op": _choice(list(proposals.OPS)),
+                          "doc": _choice(self.kinds),
+                          "uuid": {"type": "string",
+                                   "description": "8-hex work item id; null or omitted for a new work item "
+                                                  "(op create only)"},
+                          "fields": {"type": "object", "description": "op create: root fields to set"},
+                          "groups": {"type": "object",
+                                     "description": "op create: groups to set; op group: exactly one group"},
+                          "summary": {"type": "string", "description": "one line: why"}},
+                         ["op", "doc", "summary"])),
         ]
 
     async def dispatch(self, name: str, arguments: dict) -> str:
@@ -227,6 +254,8 @@ class ToolSet:
                 text = await asyncio.to_thread(self._read_template, arguments.get("kind"))
             elif name == "read_guide":
                 text = await asyncio.to_thread(self._read_guide, arguments.get("name"))
+            elif name == "propose_document":  # change-22173e83
+                text = await asyncio.to_thread(self._propose, arguments)
             else:
                 text = await self.mcp.call_tool(name, arguments)
         except Exception as e:  # noqa: BLE001 - a tool error goes back to the model
@@ -259,3 +288,16 @@ class ToolSet:
             return f"Error: unknown guide {name!r}; available: {', '.join(self.guides)}"
         return path.read_text(encoding="utf-8", errors="replace")
 
+    def _propose(self, arguments: dict) -> str:
+        """
+        Validate and record a document proposal (change-22173e83, FR-01):
+        'Proposal p-<8 hex> recorded for the operator's decision.' or
+        'Error: <problems>'. No project file is written.
+        """
+        proposal, problems = proposals.validate(self.project_root, self.manifest, arguments)
+        if problems:
+            return "Error: " + "; ".join(problems)
+        if self.record is None:
+            return "Error: propose_document: a proposal is recorded only in a chat reply"
+        pid = self.record(proposal)
+        return f"Proposal {pid} recorded for the operator's decision."

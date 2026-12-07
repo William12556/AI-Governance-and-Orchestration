@@ -26,6 +26,14 @@ change-fba779c0 (work item 2b2b): the view and the request use the visible
 events only (FR-02); delete_event, edit and regenerate (FR-03 to FR-05)
 append delete events; regenerate starts a reply without a new user message.
 No action runs while a reply of the session runs (409).
+
+change-22173e83 (work item 2c1): the ToolSet of a reply records valid
+propose_document proposals in the session (FR-01, FR-03); the view gives each
+proposal its current state; accept() writes an accepted proposal through
+services/writer.py and appends the decision; reject() appends the decision
+and starts a reply with the rejection as the operator message (FR-08). The
+first accepted document of a new work item links the session to its uuid;
+a linked session is treated as the work item's session.
 """
 
 from __future__ import annotations
@@ -42,8 +50,9 @@ import paths
 from manifest import load_manifest, locate_manifest
 from providers import ConfigError, query_omlx_context_window
 from services import items as items_service
+from services import writer
 
-from chat import binding, context, omlx_admin, profiles, sessions, tools
+from chat import binding, context, omlx_admin, profiles, proposals, sessions, tools
 
 log = logging.getLogger("webui.chat")
 WINDOW_TTL = 60.0
@@ -191,9 +200,16 @@ class ChatService:
         return context.item_status(self.project_root, self.manifest(), uuid, self.hub)
 
     def open_item(self, uuid: str) -> tuple[dict, bool]:
-        """The item session of a known work item, created on first use. RequestError 404 otherwise."""
+        """
+        The session of a known work item: a session linked to it
+        (change-22173e83, FR-08; the most recently used), else its item
+        session, created on first use. RequestError 404 otherwise.
+        """
         if not isinstance(uuid, str) or not sessions.UUID_PATTERN.match(uuid):
             raise RequestError(404, f"work item {uuid}: not found", "uuid")
+        linked = [e for e in self.store.list() if e.get("kind") != "item" and e.get("uuid") == uuid]
+        if linked:
+            return linked[0], False
         manifest = self.manifest()
         if self.hub is not None:
             found = items_service.find(
@@ -216,8 +232,9 @@ class ChatService:
         if entry is None:
             return None
         events, warnings = self.store.visible(session_id)  # change-fba779c0 (FR-02)
+        events = proposals.annotate(events)  # change-22173e83 (FR-03)
         status = None
-        if entry["kind"] == "item":
+        if entry.get("uuid"):  # an item session or a linked session (change-22173e83, FR-08)
             found = self.item_status(entry["uuid"])
             status = ({"current_stage": found["current_stage"], "next_action": found["next_action"]}
                       if found else None)
@@ -292,7 +309,7 @@ class ChatService:
         """
         manifest = manifest or self.manifest()
         item = None
-        if entry["kind"] == "item":
+        if entry.get("uuid"):  # an item session or a linked session (change-22173e83, FR-08)
             item = context.item_status(self.project_root, manifest, entry["uuid"], self.hub)
         events, _ = self.store.visible(session_id)  # change-fba779c0 (FR-02)
         block = context.context_block(self.project_root, manifest, item)
@@ -636,6 +653,97 @@ class ChatService:
 
         return await self._act(session_id, work)
 
+    # --- proposals (change-22173e83, FR-03, FR-08) ---
+
+    def _recorder(self, session_id: str) -> Callable[[dict], str]:
+        """The record callable of a reply's ToolSet: stores a valid proposal in the session."""
+        return lambda proposal: proposals.record(self.store, session_id, proposal)
+
+    @staticmethod
+    def _proposal_id(proposal_id: Any) -> str:
+        if not isinstance(proposal_id, str) or not proposals.PROPOSAL_ID.match(proposal_id):
+            raise RequestError(404, f"proposal {proposal_id}: not found")
+        return proposal_id
+
+    @staticmethod
+    def _session_of(body: dict) -> str:
+        value = body.get("session")
+        if not isinstance(value, str) or not value:
+            raise RequestError(400, "session: must be a session id", "session")
+        if not sessions.valid_id(value):
+            raise RequestError(404, f"session {value}: not found", "session")
+        return value
+
+    def _pending(self, session_id: str, proposal_id: str) -> dict:
+        """The pending proposal event; 404 unknown in the session, 409 not pending."""
+        events, _ = self.store.visible(session_id)
+        found = proposals.find(events, proposal_id)
+        if found is None:
+            raise RequestError(404, f"proposal {proposal_id}: not found in session {session_id}")
+        current = proposals.state(events, proposal_id)
+        if current != "pending":
+            raise RequestError(409, f"proposal {proposal_id} is {current}, not pending")
+        return found
+
+    async def accept(self, proposal_id: str, body: dict) -> dict:
+        """
+        POST /api/proposals/{id}/accept {session} (FR-08): validate again (the
+        workspace may have changed), write (services/writer.py) and append the
+        accepted decision. 404 unknown proposal or session, 409 not pending or
+        while a reply of the session runs, 422 invalid now (error lists the
+        problems) or a linter ERROR (writer.WriteError with findings; nothing
+        stays written, the proposal stays pending). A proposal for a new work
+        item links the session to the chosen uuid. Returns {path, uuid,
+        warnings, status_reset, linked, view}.
+        """
+        proposal_id = self._proposal_id(proposal_id)
+        session_id = self._session_of(body)
+
+        def work() -> dict:
+            event = self._pending(session_id, proposal_id)
+            raw = event["proposal"]
+            manifest = self.manifest()
+            proposal, problems = proposals.validate(self.project_root, manifest, {
+                key: raw.get(key) for key in ("op", "uuid", "doc", "fields", "groups", "summary")})
+            if problems:
+                raise RequestError(422, "Proposal no longer valid: " + "; ".join(problems))
+            result = writer.apply(self.project_root, manifest, proposal, proposal_id)
+            proposals.decide(self.store, session_id, proposal_id, "accepted", path=result["path"],
+                             warnings=result["warnings"])
+            linked = None
+            entry = self.store.get(session_id) or {}
+            if raw.get("uuid") is None and entry.get("kind") != "item" and not entry.get("uuid"):
+                self.store.update(session_id, {"uuid": result["uuid"]})
+                linked = result["uuid"]
+            return {"path": result["path"], "uuid": result["uuid"], "warnings": result["warnings"],
+                    "status_reset": result["status_reset"], "linked": linked, "view": self.view(session_id)}
+
+        return await self._act(session_id, work)
+
+    async def reject(self, proposal_id: str, body: dict) -> str:
+        """
+        POST /api/proposals/{id}/reject {session, reason, model?, profile?}
+        (FR-08): append the rejected decision, then start a reply as POST
+        .../messages does with the operator message 'Proposal <p-id>
+        rejected: <reason>'. 400 missing reason, 404 unknown proposal or
+        session, 409 not pending or while a reply runs. Returns the reply id.
+        """
+        proposal_id = self._proposal_id(proposal_id)
+        session_id = self._session_of(body)
+        reason = body.get("reason")
+        if not isinstance(reason, str) or not reason.strip():
+            raise RequestError(400, "reason: required", "reason")
+        reason = reason.strip()
+        model, profile = body.get("model"), body.get("profile")
+        self._check_choice(model, profile)
+
+        def work() -> None:
+            self._pending(session_id, proposal_id)
+            proposals.decide(self.store, session_id, proposal_id, "rejected", reason=reason)
+
+        await self._act(session_id, work)
+        return await self.start(session_id, f"Proposal {proposal_id} rejected: {reason}", model, profile)
+
     async def _append(self, session_id: str, event: dict) -> None:
         await asyncio.to_thread(self.store.append, session_id, event)
 
@@ -652,7 +760,8 @@ class ChatService:
             notice = self.mcp.take_notice()
             if notice:
                 await self._append(session_id, {"type": "error", "text": notice, "time": _now()})
-            toolset = await asyncio.to_thread(tools.ToolSet, self.project_root, manifest, client, self.hub)
+            toolset = await asyncio.to_thread(tools.ToolSet, self.project_root, manifest, client, self.hub,
+                                              self._recorder(session_id))  # change-22173e83 (FR-01)
             self._offered = toolset.offered  # change-b6ea5352 (FR-06, FR-11)
             window = await self.window(provider_name, model)
             entry = self.entry(session_id) or {"kind": sessions.kind_of(session_id)}

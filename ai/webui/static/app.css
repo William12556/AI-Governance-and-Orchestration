@@ -154,3 +154,14 @@ aside.collapsed .chead .csettings{display:none}
 .mact{display:flex;gap:4px;margin-top:6px;flex-wrap:wrap}
 .mact button.b{background:transparent;color:inherit;border-color:transparent;opacity:.75}
 .mact button.b:hover,.mact button.b:focus-visible{border-color:currentColor;opacity:1}
+/* Proposal cards (change-22173e83, FR-09): kind, op, work item, summary, proposed content, state */
+.msg.prop{border-left:3px solid var(--accent)}
+.msg.prop.accepted{border-left-color:var(--ok)}.msg.prop.rejected{border-left-color:var(--err)}
+.msg.prop.superseded{border-left-color:var(--border);opacity:.8}
+.prophead{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:2px}
+.pstate.pending{border-color:var(--accent);color:var(--accent)}.pstate.accepted{border-color:var(--ok);color:var(--ok)}
+.pstate.rejected{border-color:var(--err);color:var(--err)}.pstate.superseded{color:var(--muted)}
+details.propbody{font-size:12px;margin:4px 0}
+.msg.prop .mtext{margin:4px 0}
+.mact[hidden]{display:none}
+.rejrow .preason{flex:1 1 160px;font-size:12.5px;padding:3px 6px}

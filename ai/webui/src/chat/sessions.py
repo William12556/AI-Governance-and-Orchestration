@@ -45,6 +45,17 @@ change-fba779c0 (work item 2b2b, design §8.2 and §9.1 v1.7):
 
 Settings events do not change last use; delete events do. No session file
 is rewritten, truncated or renamed (NFR-05).
+
+change-22173e83 (work item 2c1, design §8.4, §9.1):
+
+    {type: proposal, id, proposal: {id: p-<8 hex>, kind: document, op, uuid,
+     doc, fields, groups, summary, state: pending}, time}
+    {type: decision, id, proposal: <p-id>, state, reason, path, warnings, time}
+                 appended by chat/proposals.py; not counted as messages
+    {type: settings, uuid, time}
+                 links a session to the work item its first accepted
+                 document created (FR-08); the entry's uuid is set from it,
+                 also when the index is rebuilt
 """
 
 from __future__ import annotations
@@ -69,7 +80,7 @@ COUNTED_ROLES = ("user", "assistant")
 TITLE_CHARS = 60  # change-b6ea5352 (FR-09)
 EVENT_ID_TYPES = ("message", "error")      # change-fba779c0 (FR-01): events that get an id
 HIDDEN_TYPES = ("delete", "settings")      # change-fba779c0 (FR-02): never shown or sent
-SETTING_KEYS = ("custom", "max_rounds")    # change-fba779c0 (FR-06): recorded by update()
+SETTING_KEYS = ("custom", "max_rounds", "uuid")  # change-fba779c0 (FR-06): recorded by update(); uuid: change-22173e83
 
 
 def new_title() -> str:
