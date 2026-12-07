@@ -37,8 +37,11 @@ class OMLXAdminError(Exception):
 
 
 def admin_root(base_url: str) -> str:
-    """base_url without a trailing '/' and '/v1', as providers.query_omlx_context_window builds it."""
-    root = (base_url or "").rstrip("/")
+    """
+    base_url without query and fragment, then without a trailing '/' and '/v1',
+    as providers.query_omlx_context_window builds it.
+    """
+    root = (base_url or "").split("#", 1)[0].split("?", 1)[0].rstrip("/")
     return root[:-3] if root.endswith("/v1") else root
 
 
