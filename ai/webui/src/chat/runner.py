@@ -226,8 +226,12 @@ class ChatService:
         profile, binding_ = self.defaults()
         return self.store.create(sessions.new_id(), profile=profile, model=binding_)
 
-    def view(self, session_id: str) -> dict | None:
-        """{session, events, warnings, status, reply} of one session, or None."""
+    def view(self, session_id: str, fresh: bool = False) -> dict | None:
+        """
+        {session, events, warnings, status, reply} of one session, or None.
+        fresh: the status is computed without the item cache (change-22173e83:
+        right after an accept wrote a document, before the hub's next state event).
+        """
         entry = self.entry(session_id)
         if entry is None:
             return None
@@ -235,7 +239,8 @@ class ChatService:
         events = proposals.annotate(events)  # change-22173e83 (FR-03)
         status = None
         if entry.get("uuid"):  # an item session or a linked session (change-22173e83, FR-08)
-            found = self.item_status(entry["uuid"])
+            found = (context.item_status(self.project_root, self.manifest(), entry["uuid"]) if fresh
+                     else self.item_status(entry["uuid"]))
             status = ({"current_stage": found["current_stage"], "next_action": found["next_action"]}
                       if found else None)
         return {"session": entry, "events": events, "warnings": warnings, "status": status,
@@ -716,7 +721,8 @@ class ChatService:
                 self.store.update(session_id, {"uuid": result["uuid"]})
                 linked = result["uuid"]
             return {"path": result["path"], "uuid": result["uuid"], "warnings": result["warnings"],
-                    "status_reset": result["status_reset"], "linked": linked, "view": self.view(session_id)}
+                    "status_reset": result["status_reset"], "linked": linked,
+                    "view": self.view(session_id, fresh=True)}
 
         return await self._act(session_id, work)
 

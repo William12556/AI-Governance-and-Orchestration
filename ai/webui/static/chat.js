@@ -516,7 +516,6 @@ export function initChat(api) {
           const out = await post(`/api/proposals/${encodeURIComponent(p.id)}/accept`, { session: state.current });
           if (out.status_reset) state.cardNotes.set(p.id, { reset: out.status_reset });
           showView(out.view);
-          if (out.linked) loadSession();
         } catch (e) {
           state.cardNotes.set(p.id, { error: e.message });
           await loadSession();
@@ -743,7 +742,8 @@ export function initChat(api) {
       clearTimeout(state.stateTimer);
       state.stateTimer = setTimeout(loadList, 300);
     }
-    if (areas.includes('workspace') && state.view && state.view.status && !state.pending) loadSession();
+    // change-22173e83: also a session linked to a work item whose status was not known yet
+    if (areas.includes('workspace') && state.view && (state.view.status || state.view.session.uuid) && !state.pending) loadSession();
   });
 
   /* --- start --- */
