@@ -3,7 +3,7 @@
 Created: 2026 November 30
 
 **UUID:** `7d400678`
-**Status:** Approved 2026-11-30 (v1.0); amended 2026-12-03 (v1.1 to v1.3) and 2026-12-04 (v1.4 to v1.6).
+**Status:** Approved 2026-11-30 (v1.0); amended 2026-12-03 (v1.1 to v1.3) and 2026-12-04 (v1.4 to v1.6) and 2026-12-07 (v1.7).
 **Requirements:** `dev/requirements/requirements-7d400678-web-gui.md` v1.0 (approved 2026-11-30)
 **Prototype:** `dev/mockups/webui-prototype.html`
 
@@ -269,6 +269,8 @@ Each request to the model is assembled as:
 2. A context block built without a model call: governance model and version, `ai/context.md`, the work item's stage report and next action (for a work-item session), and the open document if any.
 3. The session's messages. When the estimated size reaches the context window limit, the oldest messages are replaced by one summary line each (role, time, first sentence); proposals and decisions are never dropped.
 
+Message actions (v1.7, FR-03-06): every message and error event has an id (e-<8 hex>; events written before v1.7 take l<line number>). A delete event hides the events it names from the view, the message count and later requests. The reply group of an operator message is the events after it up to the next operator message. Deleting a planner message deletes its reply group; deleting an operator message deletes it and its reply group; editing deletes it and everything after it and returns its text to the input; regenerating deletes the last reply group and runs a new reply on the same operator message. Copy is done in the browser. No action is offered while a reply runs.
+
 ### 8.3 Tools
 
 | Tool | Kind | Purpose |
@@ -311,10 +313,11 @@ The GUI validates a proposal against the template metadata before showing it; an
 | Path | Format | Git |
 |---|---|---|
 | `ai/chat/profiles.yaml` | `profiles: [{name, prompt, sampling: {…}}]` | Committed |
-| `ai/chat/sessions/<id>.jsonl` | One JSON event per line: `message`, `proposal`, `decision`, `review`, `card` | Ignored |
+| `ai/chat/sessions/<id>.jsonl` | One JSON event per line: `message`, `error`, `delete`, `settings`, `proposal`, `decision`, `review`, `card` | Ignored |
 | `ai/chat/sessions/index.json` | Session id, kind (`project`, `item`, `new`), work item, title, profile, model, last use | Ignored |
 
 - Sessions are append-only: a decision on a proposal is a new event, so a crash never corrupts earlier content (NFR-05).
+- A `delete` event hides events; a `settings` event records changes of Custom Parameters, the tool round limit, the profile and the title, so a rebuilt `index.json` keeps them (v1.7). Deleted text leaves the file only when the session is archived.
 - Propagation (DEP-03): `ai/chat/` is added to the declared project-owned paths; `bin/propagate.sh` never writes it; `.gitignore` gains `ai/chat/sessions/`.
 - Archive (FR-13-05): a session is rendered once to `ai/workspace/trace/session-<uuid>.md` (Markdown, with the document conventions) and removed from `sessions/`.
 
@@ -485,7 +488,7 @@ Each increment is one work item (issue, change, prompt) with a verification audi
 | Increment | Content | Requirements | Dependencies done here |
 |---|---|---|---|
 | 1 | `ai/core/` move; server, security, shell, plugin loader, SSE; Dashboard and Work items read-only; start command (v1.2: three work items — 1a `ai/core/` move; 1b server, security, start command, plugin loader, SSE, shell, `paths.py`; 1c read-only Dashboard and Work items, read-only part of `engine_control.py`) | CON-02 to CON-04, FR-01, FR-02, FR-06 (read), FR-08 (read), NFR-01, NFR-07 | DEP-06 |
-| 2 | Chat (providers streaming, sessions, profiles, model and chat tabs, tools); proposals; Documents; approvals (v1.4: four work items — 2a template metadata, `ai/chat/` propagation, Documents read-only; 2b planner chat with the planner profile (v1.6: 2b1 chat core and chat region, 2b2 settings drawer, project profiles, model load and unload, message edit, delete and regenerate); 2c proposals and document writes with `atomic.py`; 2d approvals) | FR-03, FR-04, FR-05, FR-06-01, FR-07 | DEP-02, DEP-03 (propagation entry), DEP-05 |
+| 2 | Chat (providers streaming, sessions, profiles, model and chat tabs, tools); proposals; Documents; approvals (v1.4: four work items — 2a template metadata, `ai/chat/` propagation, Documents read-only; 2b planner chat with the planner profile (v1.6: 2b1 chat core and chat region, 2b2 settings drawer, project profiles, model load and unload, message edit, delete and regenerate; v1.7: 2b2 as 2b2a settings drawer with the 2b1 live-check points and 2b2b message actions with settings events; the composer reasoning level deferred to the task register); 2c proposals and document writes with `atomic.py`; 2d approvals) | FR-03, FR-04, FR-05, FR-06-01, FR-07 | DEP-02, DEP-03 (propagation entry), DEP-05 |
 | 3 | Engine control with Stop; run history; Git | FR-09, FR-12 | DEP-01 |
 | 4 | Task register, Audits, Settings | FR-10, FR-11, FR-13 | DEP-04 |
 | 5 | Tests, Logs, Help and tips; removal of Overwatch | FR-14, FR-15, FR-16, FR-17 | DEP-10, DEP-11 |
@@ -579,6 +582,7 @@ Internal documents only:
 | 1.4 | 2026-12-04 | §14.0 increment 2 as work items 2a to 2d; planner profile in 2b, `atomic.py` in 2c; approvals by subprocess; commit-first deferred to increment 3; template metadata rule (operator decisions 2026-12-04) |
 | 1.5 | 2026-12-04 | §5.2 document view by path of a listed document (change-b82c3087 amendment 1, operator approval 2026-12-04) |
 | 1.6 | 2026-12-04 | §8.1, §9.2 default planner binding `webui.planner` instead of `roles.planner`; §14.0 work item 2b as 2b1 and 2b2; planner profile text drafted by the planner for operator approval (operator decisions 2026-12-04) |
+| 1.7 | 2026-12-07 | §8.2 message ids, delete events, reply groups, edit and regenerate; §9.1 `error`, `delete` and `settings` events; §14.0 work item 2b2 as 2b2a and 2b2b, reasoning level deferred (operator decisions 2026-12-07) |
 
 ---
 
