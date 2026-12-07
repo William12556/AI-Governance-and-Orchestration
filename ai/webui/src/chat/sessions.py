@@ -56,6 +56,11 @@ change-22173e83 (work item 2c1, design §8.4, §9.1):
                  links a session to the work item its first accepted
                  document created (FR-08); the entry's uuid is set from it,
                  also when the index is rebuilt
+
+change-b93e1a9b (FR-07): {type: settings, model?, profile?, time} records
+the model and profile of a regenerate that differ from the entry's;
+rebuild_index applies model as it applies profile. (FR-04) only a new
+session is linked to a new work item.
 """
 
 from __future__ import annotations
@@ -80,7 +85,9 @@ COUNTED_ROLES = ("user", "assistant")
 TITLE_CHARS = 60  # change-b6ea5352 (FR-09)
 EVENT_ID_TYPES = ("message", "error")      # change-fba779c0 (FR-01): events that get an id
 HIDDEN_TYPES = ("delete", "settings")      # change-fba779c0 (FR-02): never shown or sent
-SETTING_KEYS = ("custom", "max_rounds", "uuid")  # change-fba779c0 (FR-06): recorded by update(); uuid: change-22173e83
+# change-fba779c0 (FR-06): recorded by update(); uuid: change-22173e83; model and profile:
+# change-b93e1a9b (FR-07, a regenerate with another model or profile)
+SETTING_KEYS = ("custom", "max_rounds", "uuid", "model", "profile")
 
 
 def new_title() -> str:

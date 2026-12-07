@@ -30,6 +30,21 @@ is an error unless the enum allows ''. They apply to the root fields and to
 the groups that are required by the Schema or supplied by the proposal; a
 group neither required nor supplied keeps the template's placeholders
 (report-22173e83 §5.0).
+
+change-b93e1a9b (work item 2c2):
+
+    pending_all()        FR-02: the pending proposals of every session,
+                         newest first, with session, group, target path and
+                         origin; filters uuid and path.
+    record(origin, supersedes)
+                         FR-03: an operator's edit is recorded as a new
+                         proposal with origin operator that supersedes the
+                         edited one. A proposal without origin is the
+                         planner's.
+    supersede_removed()  FR-06: removing a reply group supersedes the
+                         pending proposals recorded in it (REMOVED_REASON).
+    context_line()       FR-05: the decision line now goes into the next
+                         operator message (context.py), not a system message.
 """
 
 from __future__ import annotations
@@ -53,6 +68,9 @@ PROPOSAL_ID = re.compile(r"^p-[0-9a-f]{8}$")
 UUID = re.compile(r"^[0-9a-f]{8}$")
 STATES = ("pending", "accepted", "rejected", "superseded")
 _SCHEMA_HEADING = re.compile(r"^## Schema[ \t]*$")
+ORIGINS = ("planner", "operator")                    # change-b93e1a9b (FR-02, FR-03)
+EDITED_PREFIX = "Edited by the operator: "           # change-b93e1a9b (FR-03)
+REMOVED_REASON = "Its reply was removed."            # change-b93e1a9b (FR-06)
 
 
 # --- template ---
@@ -384,11 +402,14 @@ def _event_id() -> str:
     return sessions.new_event_id()
 
 
-def record(store: Any, session_id: str, proposal: dict) -> str:
+def record(store: Any, session_id: str, proposal: dict, *, origin: str | None = None,
+           supersedes: list[str] | None = None) -> str:
     """
     Append a pending proposal event and supersede the earlier pending
-    proposals with the same op, uuid, doc and group (FR-03). Returns the
-    proposal id.
+    proposals with the same op, uuid, doc and group (FR-03), and those named
+    in supersedes (change-b93e1a9b, FR-03: the proposal an operator edited).
+    origin 'operator' is stored in the proposal; none means the planner's.
+    Returns the proposal id.
     """
     pid = new_proposal_id()
     with store._lock:
@@ -396,11 +417,14 @@ def record(store: Any, session_id: str, proposal: dict) -> str:
         decided = decisions(events)
         earlier = [e["proposal"]["id"] for e in events
                    if e.get("type") == "proposal" and isinstance(e.get("proposal"), dict)
-                   and _key(e["proposal"]) == _key(proposal) and e["proposal"].get("id") not in decided]
-        store.append(session_id, {"type": "proposal", "id": _event_id(), "proposal": {
-            "id": pid, "kind": "document", "op": proposal["op"], "uuid": proposal["uuid"],
-            "doc": proposal["doc"], "fields": proposal["fields"], "groups": proposal["groups"],
-            "summary": proposal["summary"], "state": "pending"}})
+                   and (_key(e["proposal"]) == _key(proposal) or e["proposal"].get("id") in (supersedes or []))
+                   and e["proposal"].get("id") not in decided]
+        stored = {"id": pid, "kind": "document", "op": proposal["op"], "uuid": proposal["uuid"],
+                  "doc": proposal["doc"], "fields": proposal["fields"], "groups": proposal["groups"],
+                  "summary": proposal["summary"], "state": "pending"}
+        if origin is not None:
+            stored["origin"] = origin  # change-b93e1a9b (FR-03)
+        store.append(session_id, {"type": "proposal", "id": _event_id(), "proposal": stored})
         for old in earlier:
             decide(store, session_id, old, "superseded", reason=f"superseded by {pid}")
     return pid
@@ -424,7 +448,10 @@ def annotate(events: list[dict]) -> list[dict]:
 
 
 def context_line(event: dict) -> str | None:
-    """The one system line a decision sends to the model (FR-03); None for superseded."""
+    """
+    The one line a decision sends to the model (FR-03); None for superseded.
+    change-b93e1a9b (FR-05): put at the start of the next operator message.
+    """
     if event.get("type") != "decision":
         return None
     pid, state_ = event.get("proposal"), event.get("state")
@@ -433,3 +460,92 @@ def context_line(event: dict) -> str | None:
     if state_ == "rejected":
         return f"Proposal {pid} rejected: {event.get('reason') or ''}".rstrip()
     return None
+
+
+# --- listing, operator edits, removed replies (change-b93e1a9b) ---
+
+def origin_of(proposal: dict) -> str:
+    """'operator' for an operator-edited proposal, else 'planner' (FR-02)."""
+    return "operator" if proposal.get("origin") == "operator" else "planner"
+
+
+def edited_summary(summary: str) -> str:
+    """'Edited by the operator: <original summary>'; an edit of an edit keeps one prefix (FR-03)."""
+    original = summary[len(EDITED_PREFIX):] if summary.startswith(EDITED_PREFIX) else summary
+    return EDITED_PREFIX + original
+
+
+def group_of(proposal: dict) -> str | None:
+    """The group an op group proposal revises (ROOT_GROUP for the root fields); None for op create."""
+    if proposal.get("op") != "group":
+        return None
+    return next(iter(proposal.get("groups") or {}), None)
+
+
+def pending_all(store: Any, project_root: str | Path, manifest: Any, *, uuid: str | None = None,
+                path: str | None = None) -> list[dict]:
+    """
+    GET /api/proposals?state=pending (FR-02): the pending proposals of every
+    session's visible events (superseded and decided left out), newest
+    first: {id, session, doc, op, uuid, group, path, summary, fields,
+    groups, origin, time}. group and path (the target document) are set for
+    op group. uuid and path filter. Reads only; blocking: run in a thread.
+    """
+    listed = None
+    out: list[dict] = []
+    for entry in store.entries():
+        events, _ = store.visible(entry["id"])
+        decided = decisions(events)
+        for e in events:
+            p = e.get("proposal") if e.get("type") == "proposal" else None
+            if not isinstance(p, dict) or p.get("id") in decided:
+                continue
+            if uuid is not None and p.get("uuid") != uuid:
+                continue
+            target = None
+            if p.get("op") == "group" and p.get("doc") in manifest.documents and isinstance(p.get("uuid"), str):
+                if listed is None:
+                    listed = documents.list_documents(project_root, manifest)
+                target = next((d["path"] for d in listed if d["kind"] == p["doc"] and d["uuid"] == p["uuid"]
+                               and not d["closed"] and not is_closed(d["path"])), None)
+            if path is not None and target != path:
+                continue
+            out.append({"id": p.get("id"), "session": entry["id"], "doc": p.get("doc"), "op": p.get("op"),
+                        "uuid": p.get("uuid"), "group": group_of(p), "path": target,
+                        "summary": p.get("summary"), "fields": p.get("fields") or {},
+                        "groups": p.get("groups") or {}, "origin": origin_of(p), "time": e.get("time")})
+    out.sort(key=lambda x: str(x.get("time") or ""), reverse=True)
+    return out
+
+
+def _is_user(event: dict) -> bool:
+    return event.get("type") == "message" and event.get("role") == "user"
+
+
+def supersede_removed(store: Any, session_id: str, ids: list[str]) -> list[str]:
+    """
+    FR-06: after a delete event hid ids (a reply group, or everything from an
+    edited message on), supersede with REMOVED_REASON every pending proposal
+    recorded from the first hidden event up to the next visible operator
+    message (or the end of the session): those recorded in the group or by
+    a tool call of a hidden message. Decided proposals are left as they are.
+    Returns the superseded proposal ids.
+    """
+    wanted = set(ids)
+    with store._lock:
+        events, _ = store.read_events(session_id)
+        positions = [i for i, e in enumerate(events) if e.get("id") in wanted]
+        if not positions:
+            return []
+        visible = {e.get("id") for e in sessions.visible_events(events)}
+        start, last = min(positions), max(positions)
+        end = next((i for i in range(last + 1, len(events))
+                    if _is_user(events[i]) and events[i].get("id") in visible), len(events))
+        decided = decisions(events)
+        out = []
+        for e in events[start:end]:
+            p = e.get("proposal") if e.get("type") == "proposal" else None
+            if isinstance(p, dict) and isinstance(p.get("id"), str) and p["id"] not in decided:
+                decide(store, session_id, p["id"], "superseded", reason=REMOVED_REASON)
+                out.append(p["id"])
+        return out

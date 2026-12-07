@@ -15,6 +15,8 @@ Routes:
     GET /api/events             Server-Sent Events (events.py)
     /api/chat/...               planner chat (change-e534ddb0; chat/, _add_chat_routes)
     /api/proposals/...          proposal decisions (change-22173e83; _add_chat_routes)
+    POST /api/docs/{uuid}/{kind}  direct edit of a document group (change-b93e1a9b;
+                                _add_chat_routes, matched before the docs plugin's routes)
     /api/<id>/...               plugin routes (plugins.py)
 
 Every request passes the security middleware (security.py, design §6.0).
@@ -63,7 +65,8 @@ if web is not None:
     import security  # noqa: E402
     from chat.runner import ChatService, RequestError  # noqa: E402  change-e534ddb0
     from providers import ConfigError  # noqa: E402  change-b6ea5352
-    from services.writer import WriteError  # noqa: E402  change-22173e83
+    from services import writer  # noqa: E402  change-b93e1a9b (FR-09)
+    from services.writer import EditError, WriteError  # noqa: E402  change-22173e83, change-b93e1a9b
 
 HOST = "127.0.0.1"  # CON-04, design §6.0: never 0.0.0.0
 DEFAULT_PORT = 8731
@@ -277,6 +280,18 @@ def _add_chat_routes(app: "web.Application", chat: "ChatService") -> None:
                                                  linked, view}; 422 {error, findings} on a linter ERROR
         POST /api/proposals/{id}/reject          {session, reason, model?, profile?} -> 202 {reply}
 
+    change-b93e1a9b (work item 2c2, design §5.2):
+
+        GET  /api/proposals?state=pending[&uuid=][&path=]
+                                                 {proposals} across all sessions, newest first (FR-02)
+        POST /api/proposals/{id}/edit            {session, fields?, groups?} -> {proposal, view} (FR-03)
+        POST /api/docs/{uuid}/{kind}             {path, group, value: <YAML text>} -> {path, warnings,
+                                                 status_reset, view}; 400 {error, field, problems},
+                                                 409 closed, 422 {error, findings} (FR-09)
+
+    The last is registered here, before the plugin sub-applications, so it
+    is matched before the docs plugin's GET routes under /api/docs/.
+
     Services run in threads or as tasks, so the poller is not blocked; the
     route handlers read the service from app[CHAT_KEY].
     """
@@ -301,6 +316,11 @@ def _add_chat_routes(app: "web.Application", chat: "ChatService") -> None:
             return _error(f"Configuration: {e}", 500)
         except WriteError as e:  # change-22173e83 (FR-06): every write of the accept is undone
             return web.json_response({"error": e.message, "findings": e.findings}, status=e.status)
+        except EditError as e:  # change-b93e1a9b (FR-09): refused before any write
+            body = {"error": e.message, "problems": e.problems}
+            if e.field:
+                body["field"] = e.field
+            return web.json_response(body, status=e.status)
 
     async def json_body(request: web.Request) -> dict:
         try:
@@ -428,6 +448,32 @@ def _add_chat_routes(app: "web.Application", chat: "ChatService") -> None:
             return web.json_response({"reply": reply}, status=202)
         return await guarded(go)
 
+    # --- change-b93e1a9b (FR-02, FR-03, FR-09) ---
+
+    async def list_proposals(request: web.Request) -> web.Response:
+        async def go():
+            return web.json_response(await asyncio.to_thread(service(request).list_proposals,
+                                                             dict(request.query)))
+        return await guarded(go)
+
+    async def edit_proposal(request: web.Request) -> web.Response:
+        async def go():
+            body = await json_body(request)
+            return web.json_response(await service(request).edit_proposal(request.match_info["id"], body))
+        return await guarded(go)
+
+    async def edit_document(request: web.Request) -> web.Response:
+        async def go():
+            body = await json_body(request)
+            chat_ = service(request)
+
+            def work() -> dict:
+                return writer.edit_direct(chat_.project_root, chat_.manifest(), request.match_info["uuid"],
+                                          request.match_info["kind"], body)
+
+            return web.json_response(await asyncio.to_thread(work))
+        return await guarded(go)
+
     async def context_use(request: web.Request) -> web.Response:
         async def go():
             session_id = request.query.get("session", "")
@@ -453,6 +499,9 @@ def _add_chat_routes(app: "web.Application", chat: "ChatService") -> None:
     app.router.add_post("/api/chat/sessions/{id}/regenerate", regenerate)
     app.router.add_post("/api/proposals/{id}/accept", accept_proposal)  # change-22173e83
     app.router.add_post("/api/proposals/{id}/reject", reject_proposal)
+    app.router.add_get("/api/proposals", list_proposals)  # change-b93e1a9b
+    app.router.add_post("/api/proposals/{id}/edit", edit_proposal)
+    app.router.add_post("/api/docs/{uuid:[0-9a-f]{8}}/{kind}", edit_document)
 
 
 # --- main (FR-02, FR-03, FR-08) ---

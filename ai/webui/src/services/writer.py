@@ -29,6 +29,20 @@ linter that cannot run or any failure undoes every write of the accept
 raises WriteError. Findings on other files are ignored. Nothing here
 approves; approvals.yaml is never written (CON-08). The GUI imports no
 engine code: the linter is run, never imported.
+
+change-b93e1a9b (work item 2c2):
+
+    FR-01    one process-wide lock (LOCK) is held from the validation of an
+             accept or a direct edit against the current workspace, through
+             the writes and the linter run, to the undo or the success. A
+             second accept or edit waits for it; it is never refused for it.
+             apply() takes the validation as a callable (validate) so it
+             runs inside the lock.
+    FR-09    edit_direct() writes an operator's direct edit of one group (or
+             the root fields) of an open document through the same path:
+             YAML parse (400), validation as a group revision (400 with
+             every problem), version_history entry 'Edited directly
+             (operator)', status reset, linter and undo (422).
 """
 
 from __future__ import annotations
@@ -40,8 +54,9 @@ import re
 import secrets
 import subprocess
 import sys
+import threading
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 import yaml
 
@@ -58,6 +73,8 @@ _SUMMARY = re.compile(r"^\s*\d+ error\(s\)\s+\d+ warning\(s\)")
 # FR-05 (amendment 1): kind created -> (other kind, keys set in its root's coupled_docs)
 RECIPROCAL = {"change": ("issue", ("change_ref", "change_iteration")),
               "result": ("test", ("result_ref",))}
+LOCK = threading.Lock()  # change-b93e1a9b (FR-01): every accept and direct edit of this process
+DIRECT_NOTE = "Edited directly (operator)"  # change-b93e1a9b (FR-09): its version_history entry
 
 
 class WriteError(Exception):
@@ -253,8 +270,12 @@ def _create(project_root: Path, manifest: Any, proposal: dict, pid: str, uuid: s
 
 
 def _revise(project_root: Path, manifest: Any, proposal: dict, pid: str,
-            today: datetime.date) -> tuple[str, str, dict | None]:
-    """(path, new content, status reset or None) of a group revision."""
+            today: datetime.date, note: str | None = None) -> tuple[str, str, dict | None]:
+    """
+    (path, new content, status reset or None) of a group revision; note is
+    the version_history entry (default 'Revised <group> (proposal <pid>)';
+    change-b93e1a9b, FR-09).
+    """
     kind = proposal["doc"]
     spec = manifest.documents[kind]
     target = proposals.active_document(project_root, manifest, kind, proposal["uuid"])
@@ -283,7 +304,7 @@ def _revise(project_root: Path, manifest: Any, proposal: dict, pid: str,
         history = data.get("version_history")
         if isinstance(history, list):
             history.append({"version": _next_version(history), "date": today.isoformat(),
-                            "changes": [f"Revised {name} (proposal {pid})"]})
+                            "changes": [note or f"Revised {name} (proposal {pid})"]})
 
     path = Path(project_root) / target["path"]
     text = _revise_text(path.read_text(encoding="utf-8"), change)
@@ -361,15 +382,30 @@ def _undo(project_root: Path, previous: list[tuple[str, bytes | None]]) -> None:
             pass  # best effort: the remaining writes are still undone
 
 
-def apply(project_root: str | Path, manifest: Any, proposal: dict, pid: str, *,
+def apply(project_root: str | Path, manifest: Any, proposal: dict | None, pid: str, *,
           today: datetime.date | None = None, python: str | None = None,
-          timeout: float = LINTER_TIMEOUT) -> dict[str, Any]:
+          timeout: float = LINTER_TIMEOUT, validate: Callable[[], dict] | None = None,
+          note: str | None = None) -> dict[str, Any]:
     """
     Write an accepted, validated proposal; returns {path, uuid, written,
     warnings, status_reset}. Raises WriteError (nothing left written).
+
+    change-b93e1a9b (FR-01): runs under LOCK. validate, when given, is
+    called inside the lock and returns the proposal to write (it raises to
+    refuse); proposal is then ignored. note: the version_history entry of
+    a group revision (FR-09).
     """
-    root = Path(project_root)
-    today = today or datetime.date.today()
+    with LOCK:
+        if validate is not None:
+            proposal = validate()
+        assert proposal is not None
+        return _apply_locked(Path(project_root), manifest, proposal, pid, today or datetime.date.today(),
+                             python, timeout, note)
+
+
+def _apply_locked(root: Path, manifest: Any, proposal: dict, pid: str, today: datetime.date,
+                  python: str | None, timeout: float, note: str | None) -> dict[str, Any]:
+    """apply() inside LOCK: plan, write, lint, undo on an ERROR or any failure."""
     reset = None
     planned: list[tuple[str, str]] = []
     if proposal["op"] == "create":
@@ -383,7 +419,7 @@ def apply(project_root: str | Path, manifest: Any, proposal: dict, pid: str, *,
             planned.append(other)
     else:
         uuid = proposal["uuid"]
-        rel, content, reset = _revise(root, manifest, proposal, pid, today)
+        rel, content, reset = _revise(root, manifest, proposal, pid, today, note)
         planned.append((rel, content))
 
     previous: list[tuple[str, bytes | None]] = []
@@ -404,3 +440,74 @@ def apply(project_root: str | Path, manifest: Any, proposal: dict, pid: str, *,
         raise
     return {"path": rel, "uuid": uuid, "written": written,
             "warnings": [ln for ln in mine if ln.startswith("WARN")], "status_reset": reset}
+
+
+# --- direct edit (change-b93e1a9b, FR-09) ---
+
+class EditError(Exception):
+    """A refused direct edit before any write: HTTP status, message, field and the problems."""
+
+    def __init__(self, status: int, message: str, field: str | None = None,
+                 problems: list[str] | None = None) -> None:
+        super().__init__(message)
+        self.status = status
+        self.message = message
+        self.field = field
+        self.problems = list(problems or [])
+
+
+def parse_value(text: Any) -> Any:
+    """The YAML text of an edited group as data; EditError 400 (field value) when it does not parse."""
+    if not isinstance(text, str):
+        raise EditError(400, "value: must be the group's YAML text", "value")
+    try:
+        return yaml.safe_load(text)
+    except Exception as e:  # noqa: BLE001 - any parse failure
+        first = (str(e).strip().splitlines() or [type(e).__name__])[0]
+        raise EditError(400, f"value: the YAML does not parse: {first}", "value") from None
+
+
+def edit_direct(project_root: str | Path, manifest: Any, uuid: str, kind: str, body: Any, *,
+                today: datetime.date | None = None, python: str | None = None,
+                timeout: float = LINTER_TIMEOUT) -> dict[str, Any]:
+    """
+    POST /api/docs/{uuid}/{kind} {path, group, value} (FR-09): the operator's
+    edit of one group (or 'fields', the root fields) of the open document
+    at path, written under LOCK as a group revision with the version entry
+    DIRECT_NOTE. Returns {path, warnings, status_reset, view}. Raises
+    EditError (400 body, value or problems; 404 unknown document; 409 closed
+    or not the work item's open document) or WriteError (422 linter ERROR,
+    every write undone).
+    """
+    if not isinstance(body, dict):
+        raise EditError(400, "the request body must be a JSON object")
+    path, group = body.get("path"), body.get("group")
+    if not isinstance(path, str) or not path:
+        raise EditError(400, "path: must be the document's path", "path")
+    if not isinstance(group, str) or not group:
+        raise EditError(400, f"group: must be a group name or '{proposals.ROOT_GROUP}'", "group")
+    if kind not in manifest.documents:
+        raise EditError(404, f"kind {kind}: not a document kind", "kind")
+    value = parse_value(body.get("value"))
+    root = Path(project_root)
+    args = {"op": "group", "doc": kind, "uuid": uuid, "groups": {group: value}, "summary": DIRECT_NOTE}
+
+    def validate() -> dict:
+        listed = documents.list_documents(root, manifest)
+        doc = next((d for d in listed if d["path"] == path), None)
+        if doc is None or doc["kind"] != kind or doc["uuid"] != uuid:
+            raise EditError(404, f"{path}: not a {kind} document of {uuid}", "path")
+        if doc["closed"] or proposals.is_closed(path):
+            raise EditError(409, f"{path} is closed: a closed document is read-only (P00.14)", "path")
+        active = proposals.active_document(root, manifest, kind, uuid)
+        if active is None or active["path"] != path:
+            raise EditError(409, f"{path} is not the open {kind} document of {uuid}", "path")
+        proposal, problems = proposals.validate(root, manifest, args)
+        if problems:
+            raise EditError(400, "Edit not valid: " + "; ".join(problems), "value", problems)
+        return proposal
+
+    result = apply(root, manifest, None, "", today=today, python=python, timeout=timeout,
+                   validate=validate, note=DIRECT_NOTE)
+    return {"path": result["path"], "warnings": result["warnings"], "status_reset": result["status_reset"],
+            "view": documents.view(root, manifest, result["path"])}

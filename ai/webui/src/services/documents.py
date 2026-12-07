@@ -7,6 +7,10 @@ documents: block, in <ai/workspace>/<folder>/ and <folder>/closed/, and gives
 a structured view of one listed document: the root's fields, with generated
 fields marked, and the other top-level keys as groups. Only listed documents
 are ever read for a view (no other path). Read-only; no model call (NFR-06).
+
+change-b93e1a9b (FR-10): a document without a yaml block is viewed with
+notice NO_BLOCK_NOTICE, error None and its text; a block that does not
+parse stays an error.
 """
 
 from __future__ import annotations
@@ -17,13 +21,12 @@ import re
 from pathlib import Path
 from typing import Any
 
-import yaml
-
 import docs
 from services import Cache
 
 WORKSPACE_REL = "ai/workspace"
 GENERATED_GROUPS = ("version_history", "metadata")
+NO_BLOCK_NOTICE = "No YAML block: shown as text."  # change-b93e1a9b (FR-10)
 
 _cache = Cache()
 
@@ -86,22 +89,12 @@ def list_documents(project_root: str | Path, manifest) -> list[dict[str, Any]]:
 
 
 def _parse(path: Path) -> tuple[dict[str, Any] | None, str | None]:
-    """(top-level mapping, None) or (None, first line of the problem)."""
+    """(top-level mapping, None) or (None, first line of the problem); the rules of docs.parse (change-b93e1a9b, FR-10)."""
     try:
         text = path.read_text(encoding="utf-8", errors="replace")
     except OSError as e:
         return None, f"cannot be read: {e.strerror or e}"
-    block = docs._first_yaml_text(text)
-    if block is None:
-        return None, "no yaml block"
-    try:
-        data = yaml.safe_load(block)
-    except Exception as e:  # noqa: BLE001 - any parse failure, RecursionError included
-        first = (str(e).strip().splitlines() or [type(e).__name__])[0]
-        return None, first
-    if not isinstance(data, dict):
-        return None, "the yaml block is not a mapping"
-    return data, None
+    return docs.parse(text)
 
 
 def view(project_root: str | Path, manifest, path: str,
@@ -109,8 +102,9 @@ def view(project_root: str | Path, manifest, path: str,
     """
     Structured view of a listed document, or None for any other path:
     {kind, uuid, path, closed, root, fields: [{name, value, generated}],
-    groups: [{name, value, known, generated}], error}. listed is a result of
-    list_documents (computed when None).
+    groups: [{name, value, known, generated}], error, notice, text}. listed
+    is a result of list_documents (computed when None). notice and text are
+    set for a document without a yaml block (change-b93e1a9b, FR-10), else None.
     """
     entries = list_documents(project_root, manifest) if listed is None else listed
     doc = next((d for d in entries if d["path"] == path), None)
@@ -118,6 +112,13 @@ def view(project_root: str | Path, manifest, path: str,
         return None
     spec = manifest.documents[doc["kind"]]
     data, error = _parse(Path(project_root) / doc["path"])
+    notice = text = None
+    if error == docs.NO_BLOCK:  # change-b93e1a9b (FR-10): shown as text, not as a parse error
+        notice, error = NO_BLOCK_NOTICE, None
+        try:
+            text = (Path(project_root) / doc["path"]).read_text(encoding="utf-8", errors="replace")
+        except OSError as e:
+            notice, error = None, f"cannot be read: {e.strerror or e}"
     fields: list[dict[str, Any]] = []
     groups: list[dict[str, Any]] = []
     if data is not None:
@@ -132,7 +133,8 @@ def view(project_root: str | Path, manifest, path: str,
                    "generated": k in GENERATED_GROUPS}
                   for k, v in data.items() if k != spec.root]
     return {"kind": doc["kind"], "uuid": doc["uuid"], "path": doc["path"], "closed": doc["closed"],
-            "root": spec.root, "fields": fields, "groups": groups, "error": error}
+            "root": spec.root, "fields": fields, "groups": groups, "error": error,
+            "notice": notice, "text": text}
 
 
 def _entry(project_root: str | Path, hub, manifest_fn) -> dict[str, Any]:

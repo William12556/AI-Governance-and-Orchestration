@@ -34,6 +34,13 @@ services/writer.py and appends the decision; reject() appends the decision
 and starts a reply with the rejection as the operator message (FR-08). The
 first accepted document of a new work item links the session to its uuid;
 a linked session is treated as the work item's session.
+
+change-b93e1a9b (work item 2c2): accept validates again inside the writer
+lock (FR-01); list_proposals() and edit_proposal() serve the proposal
+listing and the operator's edit (FR-02, FR-03); only a session of kind new
+is linked to a new work item (FR-04); delete, edit and regenerate supersede
+the pending proposals of the reply groups they remove (FR-06); regenerate
+records a model or profile that differs from the entry's (FR-07).
 """
 
 from __future__ import annotations
@@ -548,6 +555,17 @@ class ChatService:
             group = [e["id"] for e in events[users[-1] + 1:]]
             if group:
                 self.store.delete(session_id, group)
+                proposals.supersede_removed(self.store, session_id, group)  # change-b93e1a9b (FR-06)
+            # change-b93e1a9b (FR-07): the entry names what writes the new reply
+            entry = self.store.get(session_id) or {}
+            changes: dict[str, Any] = {}
+            ref = {"provider": provider_name, "model": model_name}
+            if entry.get("model") != ref:
+                changes["model"] = ref
+            if entry.get("profile") != chosen.name:
+                changes["profile"] = chosen.name
+            if changes:
+                self.store.update(session_id, changes)
 
         return await self._begin(session_id, model, profile, prepare)
 
@@ -635,7 +653,9 @@ class ChatService:
 
         def work() -> dict | None:
             events, index = self._find(session_id, event_id)
-            self.store.delete(session_id, self.reply_group(events, index))
+            group = self.reply_group(events, index)
+            self.store.delete(session_id, group)
+            proposals.supersede_removed(self.store, session_id, group)  # change-b93e1a9b (FR-06)
             return self.view(session_id)
 
         return await self._act(session_id, work)
@@ -653,7 +673,9 @@ class ChatService:
             events, index = self._find(session_id, event_id)
             if not _is_user(events[index]):
                 raise RequestError(400, f"event {event_id}: only an operator message can be edited", "event")
-            self.store.delete(session_id, [e["id"] for e in events[index:]])
+            removed = [e["id"] for e in events[index:]]
+            self.store.delete(session_id, removed)
+            proposals.supersede_removed(self.store, session_id, removed)  # change-b93e1a9b (FR-06)
             return {"content": events[index].get("content") or "", "view": self.view(session_id)}
 
         return await self._act(session_id, work)
@@ -697,32 +719,121 @@ class ChatService:
         accepted decision. 404 unknown proposal or session, 409 not pending or
         while a reply of the session runs, 422 invalid now (error lists the
         problems) or a linter ERROR (writer.WriteError with findings; nothing
-        stays written, the proposal stays pending). A proposal for a new work
-        item links the session to the chosen uuid. Returns {path, uuid,
-        warnings, status_reset, linked, view}.
+        stays written, the proposal stays pending). Returns {path, uuid,
+        warnings, status_reset, linked, linked_session, view}.
+
+        change-b93e1a9b: the second validation runs inside the writer lock
+        (FR-01), so a concurrent accept or direct edit in another session
+        waits. A proposal for a new work item links the session to the chosen
+        uuid only when the session's kind is new (FR-04); linked is that uuid
+        and linked_session the session, else both None.
         """
         proposal_id = self._proposal_id(proposal_id)
         session_id = self._session_of(body)
 
         def work() -> dict:
-            event = self._pending(session_id, proposal_id)
-            raw = event["proposal"]
+            self._pending(session_id, proposal_id)
             manifest = self.manifest()
-            proposal, problems = proposals.validate(self.project_root, manifest, {
-                key: raw.get(key) for key in ("op", "uuid", "doc", "fields", "groups", "summary")})
-            if problems:
-                raise RequestError(422, "Proposal no longer valid: " + "; ".join(problems))
-            result = writer.apply(self.project_root, manifest, proposal, proposal_id)
+            raw: dict = {}
+
+            def validate() -> dict:  # change-b93e1a9b (FR-01): inside writer.LOCK
+                raw.update(self._pending(session_id, proposal_id)["proposal"])
+                proposal, problems = proposals.validate(self.project_root, manifest, {
+                    key: raw.get(key) for key in ("op", "uuid", "doc", "fields", "groups", "summary")})
+                if problems:
+                    raise RequestError(422, "Proposal no longer valid: " + "; ".join(problems))
+                return proposal
+
+            result = writer.apply(self.project_root, manifest, None, proposal_id, validate=validate)
             proposals.decide(self.store, session_id, proposal_id, "accepted", path=result["path"],
                              warnings=result["warnings"])
             linked = None
             entry = self.store.get(session_id) or {}
-            if raw.get("uuid") is None and entry.get("kind") != "item" and not entry.get("uuid"):
+            if raw.get("uuid") is None and entry.get("kind") == "new" and not entry.get("uuid"):
                 self.store.update(session_id, {"uuid": result["uuid"]})
                 linked = result["uuid"]
             return {"path": result["path"], "uuid": result["uuid"], "warnings": result["warnings"],
                     "status_reset": result["status_reset"], "linked": linked,
+                    "linked_session": session_id if linked else None,
                     "view": self.view(session_id, fresh=True)}
+
+        return await self._act(session_id, work)
+
+    def list_proposals(self, query: Any) -> dict:
+        """
+        GET /api/proposals?state=pending[&uuid=][&path=] (change-b93e1a9b,
+        FR-02): {proposals} across all sessions, newest first. 400 for another
+        state or a malformed uuid. Blocking: run in a thread.
+        """
+        state_ = query.get("state", "pending")
+        if state_ != "pending":
+            raise RequestError(400, "state: only 'pending' is listed", "state")
+        uuid = query.get("uuid") or None
+        if uuid is not None and not proposals.UUID.match(uuid):
+            raise RequestError(400, "uuid: must be 8 lowercase hex characters", "uuid")
+        path = query.get("path") or None
+        return {"proposals": proposals.pending_all(self.store, self.project_root, self.manifest(),
+                                                   uuid=uuid, path=path)}
+
+    @staticmethod
+    def _from_yaml(body: dict) -> dict:
+        """fields and groups of an edit given as YAML texts, parsed (change-b93e1a9b, FR-03)."""
+        out = dict(body)
+
+        def parse(text: Any, where: str) -> Any:
+            try:
+                return writer.parse_value(text)
+            except writer.EditError as e:
+                raise RequestError(400, e.message.replace("value:", f"{where}:", 1), where) from None
+
+        if body.get("fields") is not None:
+            out["fields"] = parse(body["fields"], "fields")
+            if out["fields"] is None:
+                out["fields"] = {}
+        if body.get("groups") is not None:
+            if not isinstance(body["groups"], dict):
+                raise RequestError(400, "groups: must be an object of YAML texts", "groups")
+            out["groups"] = {str(k): parse(v, f"groups.{k}") for k, v in body["groups"].items()}
+        return out
+
+    async def edit_proposal(self, proposal_id: str, body: dict) -> dict:
+        """
+        POST /api/proposals/{id}/edit {session, fields?, groups?, format?}
+        (change-b93e1a9b, FR-03, FR-04-02): the pending proposal's fields and
+        groups are replaced by those given, validated (400 with every
+        problem) and recorded as a new proposal with origin operator and
+        summary 'Edited by the operator: <original summary>' that supersedes
+        the original. 404 unknown, 409 not pending or while a reply runs.
+        Returns {proposal, view}. With format 'yaml' (the Documents screen's
+        text areas), fields is a YAML text and each value of groups is a
+        YAML text, parsed here (400 naming the part that does not parse).
+        """
+        proposal_id = self._proposal_id(proposal_id)
+        session_id = self._session_of(body)
+        body = dict(body)
+        if body.get("format") not in (None, "yaml"):
+            raise RequestError(400, "format: must be 'yaml' or left out", "format")
+        if body.get("format") == "yaml":
+            body = self._from_yaml(body)
+        for key in ("fields", "groups"):
+            if key in body and body[key] is not None and not isinstance(body[key], dict):
+                raise RequestError(400, f"{key}: must be an object", key)
+
+        def work() -> dict:
+            raw = self._pending(session_id, proposal_id)["proposal"]
+            args = {key: raw.get(key) for key in ("op", "uuid", "doc", "fields", "groups")}
+            for key in ("fields", "groups"):
+                if body.get(key) is not None:
+                    args[key] = body[key]
+            args["summary"] = proposals.edited_summary(str(raw.get("summary") or ""))
+            proposal, problems = proposals.validate(self.project_root, self.manifest(), args)
+            if problems:
+                raise RequestError(400, "Edit not valid: " + "; ".join(problems), "groups")
+            pid = proposals.record(self.store, session_id, proposal, origin="operator",
+                                   supersedes=[proposal_id])
+            view = self.view(session_id)
+            found = proposals.find(view["events"], pid) if view else None
+            return {"proposal": found["proposal"] if found else None, "view": view}
 
         return await self._act(session_id, work)
 

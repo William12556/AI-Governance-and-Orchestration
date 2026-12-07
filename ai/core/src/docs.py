@@ -6,6 +6,10 @@ A governance document is a Markdown file whose metadata is a fenced code
 block with the info string yaml (the templates' layout). This module reads
 it for the web GUI. It never raises for a document it cannot read or parse.
 
+change-b93e1a9b (FR-10): parse(text) is the public form of the web GUI's
+document parse rules: (mapping, None) or (None, problem), the problem
+NO_BLOCK for a document without a yaml block.
+
 This module imports no other framework component (ai/core/README.md §2.0).
 """
 
@@ -17,6 +21,7 @@ from typing import Any
 import yaml
 
 _FENCE = "```"
+NO_BLOCK = "no yaml block"  # change-b93e1a9b (FR-10): the problem parse() gives for a missing block
 
 
 def _first_yaml_text(text: str) -> str | None:
@@ -36,6 +41,26 @@ def _first_yaml_text(text: str) -> str | None:
                 return "\n".join(body) + "\n"
         i += 1
     return None
+
+
+def parse(text: str) -> tuple[dict[str, Any] | None, str | None]:
+    """
+    (top-level mapping, None) of the first yaml block of text, or (None,
+    problem): NO_BLOCK without a block, the first line of the parse error,
+    or 'the yaml block is not a mapping' (change-b93e1a9b, FR-10). Never
+    raises for a parse failure (RecursionError included).
+    """
+    block = _first_yaml_text(text)
+    if block is None:
+        return None, NO_BLOCK
+    try:
+        data = yaml.safe_load(block)
+    except Exception as e:  # noqa: BLE001 - any parse failure, RecursionError included
+        first = (str(e).strip().splitlines() or [type(e).__name__])[0]
+        return None, first
+    if not isinstance(data, dict):
+        return None, "the yaml block is not a mapping"
+    return data, None
 
 
 def first_yaml_block(path: str | os.PathLike) -> dict[str, Any] | None:

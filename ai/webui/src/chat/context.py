@@ -38,10 +38,19 @@ decision is sent as one system line ('Proposal p-.. accepted: <path>' or
 'Proposal p-.. rejected: <reason>'); a superseded decision is not sent (it
 is written during a tool round, between a call and its result). A session
 linked to a work item gets that item's context block (runner.py).
+
+change-b93e1a9b (FR-05): a decision is no longer sent as a system message.
+The decision lines between two operator messages are put, one per line and
+in order, at the start of the next operator message's content, followed by
+a blank line. A decision after the last operator message goes to the start
+of that message only when its time is before the message's; otherwise it
+waits for the next operator message. A line the operator message already
+starts with (the rejection message of reject) is not repeated.
 """
 
 from __future__ import annotations
 
+import datetime
 import json
 import re
 from pathlib import Path
@@ -161,10 +170,10 @@ def context_block(project_root: str | Path, manifest: Any, item: dict | None) ->
 # --- history ---
 
 def to_openai(event: dict) -> dict | None:
-    """One session message event as an OpenAI chat message; None for other events."""
-    if event.get("type") == "decision":  # change-22173e83 (FR-03)
-        line = proposals.context_line(event)
-        return {"role": "system", "content": line} if line else None
+    """
+    One session message event as an OpenAI chat message; None for other
+    events, decisions included (change-b93e1a9b, FR-05: decision_prefixes).
+    """
     if event.get("type") != "message":
         return None
     role = event.get("role")
@@ -191,10 +200,47 @@ def first_sentence(text: str) -> str:
     return sentence[:SUMMARY_CHARS] + ("…" if len(sentence) > SUMMARY_CHARS else "")
 
 
+def _time(value: Any) -> datetime.datetime | None:
+    try:
+        stamp = datetime.datetime.fromisoformat(str(value))
+    except ValueError:
+        return None
+    return stamp if stamp.tzinfo is not None else stamp.astimezone()
+
+
+def decision_prefixes(events: list[dict]) -> dict[int, list[str]]:
+    """
+    index in events of an operator message -> the decision lines put at the
+    start of its content (change-b93e1a9b, FR-05). Lines between two
+    operator messages go to the second; lines after the last one go to it
+    only when their time is before its time. A line the message's content
+    already starts with is left out (reject's own message names its proposal).
+    """
+    out: dict[int, list[str]] = {}
+    waiting: list[tuple[str, dict]] = []
+    last_user: int | None = None
+    for i, e in enumerate(events):
+        if e.get("type") == "decision":
+            line = proposals.context_line(e)
+            if line:
+                waiting.append((line, e))
+        elif e.get("type") == "message" and e.get("role") == "user":
+            out[i] = [line for line, _ in waiting]
+            waiting = []
+            last_user = i
+    if waiting and last_user is not None:
+        when = _time(events[last_user].get("time"))
+        late = [line for line, d in waiting
+                if when is not None and (t := _time(d.get("time"))) is not None and t < when]
+        out[last_user] = out[last_user] + late
+    for i in out:
+        content = events[i].get("content") or ""
+        out[i] = [line for line in out[i] if not content.startswith(line)]
+    return {k: v for k, v in out.items() if v}
+
+
 def summary_line(event: dict) -> str:
     """'<role> <time>: <first sentence>' for one message event."""
-    if event.get("type") == "decision":  # change-22173e83
-        return f"system {event.get('time') or '?'}: {proposals.context_line(event) or ''}"
     role, stamp = event.get("role") or "?", event.get("time") or "?"
     text = first_sentence(event.get("content") or "")
     if not text and event.get("tool_calls"):
@@ -252,7 +298,15 @@ def build(system_prompt: str | None, block: str, events: list[dict], window: int
     if system_prompt:
         head.append({"role": "system", "content": system_prompt})
     head.append({"role": "system", "content": block})
-    history = _paired([(e, m) for e in events if (m := to_openai(e)) is not None])
+    prefixes = decision_prefixes(events)  # change-b93e1a9b (FR-05)
+
+    def message(i: int, e: dict) -> dict | None:
+        m = to_openai(e)
+        if m is not None and i in prefixes:
+            m = {**m, "content": "\n".join(prefixes[i]) + "\n\n" + (m.get("content") or "")}
+        return m
+
+    history = _paired([(e, m) for i, e in enumerate(events) if (m := message(i, e)) is not None])
     last_user = max((i for i, (e, _) in enumerate(history) if e.get("role") == "user"), default=-1)
 
     def assemble(cut: int) -> list[dict]:
