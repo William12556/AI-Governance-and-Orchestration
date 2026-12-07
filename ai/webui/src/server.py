@@ -263,6 +263,12 @@ def _add_chat_routes(app: "web.Application", chat: "ChatService") -> None:
         POST /api/chat/model/unload              {model}
         GET  /api/chat/tools?session=            tools offered, MCP notice, round limit
 
+    change-fba779c0 (work item 2b2b, message actions):
+
+        POST /api/chat/sessions/{id}/delete      {event} -> the new view
+        POST /api/chat/sessions/{id}/edit        {event} -> {content, view}
+        POST /api/chat/sessions/{id}/regenerate  {model?, profile?} -> 202 {reply}
+
     Services run in threads or as tasks, so the poller is not blocked; the
     route handlers read the service from app[CHAT_KEY].
     """
@@ -375,6 +381,28 @@ def _add_chat_routes(app: "web.Application", chat: "ChatService") -> None:
             return web.json_response(await service(request).tool_list(request.query.get("session", "")))
         return await guarded(go)
 
+    # --- change-fba779c0 (FR-03 to FR-05) ---
+
+    async def delete_event(request: web.Request) -> web.Response:
+        async def go():
+            body = await json_body(request)
+            return web.json_response(await service(request).delete_event(request.match_info["id"], body))
+        return await guarded(go)
+
+    async def edit_event(request: web.Request) -> web.Response:
+        async def go():
+            body = await json_body(request)
+            return web.json_response(await service(request).edit(request.match_info["id"], body))
+        return await guarded(go)
+
+    async def regenerate(request: web.Request) -> web.Response:
+        async def go():
+            body = await json_body(request)
+            reply = await service(request).regenerate(request.match_info["id"], body.get("model"),
+                                                      body.get("profile"))
+            return web.json_response({"reply": reply}, status=202)
+        return await guarded(go)
+
     async def context_use(request: web.Request) -> web.Response:
         async def go():
             session_id = request.query.get("session", "")
@@ -395,6 +423,9 @@ def _add_chat_routes(app: "web.Application", chat: "ChatService") -> None:
     app.router.add_post("/api/chat/model/load", model_action("load"))
     app.router.add_post("/api/chat/model/unload", model_action("unload"))
     app.router.add_get("/api/chat/tools", tool_list)
+    app.router.add_post("/api/chat/sessions/{id}/delete", delete_event)  # change-fba779c0
+    app.router.add_post("/api/chat/sessions/{id}/edit", edit_event)
+    app.router.add_post("/api/chat/sessions/{id}/regenerate", regenerate)
 
 
 # --- main (FR-02, FR-03, FR-08) ---

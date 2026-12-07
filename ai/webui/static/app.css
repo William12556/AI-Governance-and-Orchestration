@@ -150,3 +150,7 @@ aside.collapsed .chead .csettings{display:none}
 .cdl{display:grid;grid-template-columns:max-content 1fr;gap:4px 12px;margin:0 0 10px}
 .cdl dt{color:var(--muted);font-size:12px}.cdl dd{margin:0;overflow-wrap:anywhere}
 .cdbody table{margin:6px 0 10px}.cdbody td{vertical-align:top}
+/* Message actions (change-fba779c0, FR-07) */
+.mact{display:flex;gap:4px;margin-top:6px;flex-wrap:wrap}
+.mact button.b{background:transparent;color:inherit;border-color:transparent;opacity:.75}
+.mact button.b:hover,.mact button.b:focus-visible{border-color:currentColor;opacity:1}

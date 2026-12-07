@@ -22,6 +22,17 @@
   Parameters (FR-03); tokens/s is shown only for a message with text and at
   least MIN_RATE_TOKENS generated tokens (FR-10); initChat returns
   {openItem(uuid)}, which opens a work item's session (FR-08).
+
+  change-fba779c0 (work item 2b2b, FR-07): message actions. Each operator
+  message shows Edit and Delete; each reply group (the messages and error
+  notices after an operator message up to the next one) shows on its last
+  planner message, or else its last notice, Copy (text of that message),
+  Delete and, for the group after the last operator message, Regenerate;
+  without such a group the last operator message offers Regenerate. Delete
+  asks for confirmation; Edit puts the message text into the input, asking
+  first when the input holds text. No action is shown while a reply runs.
+  After an action the view, the session list and the context indicator are
+  refreshed.
   Copyright (c) 2026 William Watson. MIT License.
 */
 
@@ -31,6 +42,7 @@ const PREF_KEY = 'aigo.chat';
 const CUSTOM = 'Custom Parameters';   // change-b6ea5352 (FR-03)
 const MIN_RATE_TOKENS = 16;           // change-b6ea5352 (FR-10)
 const RESULT_CHARS = 2000;   // tool result shown in the browser; the model gets up to 20000
+const COPIED_MS = 1500;      // change-fba779c0 (FR-07): how long Copy reads 'Copied'
 
 /* ---------- small helpers ---------- */
 function el(tag, className, text) {
@@ -352,12 +364,93 @@ export function initChat(api) {
     return { d, pre };
   }
 
-  function renderEvents(events) {
+  /* change-fba779c0 (FR-07): message actions */
+  function isUser(e) { return e.type === 'message' && e.role === 'user'; }
+
+  async function act(what, fn) {
+    composerErr.textContent = '';
+    try {
+      await fn();
+    } catch (err) {
+      showComposerError(`${what}: ${err.message}`);
+      await loadSession();
+    }
+    loadList();
+    refreshContext();
+  }
+
+  function showView(v) {
+    if (v && v.session && v.session.id === state.current) { state.view = v; renderView(); }
+  }
+
+  function deleteAction(e, user) {
+    return button('Delete', 'b sm', () => {
+      const what = user ? 'this message and its reply' : 'this reply';
+      if (!window.confirm(`Delete ${what}?`)) return;
+      act('Delete', async () => {
+        showView(await post(`/api/chat/sessions/${encodeURIComponent(state.current)}/delete`, { event: e.id }));
+      });
+    });
+  }
+
+  function editAction(e) {
+    return button('Edit', 'b sm', () => {
+      if (input.value.trim() && input.value !== e.content
+          && !window.confirm('Replace the text in the input with this message?')) return;
+      act('Edit', async () => {
+        const out = await post(`/api/chat/sessions/${encodeURIComponent(state.current)}/edit`, { event: e.id });
+        input.value = out.content;
+        showView(out.view);
+        input.focus();
+      });
+    });
+  }
+
+  function copyAction(text) {
+    const b = button('Copy', 'b sm', async () => {
+      try {
+        await navigator.clipboard.writeText(text);
+        b.textContent = 'Copied';
+        setTimeout(() => { b.textContent = 'Copy'; }, COPIED_MS);
+      } catch (err) {
+        showComposerError(`Copy: ${err.message}`);
+      }
+    });
+    return b;
+  }
+
+  function regenerateAction() {
+    return button('Regenerate', 'b sm', () => {
+      const body = {};
+      if (modelKey()) body.model = modelKey();
+      if (profileSel.value) body.profile = profileSel.value;
+      act('Regenerate', async () => {
+        await post(`/api/chat/sessions/${encodeURIComponent(state.current)}/regenerate`, body);
+        await loadSession();
+      });
+    });
+  }
+
+  function actionRow(...buttons) {
+    const row = el('div', 'mact');
+    row.append(...buttons);
+    return row;
+  }
+
+  function renderEvents(events, running) {
     const results = new Map();
     for (const e of events) if (e.type === 'message' && e.role === 'tool') results.set(e.tool_call_id, e.content || '');
     const nodes = [];
+    // change-fba779c0 (FR-07): reply groups of the shown events
+    const shown = [];     // {e, node}
     for (const e of events) {
-      if (e.type === 'error') { nodes.push(el('div', 'alert notice small', e.text)); continue; }
+      if (e.type === 'error') {
+        const n = el('div', 'alert notice small');
+        n.append(el('div', '', e.text));
+        nodes.push(n);
+        shown.push({ e, node: n });
+        continue;
+      }
       if (e.type !== 'message' || e.role === 'tool') continue;
       const box = el('div', e.role === 'user' ? 'msg user' : 'msg');
       if (e.reasoning) box.append(thinkElement(e.reasoning).d);
@@ -366,6 +459,30 @@ export function initChat(api) {
       const s = statsLine(e.stats, Boolean(e.content && e.content.trim()));
       if (s) box.append(s);
       nodes.push(box);
+      shown.push({ e, node: box });
+    }
+    if (!running) {
+      const lastUser = shown.map(x => isUser(x.e)).lastIndexOf(true);
+      let group = [];
+      const closeGroup = last => {
+        if (!group.length) return;
+        const target = [...group].reverse().find(x => x.e.type === 'message') || group[group.length - 1];
+        const buttons = [];
+        if (target.e.type === 'message' && target.e.content) buttons.push(copyAction(target.e.content));
+        buttons.push(deleteAction(target.e, false));
+        if (last) buttons.push(regenerateAction());
+        target.node.append(actionRow(...buttons));
+        group = [];
+      };
+      shown.forEach((x, i) => {
+        if (isUser(x.e)) {
+          closeGroup(false);
+          const buttons = [editAction(x.e), deleteAction(x.e, true)];
+          if (i === lastUser && i === shown.length - 1) buttons.push(regenerateAction());
+          x.node.append(actionRow(...buttons));
+        } else group.push(x);
+      });
+      closeGroup(lastUser >= 0);
     }
     if (!nodes.length) nodes.push(el('p', 'muted small', 'No messages yet. The planner’s tools are read-only.'));
     msgs.replaceChildren(...nodes);
@@ -419,7 +536,7 @@ export function initChat(api) {
       const na = v.status.next_action || {};
       status.textContent = `· stage ${v.status.current_stage || 'complete'} · next: ${na.who ? na.who + ': ' : ''}${na.what || ''}`;
     } else status.textContent = '';
-    renderEvents(v.events);
+    renderEvents(v.events, Boolean(v.reply));
     // a reply still running: keep the element the deltas already fill, else start one
     if (v.reply && state.pending && state.pending.reply === v.reply) msgs.append(state.pending.box);
     else if (v.reply) { state.pending = null; pendingFor(v.reply); }

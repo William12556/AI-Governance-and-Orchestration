@@ -26,6 +26,25 @@ message is stored, the first non-empty line of that message (FR-09).
 Reading skips a line that is not valid JSON (a truncated last line after a
 crash) and reports it once in the session's warnings. An index that is
 missing or invalid is rebuilt from the session files.
+
+change-fba779c0 (work item 2b2b, design §8.2 and §9.1 v1.7):
+
+    ids          a new message or error event gets id 'e-<8 hex>' when
+                 appended; an event read without an id (written before this
+                 change) takes 'l<n>', n its line number in the file
+                 (1-based, every line counted); a repeated id also takes
+                 'l<n>', so ids are unique in a session
+    {type: delete, ids: [<id>, ...], time}
+                 hides the named events; visible() leaves out delete and
+                 settings events and the hidden events; the entry's message
+                 count is that of the visible events
+    {type: settings, <key>: <value>, time}
+                 custom, max_rounds (update()), profile (replace_profile())
+                 and title (the first user message of a new session); null
+                 means removed. rebuild_index applies them in file order.
+
+Settings events do not change last use; delete events do. No session file
+is rewritten, truncated or renamed (NFR-05).
 """
 
 from __future__ import annotations
@@ -48,6 +67,9 @@ UUID_PATTERN = re.compile(r"^[0-9a-f]{8}$")
 TITLES = {"project": "Project", "new": "New session"}
 COUNTED_ROLES = ("user", "assistant")
 TITLE_CHARS = 60  # change-b6ea5352 (FR-09)
+EVENT_ID_TYPES = ("message", "error")      # change-fba779c0 (FR-01): events that get an id
+HIDDEN_TYPES = ("delete", "settings")      # change-fba779c0 (FR-02): never shown or sent
+SETTING_KEYS = ("custom", "max_rounds")    # change-fba779c0 (FR-06): recorded by update()
 
 
 def new_title() -> str:
@@ -88,6 +110,37 @@ def _counts(event: dict) -> bool:
     return event.get("type") == "message" and event.get("role") in COUNTED_ROLES
 
 
+def new_event_id() -> str:
+    """'e-<8 hex>' for a new message or error event (change-fba779c0, FR-01)."""
+    return f"e-{secrets.token_hex(4)}"
+
+
+def visible_events(events: list[dict]) -> list[dict]:
+    """
+    events without delete and settings events and without the events a
+    delete event names (change-fba779c0, FR-02). events carry their ids
+    (read_events).
+    """
+    hidden: set[str] = set()
+    for e in events:
+        if e.get("type") == "delete" and isinstance(e.get("ids"), list):
+            hidden.update(i for i in e["ids"] if isinstance(i, str))
+    return [e for e in events if e.get("type") not in HIDDEN_TYPES and e.get("id") not in hidden]
+
+
+def message_count(events: list[dict]) -> int:
+    """The user and assistant messages among the visible events (change-fba779c0, FR-02)."""
+    return sum(1 for e in visible_events(events) if _counts(e))
+
+
+def _title_from_created(created: str | None) -> str:
+    """'New session <YYYY-MM-DD HH:MM>' of a created time (change-fba779c0, FR-06)."""
+    try:
+        return f"{TITLES['new']} {datetime.datetime.fromisoformat(created or ''):%Y-%m-%d %H:%M}"
+    except ValueError:
+        return TITLES["new"]
+
+
 class SessionStore:
     """The sessions of one project. Thread-safe: services run in threads."""
 
@@ -104,10 +157,15 @@ class SessionStore:
         return self.folder / f"{session_id}.jsonl"
 
     def read_events(self, session_id: str) -> tuple[list[dict], list[str]]:
-        """(events in file order, warnings). A line that does not parse is skipped once."""
+        """
+        (events in file order, warnings). A line that does not parse is skipped
+        once. Every event has an id: its own, or 'l<line number>' when it has
+        none or repeats an earlier one (change-fba779c0, FR-01).
+        """
         path = self.path(session_id)
         events: list[dict] = []
         warnings: list[str] = []
+        seen: set[str] = set()
         try:
             raw = path.read_bytes()
         except FileNotFoundError:
@@ -122,6 +180,10 @@ class SessionStore:
                                 f"(an interrupted write)")
                 continue
             if isinstance(event, dict):
+                eid = event.get("id")
+                if not isinstance(eid, str) or not eid or eid in seen:
+                    event["id"] = eid = f"l{number}"
+                seen.add(eid)
                 events.append(event)
             else:
                 warnings.append(f"{path.name}: line {number} is not an event and was skipped")
@@ -157,6 +219,11 @@ class SessionStore:
                 return None
         return entries
 
+    def visible(self, session_id: str) -> tuple[list[dict], list[str]]:
+        """(visible events with their ids, warnings) (change-fba779c0, FR-02)."""
+        events, warnings = self.read_events(session_id)
+        return visible_events(events), warnings
+
     def _write_index(self, entries: list[dict]) -> None:
         self.folder.mkdir(parents=True, exist_ok=True)
         write_atomic(self.folder / INDEX,
@@ -180,18 +247,44 @@ class SessionStore:
         kind = kind_of(session_id)
         uuid = session_id[len("item-"):] if kind == "item" else None
         times = [e["time"] for e in events if isinstance(e.get("time"), str)]
+        # change-fba779c0 (FR-06): settings events do not count as use
+        used = [e["time"] for e in events
+                if isinstance(e.get("time"), str) and e.get("type") != "settings"]
         if times:
-            created, last_use = times[0], times[-1]
+            created = times[0]
+            last_use = used[-1] if used else created
         else:
             stamp = datetime.datetime.fromtimestamp(path.stat().st_mtime).astimezone()
             created = last_use = stamp.isoformat(timespec="seconds")
-        messages = [e for e in events if e.get("type") == "message"]
-        last = messages[-1] if messages else {}
-        return {"id": session_id, "kind": kind, "uuid": uuid,
-                "title": uuid if kind == "item" else TITLES.get(kind, session_id),
-                "profile": last.get("profile"), "model": last.get("model"),
-                "created": created, "last_use": last_use,
-                "messages": sum(1 for e in events if _counts(e))}
+        # change-fba779c0 (FR-06): user messages and settings events, in file order
+        state: dict = {"profile": None, "model": None}
+        title = None
+        for e in events:
+            if e.get("type") == "message" and e.get("role") == "user":
+                for key in ("model", "profile"):
+                    if e.get(key) is not None:
+                        state[key] = e[key]
+            elif e.get("type") == "settings":
+                for key, value in e.items():
+                    if key in ("type", "time", "id"):
+                        continue
+                    if key == "title":
+                        title = value if isinstance(value, str) and value else title
+                    elif value is None:
+                        state.pop(key, None)
+                    else:
+                        state[key] = value
+        if kind == "item":
+            title = uuid
+        elif kind == "new":
+            title = title or _title_from_created(created)
+        else:
+            title = TITLES.get(kind, session_id)
+        entry = {"id": session_id, "kind": kind, "uuid": uuid, "title": title,
+                 "profile": state.pop("profile", None), "model": state.pop("model", None),
+                 "created": created, "last_use": last_use, "messages": message_count(events)}
+        entry.update(state)
+        return entry
 
     def entries(self) -> list[dict]:
         """The index entries; the index is rebuilt when missing or invalid."""
@@ -247,10 +340,17 @@ class SessionStore:
             return entry, True
 
     def append(self, session_id: str, event: dict) -> dict:
-        """Append one event (time added when absent); update the index entry. Returns the event."""
+        """
+        Append one event (time added when absent); update the index entry.
+        Returns the event. A message or error event gets an id; the title a
+        new session takes from its first user message is recorded in a
+        settings event (change-fba779c0, FR-01, FR-06).
+        """
         with self._lock:
             event = dict(event)
             event.setdefault("time", now_iso())
+            if event.get("type") in EVENT_ID_TYPES and not event.get("id"):
+                event["id"] = new_event_id()
             entry = self.get(session_id)
             if entry is None:
                 entry, _ = self.create(session_id)
@@ -260,7 +360,10 @@ class SessionStore:
             # change-b6ea5352 (FR-09): the first user message titles a new session
             if (entry.get("kind") == "new" and event.get("type") == "message" and event.get("role") == "user"
                     and not int(entry.get("messages") or 0)):
-                entry["title"] = title_from_message(event.get("content") or "") or entry.get("title")
+                title = title_from_message(event.get("content") or "")
+                if title:
+                    entry["title"] = title
+                    self._append_line(session_id, {"type": "settings", "title": title, "time": event["time"]})
             if _counts(event):
                 entry["messages"] = int(entry.get("messages") or 0) + 1
             if event.get("type") == "message" and event.get("role") == "user":
@@ -271,16 +374,39 @@ class SessionStore:
             self._put(entry)
             return event
 
-    def update(self, session_id: str, changes: dict) -> dict:
+    def delete(self, session_id: str, ids: list[str]) -> dict:
         """
-        Store changes in an existing entry (index.json through write_atomic) and
-        return it (change-b6ea5352, FR-03). A key whose value is None is removed.
-        Raises KeyError for an unknown session.
+        Append {type: delete, ids, time} and recompute the entry's message
+        count from the visible events (change-fba779c0, FR-02). The deleted
+        events stay in the file. Returns the entry. Raises KeyError for an
+        unknown session.
         """
         with self._lock:
             entry = self.get(session_id)
             if entry is None:
                 raise KeyError(session_id)
+            event = {"type": "delete", "ids": list(ids), "time": now_iso()}
+            self._append_line(session_id, event)
+            events, _ = self.read_events(session_id)
+            entry = {**entry, "last_use": event["time"], "messages": message_count(events)}
+            self._put(entry)
+            return entry
+
+    def update(self, session_id: str, changes: dict) -> dict:
+        """
+        Store changes in an existing entry (index.json through write_atomic) and
+        return it (change-b6ea5352, FR-03). A key whose value is None is removed.
+        Raises KeyError for an unknown session. A change of custom or
+        max_rounds is first recorded in a settings event (change-fba779c0, FR-06).
+        """
+        with self._lock:
+            entry = self.get(session_id)
+            if entry is None:
+                raise KeyError(session_id)
+            recorded = {key: value for key, value in changes.items()
+                        if key in SETTING_KEYS and entry.get(key) != value}
+            if recorded:
+                self._append_line(session_id, {"type": "settings", **recorded, "time": now_iso()})
             entry = dict(entry)
             for key, value in changes.items():
                 if value is None:
@@ -293,7 +419,8 @@ class SessionStore:
     def replace_profile(self, old: str, new: str) -> int:
         """
         Set profile new in every entry whose profile is old; returns the count
-        (change-b6ea5352, FR-01: rename and delete of a project profile).
+        (change-b6ea5352, FR-01: rename and delete of a project profile). Each
+        change is recorded in a settings event (change-fba779c0, FR-06).
         """
         with self._lock:
             entries = self.entries()
@@ -301,6 +428,8 @@ class SessionStore:
             out = []
             for e in entries:
                 if e.get("profile") == old:
+                    # change-fba779c0 (FR-06): recorded in the session file
+                    self._append_line(e["id"], {"type": "settings", "profile": new, "time": now_iso()})
                     e = {**e, "profile": new}
                     changed += 1
                 out.append(e)

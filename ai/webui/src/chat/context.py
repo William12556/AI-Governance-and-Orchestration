@@ -24,6 +24,10 @@ and its result) is given a placeholder result, MISSING_RESULT, in the
 request only; the session file is not changed (change-6f872f37,
 audit-e534ddb0 O-03).
 
+change-fba779c0 (FR-02): build() is given the visible events only. A tool
+result whose call is not directly before it (its assistant message deleted)
+is left out of the request, so no tool result is sent without its call.
+
 change-b6ea5352 (FR-11): the offered tool schemas count in the estimate
 (json.dumps of the schemas, characters / 4, rounded up); (FR-04)
 context_window_source names the branch the window came from.
@@ -192,14 +196,18 @@ def _paired(history: list[tuple[dict, dict]]) -> list[tuple[dict, dict]]:
     message for each of its tool calls that has no role tool message among
     the messages directly following it (change-6f872f37, audit-e534ddb0 O-03).
     The placeholder event has role tool, so the reduction loop replaces it
-    with its call like a stored result.
+    with its call like a stored result. A role tool message that does not
+    follow an assistant message with tool calls is left out (change-fba779c0,
+    FR-02: its call was deleted).
     """
     out: list[tuple[dict, dict]] = []
     i = 0
     while i < len(history):
         event, message = history[i]
-        out.append((event, message))
         i += 1
+        if message.get("role") == "tool":
+            continue  # change-fba779c0: a result without its call
+        out.append((event, message))
         calls = message.get("tool_calls") if message.get("role") == "assistant" else None
         if not calls:
             continue

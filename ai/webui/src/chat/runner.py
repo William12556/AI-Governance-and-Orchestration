@@ -21,6 +21,11 @@ change-b6ea5352 (work item 2b2a): project profiles and their changes
 round limit per session (FR-03), model information (FR-04), oMLX load and
 unload (FR-05), the tool list (FR-06) and the tool schemas in the estimate
 (FR-11). Every blocking call runs in a worker thread.
+
+change-fba779c0 (work item 2b2b): the view and the request use the visible
+events only (FR-02); delete_event, edit and regenerate (FR-03 to FR-05)
+append delete events; regenerate starts a reply without a new user message.
+No action runs while a reply of the session runs (409).
 """
 
 from __future__ import annotations
@@ -61,6 +66,11 @@ def _now() -> str:
     return sessions.now_iso()
 
 
+def _is_user(event: dict) -> bool:
+    """An operator message (change-fba779c0)."""
+    return event.get("type") == "message" and event.get("role") == "user"
+
+
 class ChatService:
     """The planner chat of one project."""
 
@@ -77,6 +87,7 @@ class ChatService:
         self._tasks: set[asyncio.Task] = set()
         self._windows: dict[tuple[str, str], tuple[float, int]] = {}
         self._offered: list[dict] | None = None  # change-b6ea5352: schemas of the last ToolSet built
+        self._acting: set[str] = set()  # change-fba779c0: sessions with a delete or edit in progress
 
     # --- project data ---
 
@@ -204,7 +215,7 @@ class ChatService:
         entry = self.entry(session_id)
         if entry is None:
             return None
-        events, warnings = self.store.read_events(session_id)
+        events, warnings = self.store.visible(session_id)  # change-fba779c0 (FR-02)
         status = None
         if entry["kind"] == "item":
             found = self.item_status(entry["uuid"])
@@ -283,7 +294,7 @@ class ChatService:
         item = None
         if entry["kind"] == "item":
             item = context.item_status(self.project_root, manifest, entry["uuid"], self.hub)
-        events, _ = self.store.read_events(session_id)
+        events, _ = self.store.visible(session_id)  # change-fba779c0 (FR-02)
         block = context.context_block(self.project_root, manifest, item)
         if tool_schemas is None and gui_default:
             tool_schemas = tools.ToolSet(self.project_root, manifest, None, self.hub).offered
@@ -341,8 +352,7 @@ class ChatService:
         entry = await asyncio.to_thread(self.entry, session_id)
         if entry is None:
             raise RequestError(404, f"session {session_id}: not found")
-        if session_id in self.running:
-            raise RequestError(409, f"session {session_id}: a reply is running")
+        self._check_idle(session_id)
         changes = self._validate_settings(body)
 
         def store() -> dict:
@@ -471,29 +481,71 @@ class ChatService:
 
     # --- replies ---
 
+    def _check_idle(self, session_id: str) -> None:
+        """RequestError 409 while a reply or a message action of the session runs (change-fba779c0)."""
+        if session_id in self.running or session_id in self._acting:
+            raise RequestError(409, f"session {session_id}: a reply is running")
+
+    @staticmethod
+    def _check_choice(model: Any, profile: Any) -> None:
+        if model is not None and not isinstance(model, str):
+            raise RequestError(400, "model: must be '<provider>/<model>'", "model")
+        if profile is not None and not isinstance(profile, str):
+            raise RequestError(400, "profile: must be a profile name", "profile")
+
     async def start(self, session_id: str, content: Any, model: str | None = None,
                     profile: str | None = None) -> str:
         """Validate, append the user message and start the reply. Returns the reply id."""
         if not isinstance(content, str) or not content.strip():
             raise RequestError(400, "content: must be a non-empty string", "content")
-        if model is not None and not isinstance(model, str):
-            raise RequestError(400, "model: must be '<provider>/<model>'", "model")
-        if profile is not None and not isinstance(profile, str):
-            raise RequestError(400, "profile: must be a profile name", "profile")
+        self._check_choice(model, profile)
+
+        def prepare(provider_name: str, model_name: str, chosen: profiles.Profile) -> None:
+            self.store.append(session_id, {
+                "type": "message", "role": "user", "content": content,
+                "model": {"provider": provider_name, "model": model_name},
+                "profile": chosen.name, "time": _now()})
+
+        return await self._begin(session_id, model, profile, prepare)
+
+    async def regenerate(self, session_id: str, model: Any = None, profile: Any = None) -> str:
+        """
+        POST /api/chat/sessions/{id}/regenerate {model?, profile?}
+        (change-fba779c0, FR-05): delete the reply group after the last
+        visible user message and start a new reply on the visible history,
+        without a new user message. 400 without a user message, 404 unknown
+        session, 409 while a reply runs. Returns the reply id.
+        """
+        self._check_choice(model, profile)
+
+        def prepare(provider_name: str, model_name: str, chosen: profiles.Profile) -> None:
+            events = self._actionable(session_id)
+            users = [i for i, e in enumerate(events) if _is_user(e)]
+            if not users:
+                raise RequestError(400, "regenerate: the session has no operator message")
+            group = [e["id"] for e in events[users[-1] + 1:]]
+            if group:
+                self.store.delete(session_id, group)
+
+        return await self._begin(session_id, model, profile, prepare)
+
+    async def _begin(self, session_id: str, model: str | None, profile: str | None,
+                     prepare: Callable[[str, str, profiles.Profile], None]) -> str:
+        """
+        The reply part of start and regenerate (change-fba779c0, FR-05):
+        404 unknown session, 409 while a reply runs; choose profile and model,
+        run prepare in a thread, then start the reply task. Returns the reply id.
+        """
         entry = self.entry(session_id)
         if entry is None:
             raise RequestError(404, f"session {session_id}: not found")
-        if session_id in self.running:
-            raise RequestError(409, f"session {session_id}: a reply is running")
+        self._check_idle(session_id)
         reply = secrets.token_hex(4)
         self.running[session_id] = reply  # before any await: one reply per session
         try:
             chosen = self._profile(profile, entry)
             provider_name, model_name = await self._model(model, entry)
-            await asyncio.to_thread(self.store.append, session_id, {
-                "type": "message", "role": "user", "content": content,
-                "model": {"provider": provider_name, "model": model_name},
-                "profile": chosen.name, "time": _now()})
+            await asyncio.to_thread(prepare, provider_name, model_name, chosen)
         except BaseException:
             self.running.pop(session_id, None)
             raise
@@ -501,6 +553,88 @@ class ChatService:
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
         return reply
+
+    # --- message actions (change-fba779c0, FR-03, FR-04) ---
+
+    def _actionable(self, session_id: str) -> list[dict]:
+        """The visible message and error events of a session, in file order."""
+        events, _ = self.store.visible(session_id)
+        return [e for e in events if e.get("type") in sessions.EVENT_ID_TYPES]
+
+    @staticmethod
+    def _event_id(body: dict) -> str:
+        value = body.get("event")
+        if not isinstance(value, str) or not value:
+            raise RequestError(400, "event: must be an event id", "event")
+        return value
+
+    def _find(self, session_id: str, event_id: str) -> tuple[list[dict], int]:
+        """(actionable events, index of event_id); RequestError 404 for an unknown or hidden id."""
+        events = self._actionable(session_id)
+        for i, e in enumerate(events):
+            if e.get("id") == event_id:
+                return events, i
+        raise RequestError(404, f"event {event_id}: not found", "event")
+
+    @staticmethod
+    def reply_group(events: list[dict], index: int) -> list[str]:
+        """
+        The ids deleted with events[index] (change-fba779c0, FR-03): a user
+        message and the events after it up to the next user message; for any
+        other event, the events from after the preceding user message (or the
+        session start) up to the next user message.
+        """
+        if _is_user(events[index]):
+            start = index
+        else:
+            start = next((i + 1 for i in range(index - 1, -1, -1) if _is_user(events[i])), 0)
+        end = next((i for i in range(index + 1, len(events)) if _is_user(events[i])), len(events))
+        return [e["id"] for e in events[start:end]]
+
+    async def _act(self, session_id: str, work: Callable[[], Any]) -> Any:
+        """Run work in a thread for a known, idle session; no reply starts meanwhile."""
+        entry = await asyncio.to_thread(self.entry, session_id)
+        if entry is None or entry.get("created") is None:
+            raise RequestError(404, f"session {session_id}: not found")
+        self._check_idle(session_id)
+        self._acting.add(session_id)
+        try:
+            return await asyncio.to_thread(work)
+        finally:
+            self._acting.discard(session_id)
+
+    async def delete_event(self, session_id: str, body: dict) -> dict:
+        """
+        POST /api/chat/sessions/{id}/delete {event} (change-fba779c0, FR-03):
+        delete the event's reply group, with the user message when the event
+        is one. 404 unknown or hidden id, 409 while a reply runs. Returns the view.
+        """
+        event_id = self._event_id(body)
+
+        def work() -> dict | None:
+            events, index = self._find(session_id, event_id)
+            self.store.delete(session_id, self.reply_group(events, index))
+            return self.view(session_id)
+
+        return await self._act(session_id, work)
+
+    async def edit(self, session_id: str, body: dict) -> dict:
+        """
+        POST /api/chat/sessions/{id}/edit {event} (change-fba779c0, FR-04): the
+        event must be a visible user message (400 otherwise); it and every
+        later visible message and error event are deleted. Returns
+        {content, view}.
+        """
+        event_id = self._event_id(body)
+
+        def work() -> dict:
+            events, index = self._find(session_id, event_id)
+            if not _is_user(events[index]):
+                raise RequestError(400, f"event {event_id}: only an operator message can be edited", "event")
+            self.store.delete(session_id, [e["id"] for e in events[index:]])
+            return {"content": events[index].get("content") or "", "view": self.view(session_id)}
+
+        return await self._act(session_id, work)
 
     async def _append(self, session_id: str, event: dict) -> None:
         await asyncio.to_thread(self.store.append, session_id, event)
