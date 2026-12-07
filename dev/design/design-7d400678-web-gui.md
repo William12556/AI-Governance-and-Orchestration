@@ -3,7 +3,7 @@
 Created: 2026 November 30
 
 **UUID:** `7d400678`
-**Status:** Approved 2026-11-30 (v1.0); amended 2026-12-03 (v1.1 to v1.3) and 2026-12-04 (v1.4 to v1.6) and 2026-12-07 (v1.7).
+**Status:** Approved 2026-11-30 (v1.0); amended 2026-12-03 (v1.1 to v1.3) and 2026-12-04 (v1.4 to v1.6) and 2026-12-07 (v1.7 and v1.8).
 **Requirements:** `dev/requirements/requirements-7d400678-web-gui.md` v1.0 (approved 2026-11-30)
 **Prototype:** `dev/mockups/webui-prototype.html`
 
@@ -194,7 +194,7 @@ Each service is a Python module in `ai/webui/src/services/`, used by one or more
 ### 7.3 Proposals
 
 - A proposal is created by a planner tool call (§8.4) and stored as an event in the session file (§9.1).
-- Accept: apply to the document (§7.2), record the git change, reset the stage's approval if the document's content changed (FR-04-05), append an `accepted` event. For a new work item, the first accepted document creates the UUID: the service chooses an unused 8-character UUID (checked against `ai/workspace/`), renames the session to it and links the task-register row (FR-06-01, FR-10-06).
+- Accept: apply to the document (§7.2), leave the changed file for the Git screen of increment 3 (v1.8), reset the stage's approval if the document's content changed (FR-04-05), append an `accepted` event. For a new work item, the first accepted document creates the UUID: the service chooses an unused 8-character UUID (checked against `ai/workspace/`), links a new session to it with a `settings` event (v1.8: sessions are never renamed, NFR-05; the project session and item sessions are not linked) and, from increment 4, links the task-register row (FR-06-01, FR-10-06). All accepts and direct edits run under one writer lock (v1.8).
 - Reject: append a `rejected` event with the reason and return the reason to the planner as the next user message (FR-04-02).
 
 ### 7.4 Approvals
@@ -269,7 +269,7 @@ Each request to the model is assembled as:
 2. A context block built without a model call: governance model and version, `ai/context.md`, the work item's stage report and next action (for a work-item session), and the open document if any.
 3. The session's messages. When the estimated size reaches the context window limit, the oldest messages are replaced by one summary line each (role, time, first sentence); proposals and decisions are never dropped.
 
-Message actions (v1.7, FR-03-06): every message and error event has an id (e-<8 hex>; events written before v1.7 take l<line number>). A delete event hides the events it names from the view, the message count and later requests. The reply group of an operator message is the events after it up to the next operator message. Deleting a planner message deletes its reply group; deleting an operator message deletes it and its reply group; editing deletes it and everything after it and returns its text to the input; regenerating deletes the last reply group and runs a new reply on the same operator message. Copy is done in the browser. No action is offered while a reply runs.
+Message actions (v1.7, FR-03-06): every message and error event has an id (e-<8 hex>; events written before v1.7 take l<line number>). A delete event hides the events it names from the view, the message count and later requests. The reply group of an operator message is the events after it up to the next operator message. Deleting a planner message deletes its reply group; deleting an operator message deletes it and its reply group; editing deletes it and everything after it and returns its text to the input; regenerating deletes the last reply group and runs a new reply on the same operator message. Copy is done in the browser. No action is offered while a reply runs. Removing a reply group supersedes the pending proposals recorded in it (v1.8). Decisions on proposals reach the model at the start of the next operator message, not as system messages (v1.8).
 
 ### 8.3 Tools
 
@@ -583,6 +583,7 @@ Internal documents only:
 | 1.5 | 2026-12-04 | §5.2 document view by path of a listed document (change-b82c3087 amendment 1, operator approval 2026-12-04) |
 | 1.6 | 2026-12-04 | §8.1, §9.2 default planner binding `webui.planner` instead of `roles.planner`; §14.0 work item 2b as 2b1 and 2b2; planner profile text drafted by the planner for operator approval (operator decisions 2026-12-04) |
 | 1.7 | 2026-12-07 | §8.2 message ids, delete events, reply groups, edit and regenerate; §9.1 `error`, `delete` and `settings` events; §14.0 work item 2b2 as 2b2a and 2b2b, reasoning level deferred (operator decisions 2026-12-07) |
+| 1.8 | 2026-12-07 | §7.3 new work items link a new session, never rename it; the project session is not linked; files left for the Git screen; one writer lock; §8.2 message actions supersede proposals; decisions in the next operator message (operator decisions 2026-12-07) |
 
 ---
 
