@@ -286,7 +286,7 @@ def test_t8_offered_tools_and_call_time_refusal(tmp_path):
     root = fx.build(tmp_path / "proj", MANIFEST)
     client, session = _mcp_client()
     ts = tools.ToolSet(root, MANIFEST, client)
-    assert sorted(ts.names) == ["read_file", "read_guide", "read_template", "work_status"]
+    assert sorted(ts.names) == ["propose_document", "read_file", "read_guide", "read_template", "work_status"]
     assert "write_file" not in json.dumps(ts.offered)
 
     result = asyncio.run(ts.dispatch("write_file", {"path": "x", "content": "y"}))
