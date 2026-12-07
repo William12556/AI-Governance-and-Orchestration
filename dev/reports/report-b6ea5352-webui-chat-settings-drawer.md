@@ -27,7 +27,7 @@ prompt-b6ea5352 (change-b6ea5352, issue-b6ea5352; web GUI work item 2b2a) is imp
 - `GET /api/chat/tools` lists the offered tools, the MCP notice and the session's round limit. The offered tool schemas count in the context estimate.
 - The front end gains the settings drawer (`chat-settings.js`) with Profile, Model and Chat tabs. Work items gains a Planner session button. New sessions get distinct titles. The plugin id `chat` is reserved. tokens/s is shown only when meaningful.
 
-Results: the full suite has no failure beyond the baseline (baseline 1 failed, 1130 passed; final 1186 passed, see §3.0). T1 to T12 pass. Mutations M1 to M10 each fail their named test. Both checkers report 0 errors on `dev/`. The browser smoke passed every step.
+Results: the full suite has no failure (baseline 1 failed, 1130 passed; final 1187 passed). The baseline failure was caused by the open prompt (see §3.0). T1 to T12 pass. Mutations M1 to M10 each fail their named test. Both checkers report 0 errors on `dev/`. The browser smoke passed every step.
 
 [Return to Table of Contents](#table-of-contents)
 
@@ -70,9 +70,9 @@ Results: the full suite has no failure beyond the baseline (baseline 1 failed, 1
 |---|---|---|---|
 | Baseline (`4d1b7ef`, before any edit) | 1130 | 1 | 4 |
 | After the code and tests, prompt still open | 1186 | 1 | 4 |
-| Final (prompt moved to `dev/prompt/closed/`) | FINAL_PASSED | FINAL_FAILED | 4 |
+| Final (prompt moved to `dev/prompt/closed/`) | 1187 | 0 | 4 |
 
-The baseline failure is `tests/engine/test_linter.py::test_checkers_complete_on_dev_corpus[linter.py]`. The linter reported one error in the open prompt itself: `prompt_info.task_type` `'feature'` is not one of the allowed values. This work did not edit the prompt. Moving it to `dev/prompt/closed/`, as the deliverable requires, removes the error, because the linter does not check that field in closed prompts. 56 tests were added and no existing assertion was changed.
+The baseline failure is `tests/engine/test_linter.py::test_checkers_complete_on_dev_corpus[linter.py]`. The linter reported one error in the open prompt itself: `prompt_info.task_type` `'feature'` is not one of the allowed values. This work did not edit the prompt. Moving it to `dev/prompt/closed/`, as the deliverable requires, removes the error, because the linter does not check that field in closed prompts. The test then passes, which accounts for the 1187th pass. 56 tests were added and no existing assertion was changed.
 
 **Unit tests**
 
@@ -95,7 +95,18 @@ The baseline failure is `tests/engine/test_linter.py::test_checkers_complete_on_
 
 | Mutation | Suite result | Failing tests (new) |
 |---|---|---|
-MUTATION_ROWS
+| M1 no name uniqueness check | 3 failed | `test_t1_invalid_project_profiles[duplicate]`, `test_t2_profile_operations`, `test_t2_invalid_file_refuses_changes` |
+| M2 rename leaves index entries | 1 failed | `test_t2_profile_operations` |
+| M3 unload ignores the engine state | 1 failed | `test_t7_unload_and_engine_state[bound-running]` |
+| M4 Bearer header always sent | 1 failed | `test_t6_bearer_only_with_a_key_and_unreachable` |
+| M5 oMLX error text not redacted | 1 failed | `test_t6_load_and_unload` |
+| M6 runner ignores max_rounds | 2 failed | `test_t4_max_rounds_limits_tool_rounds`, `test_t8_runner_passes_offered_schemas` |
+| M7 build ignores tool schemas | 1 failed | `test_t8_estimate_counts_tool_schemas` |
+| M8 first-message title not set | 2 failed | `test_t9_new_session_titles`, `test_t9_new_session_route_title` |
+| M9 'chat' not reserved | 1 failed | `test_t11_reserved_ids_refused[chat]` |
+| M10 load called on the loop | 1 failed | `test_t12_load_off_loop` |
+
+The worktrees of M1 to M3 were made before the prompt was moved to `dev/prompt/closed/`. Their runs therefore also show the baseline linter failure, which is not counted in the table. The worktrees of M4 to M10 were made after the move and show no other failure.
 
 **Browser smoke** (headless Chromium through Playwright; script not committed). Setup:
 
@@ -203,7 +214,8 @@ No stop condition was reached. Interpretations where the prompt left a choice:
 | `8b527ee` | feat(webui): chat settings drawer, project profiles, oMLX load and unload (change-b6ea5352) |
 | `ceabb56` | fix(webui): oMLX admin root ignores a base_url query (change-b6ea5352) |
 | `91758ba` | test(webui): chat settings drawer, profiles, oMLX load and unload (change-b6ea5352) |
-| (the commit adding this report) | docs(dev): implementation report for prompt-b6ea5352; close the prompt |
+| `c18e536` | docs(dev): implementation report for prompt-b6ea5352 (draft); close the prompt |
+| (the commit completing this report) | docs(dev): complete the report of prompt-b6ea5352 (mutation results, final counts) |
 
 [Return to Table of Contents](#table-of-contents)
 
