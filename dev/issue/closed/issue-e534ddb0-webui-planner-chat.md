@@ -5,7 +5,7 @@ issue_info:
   id: "issue-e534ddb0"
   title: "Web GUI work item 2b1: no planner chat"
   date: "2026-12-04"
-  status: "resolved"  # change-e534ddb0 implemented and merged 2026-12-06 (4280595)
+  status: "closed"  # change-e534ddb0 verified 2026-12-07 (audit-e534ddb0, remediation change-6f872f37 audit-6f872f37)
   severity: "medium"
   type: "requirement_change"
   iteration: 1
@@ -68,6 +68,9 @@ version_history:
   - version: "1.1"
     date: "2026-12-06"
     changes: ["Status resolved: change-e534ddb0 implemented and merged (4280595, fast-forward); verification audit open"]
+  - version: "1.2"
+    date: "2026-12-07"
+    changes: ["Status closed: change-e534ddb0 verified by audit-e534ddb0-verification-2026-12-06 with its remediation change-6f872f37 (audit-6f872f37-verification-2026-12-07). Approver: operator, 2026-12-07"]
 
 metadata:
   copyright: "Copyright (c) 2026 William Watson. MIT License."

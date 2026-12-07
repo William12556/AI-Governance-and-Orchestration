@@ -5,7 +5,7 @@ change_info:
   id: "change-6f872f37"
   title: "Chat providers built off the event loop; item session title restored; unpaired tool calls completed"
   date: "2026-12-07"
-  status: "approved"  # operator approval 2026-12-07
+  status: "verified"  # operator approval 2026-12-07; implemented 2026-12-07 (1b2b013); verified 2026-12-07 (audit-6f872f37)
   priority: "medium"
   iteration: 1
   coupled_docs:
@@ -92,6 +92,9 @@ version_history:
   - version: "1.0"
     date: "2026-12-07"
     changes: ["Initial change record; remediation approved by the operator on 2026-12-07, before implementation"]
+  - version: "1.1"
+    date: "2026-12-07"
+    changes: ["Status verified: audit-6f872f37-verification-2026-12-07, no findings; closes the remediation round of change-e534ddb0. Approver: operator, 2026-12-07"]
 
 metadata:
   copyright: "Copyright (c) 2026 William Watson. MIT License."

@@ -5,7 +5,7 @@ issue_info:
   id: "issue-6f872f37"
   title: "Provider construction blocks the GUI event loop; item session title lost after an index rebuild; unpaired tool call after an interrupted reply"
   date: "2026-12-07"
-  status: "open"
+  status: "closed"  # change-6f872f37 verified 2026-12-07
   severity: "low"
   type: "defect"
   iteration: 1
@@ -63,6 +63,9 @@ version_history:
   - version: "1.0"
     date: "2026-12-07"
     changes: ["Initial issue"]
+  - version: "1.1"
+    date: "2026-12-07"
+    changes: ["Status closed: change-6f872f37 implemented and merged (1b2b013) and verified (audit-6f872f37-verification-2026-12-07). Approver: operator, 2026-12-07"]
 
 metadata:
   copyright: "Copyright (c) 2026 William Watson. MIT License."
