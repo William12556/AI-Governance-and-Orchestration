@@ -122,23 +122,26 @@ class LoopLag:
         self.interval = interval
         self.largest = 0.0
         self._task: asyncio.Task | None = None
+        self._last = 0.0
 
     async def _tick(self) -> None:
         loop = asyncio.get_running_loop()
-        last = loop.time()
         while True:
             await asyncio.sleep(self.interval)
             now = loop.time()
-            self.largest = max(self.largest, now - last)
-            last = now
+            self.largest = max(self.largest, now - self._last)
+            self._last = now
 
     async def __aenter__(self) -> "LoopLag":
+        self._last = asyncio.get_running_loop().time()
         self._task = asyncio.create_task(self._tick())
         await asyncio.sleep(0)
         return self
 
     async def __aexit__(self, *exc: Any) -> None:
         assert self._task is not None
+        # the gap up to now counts too: a block just before exit may leave no tick after it
+        self.largest = max(self.largest, asyncio.get_running_loop().time() - self._last)
         self._task.cancel()
         try:
             await self._task
