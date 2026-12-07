@@ -200,10 +200,20 @@ class SessionStore:
 
     def create(self, session_id: str, *, title: str | None = None, profile: str | None = None,
                model: dict | None = None) -> tuple[dict, bool]:
-        """(entry, created): the existing entry, or a new one with an empty session file."""
+        """
+        (entry, created): the existing entry, or a new one with an empty session file.
+
+        An existing entry whose title differs from a non-empty title is stored
+        with that title (change-6f872f37, audit-e534ddb0 O-02: a rebuilt index
+        titles an item session with its uuid); otherwise it is returned
+        unchanged and index.json is not written.
+        """
         with self._lock:
             existing = self.get(session_id)
             if existing is not None:
+                if title and existing.get("title") != title:
+                    existing = {**existing, "title": title}
+                    self._put(existing)
                 return existing, False
             kind = kind_of(session_id)
             stamp = now_iso()

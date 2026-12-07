@@ -254,7 +254,8 @@ class ChatService:
         model_ref = {"provider": provider_name, "model": model}
         try:
             config = self.providers.config()
-            provider = self.providers.provider(provider_name, config)
+            # off the loop: make_provider may block (change-6f872f37, audit-e534ddb0 F-01)
+            provider = await asyncio.to_thread(self.providers.provider, provider_name, config)
             manifest = await asyncio.to_thread(self.manifest)
             client = await self.mcp.ensure(config)
             notice = self.mcp.take_notice()

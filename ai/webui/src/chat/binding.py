@@ -14,12 +14,19 @@ provider that fails (no key, unreachable) is listed with its redacted error;
 anthropic providers are listed as not usable (FR-03-02). Configuration
 errors are returned as text for the chat, never raised to stop the server.
 The list is cached for MODELS_TTL seconds.
+
+Provider instances are built in a worker thread (make_provider may read the
+Keychain through a subprocess), serialised by a threading.Lock; a
+construction that fails with ConfigError is remembered for FAILURE_TTL
+seconds while the provider's configuration is unchanged (change-6f872f37,
+audit-e534ddb0 F-01).
 """
 
 from __future__ import annotations
 
 import asyncio
 import json
+import threading
 import time
 from pathlib import Path
 from typing import Any, Callable
@@ -31,6 +38,7 @@ from providers import ConfigError, make_provider
 NO_PLANNER = "No planner model configured (webui.planner in ai/config.yaml)."
 ANTHROPIC_REASON = "not usable: streaming is not supported for kind anthropic (FR-03-02)"
 MODELS_TTL = 60.0
+FAILURE_TTL = 60.0  # seconds a failed provider construction is remembered (change-6f872f37)
 LIST_TIMEOUT = 10.0  # seconds for one GET /models, so an unreachable provider does not hold the list
 
 
@@ -111,7 +119,8 @@ class Providers:
     """
     Provider instances, the planner binding and the cached model list of one
     project. Provider instances are kept per name while their configuration
-    is unchanged, so a Keychain key is read once.
+    is unchanged, so a Keychain key is read once. provider() blocks: callers
+    on the event loop run it through asyncio.to_thread (change-6f872f37).
     """
 
     def __init__(self, project_root: str | Path,
@@ -123,6 +132,9 @@ class Providers:
         self.clock = clock
         self.ttl = ttl
         self._instances: dict[str, tuple[str, Any]] = {}
+        # name -> (fingerprint, error text, clock time) of a failed construction (change-6f872f37)
+        self._failures: dict[str, tuple[str, str, float]] = {}
+        self._build_lock = threading.Lock()  # one construction at a time (change-6f872f37)
         self._models: tuple[float, dict] | None = None
         self._lock = asyncio.Lock()
 
@@ -138,18 +150,35 @@ class Providers:
         return binding, (None if binding else NO_PLANNER)
 
     def provider(self, name: str, config: dict | None = None) -> Any:
-        """The provider instance for a configured name. Raises ConfigError."""
+        """
+        The provider instance for a configured name. Raises ConfigError.
+
+        Blocking: never call it on the event loop thread (change-6f872f37,
+        audit-e534ddb0 F-01). A ConfigError of the factory is raised again,
+        without calling the factory, for FAILURE_TTL seconds while the
+        provider's configuration is unchanged.
+        """
         available = providers_config(config if config is not None else self.config())
         if name not in available:
             raise ConfigError(f"provider '{name}' is not defined under providers:")
         pcfg = available[name]
         fingerprint = json.dumps(pcfg, sort_keys=True, default=str)
-        cached = self._instances.get(name)
-        if cached is not None and cached[0] == fingerprint:
-            return cached[1]
-        instance = self.factory(name, pcfg)
-        self._instances[name] = (fingerprint, instance)
-        return instance
+        with self._build_lock:
+            cached = self._instances.get(name)
+            if cached is not None and cached[0] == fingerprint:
+                return cached[1]
+            failed = self._failures.get(name)
+            if failed is not None:
+                if failed[0] == fingerprint and self.clock() - failed[2] < FAILURE_TTL:
+                    raise ConfigError(failed[1])
+                del self._failures[name]
+            try:
+                instance = self.factory(name, pcfg)
+            except ConfigError as e:
+                self._failures[name] = (fingerprint, str(e), self.clock())
+                raise
+            self._instances[name] = (fingerprint, instance)
+            return instance
 
     def kind(self, name: str, config: dict | None = None) -> str | None:
         pcfg = providers_config(config if config is not None else self.config()).get(name)
@@ -157,6 +186,8 @@ class Providers:
 
     def invalidate(self) -> None:
         self._models = None
+        with self._build_lock:
+            self._failures.clear()
 
     async def models(self) -> dict[str, Any]:
         """
@@ -190,7 +221,8 @@ class Providers:
             else:
                 provider = None
                 try:
-                    provider = self.provider(name, config)
+                    # off the loop: make_provider may block (change-6f872f37)
+                    provider = await asyncio.to_thread(self.provider, name, config)
                     page = await asyncio.wait_for(provider.client.models.list(), LIST_TIMEOUT)
                     ids = [getattr(m, "id", None) for m in getattr(page, "data", None) or []]
                     entry["models"] = sorted(i for i in ids if isinstance(i, str) and i)

@@ -18,6 +18,11 @@ by one line each ('<role> <time>: <first sentence>') in one system message;
 the last user message and everything after it are never replaced. An
 assistant message with tool calls is replaced together with its tool
 results, so no tool result loses its call.
+
+A tool call without a stored result (a reply interrupted between the call
+and its result) is given a placeholder result, MISSING_RESULT, in the
+request only; the session file is not changed (change-6f872f37,
+audit-e534ddb0 O-03).
 """
 
 from __future__ import annotations
@@ -35,6 +40,7 @@ CONTEXT_MD_CHARS = 8000
 DEFAULT_WINDOW = 32768
 LIMIT = 0.8
 SUMMARY_CHARS = 200
+MISSING_RESULT = "Error: no result was recorded for this tool call (the reply was interrupted)."
 _SENTENCE = re.compile(r"(?<=[.!?])\s")
 
 
@@ -159,6 +165,38 @@ def summary_line(event: dict) -> str:
     return f"{role} {stamp}: {text}"
 
 
+def _paired(history: list[tuple[dict, dict]]) -> list[tuple[dict, dict]]:
+    """
+    history with a placeholder tool result after the results of an assistant
+    message for each of its tool calls that has no role tool message among
+    the messages directly following it (change-6f872f37, audit-e534ddb0 O-03).
+    The placeholder event has role tool, so the reduction loop replaces it
+    with its call like a stored result.
+    """
+    out: list[tuple[dict, dict]] = []
+    i = 0
+    while i < len(history):
+        event, message = history[i]
+        out.append((event, message))
+        i += 1
+        calls = message.get("tool_calls") if message.get("role") == "assistant" else None
+        if not calls:
+            continue
+        answered = set()
+        while i < len(history) and history[i][1].get("role") == "tool":
+            out.append(history[i])
+            answered.add(history[i][1].get("tool_call_id"))
+            i += 1
+        for call in calls:
+            if call["id"] not in answered:
+                placeholder = {"role": "tool", "tool_call_id": call["id"], "content": MISSING_RESULT}
+                name = call.get("function", {}).get("name")
+                out.append(({"type": "message", "role": "tool", "tool_call_id": call["id"],
+                             "name": name, "content": MISSING_RESULT, "time": event.get("time")},
+                            placeholder))
+    return out
+
+
 def build(system_prompt: str | None, block: str, events: list[dict], window: int) -> dict[str, Any]:
     """
     {messages, estimate, window, summarised}: the request messages within
@@ -168,7 +206,7 @@ def build(system_prompt: str | None, block: str, events: list[dict], window: int
     if system_prompt:
         head.append({"role": "system", "content": system_prompt})
     head.append({"role": "system", "content": block})
-    history = [(e, m) for e in events if (m := to_openai(e)) is not None]
+    history = _paired([(e, m) for e in events if (m := to_openai(e)) is not None])
     last_user = max((i for i, (e, _) in enumerate(history) if e.get("role") == "user"), default=-1)
 
     def assemble(cut: int) -> list[dict]:
