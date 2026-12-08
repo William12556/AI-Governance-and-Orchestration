@@ -6,14 +6,39 @@
   "Show closed" (off by default). Selecting a document shows its root fields,
   generated fields marked, then each other top-level key as a collapsible
   section; keys outside the template are marked "not in template"; a parse
-  error is shown as text. Read-only. api.params: {path} selects that
-  document. Re-fetched on state events, keeping search, filter and selection.
+  error is shown as text. api.params: {path} selects that document.
+  Re-fetched on state events, keeping search, filter and selection.
   List and details are divided by a draggable divider (change-7517d2b2).
+
+  change-b93e1a9b (work item 2c2):
+  FR-08  pending new-document proposals (GET /api/proposals?state=pending)
+         are rows marked 'Proposed' above the documents; selecting one shows
+         the proposed fields and groups in the structured form, highlighted.
+         A document's pending revisions are shown next to the current group.
+         Each proposal has Accept, Edit (YAML text areas, then Save: POST
+         /api/proposals/{id}/edit with format yaml) and Reject with a reason.
+  FR-09  each group (and the root fields as 'fields') of an open, not closed
+         document has Ask planner to revise (a note, posted to the work
+         item's planner session through api.openPlannerSession and the chat
+         messages route) and Edit directly (POST /api/docs/{uuid}/{kind}).
+         Closed documents stay read-only (P00.14).
+  FR-10  a document without a YAML block is shown as text with its notice.
+  FR-11  a view response is applied only when it belongs to the selected row
+         and the latest view request; a list response only when it belongs
+         to the latest list request.
+  FR-12  the details heading stays visible while the details scroll; the
+         selected row is centred in the list when the details open or the
+         selection changes.
+  The screen posts only to /api/proposals/, /api/docs/<uuid>/<kind> and the
+  chat messages route of the session api.openPlannerSession opens.
   Text is set with textContent only; no inline script or style (CSP).
   Copyright (c) 2026 William Watson. MIT License.
 */
 
 import { splitPane } from '/static/split.js';
+
+const ROOT_GROUP = 'fields';  // change-b93e1a9b: the root fields as a group (chat/proposals.py)
+const PROPOSAL = 'proposal:';  // selection key prefix of a proposed new document
 
 function el(tag, className, text) {
   const node = document.createElement(tag);
@@ -26,6 +51,13 @@ function cell(content, className) {
   const td = el('td', className);
   if (content instanceof Node) td.append(content); else td.textContent = content;
   return td;
+}
+
+function button(text, className, onClick) {
+  const b = el('button', className, text);
+  b.type = 'button';
+  b.addEventListener('click', onClick);
+  return b;
 }
 
 function isScalar(value) {
@@ -64,15 +96,85 @@ function valueNode(value) {
   return el('pre', 'doctext', lines(value, 0, []).join('\n'));
 }
 
+/* ---------- YAML text for the edit areas (change-b93e1a9b, FR-08, FR-09) ---------- */
+const PLAIN = /^[A-Za-z_][A-Za-z0-9 _.,/()+'-]*$/;
+const RESERVED = /^(true|false|yes|no|on|off|null|y|n|~)$/i;
+const DATE = /^\d{4}-\d{2}-\d{2}$/;  // left plain, so a YAML date stays a date
+
+function yamlString(s) {
+  if (DATE.test(s)) return s;
+  if (s !== '' && PLAIN.test(s) && !RESERVED.test(s) && s.trim() === s && !s.includes(': ') && !s.includes(' #')) return s;
+  return JSON.stringify(s);  // a JSON string is a YAML double-quoted scalar
+}
+
+function yamlScalar(v) {
+  if (v === null || v === undefined) return 'null';
+  if (typeof v === 'string') return yamlString(v);
+  return String(v);
+}
+
+function blockText(s, pad) {
+  // a literal block for multi-line text; null (JSON quoting) when a literal block cannot hold it exactly
+  if (!s.includes('\n') || /[\r\t]/.test(s)) return null;
+  const body = s.endsWith('\n') ? s.slice(0, -1) : s;
+  if (/^[ \n]/.test(body) || body.endsWith('\n')) return null;
+  return `${s.endsWith('\n') ? '|' : '|-'}\n${body.split('\n').map(l => (l ? pad + l : '')).join('\n')}`;
+}
+
+function yamlValue(value, indent) {
+  const pad = '  '.repeat(indent);
+  if (Array.isArray(value)) {
+    if (!value.length) return ' []';
+    return '\n' + value.map(item => {
+      if (!isScalar(item) && (Array.isArray(item) ? item.length : Object.keys(item).length)) {
+        const sub = yamlValue(item, indent + 1).replace(/^\n/, '');
+        return `${pad}- ${sub.trimStart()}`;
+      }
+      return `${pad}- ${inline(item, indent + 1)}`;
+    }).join('\n');
+  }
+  if (!isScalar(value)) {
+    const keys = Object.keys(value);
+    if (!keys.length) return ' {}';
+    return '\n' + keys.map(k => {
+      const v = value[k];
+      const nested = !isScalar(v) && (Array.isArray(v) ? v.length : Object.keys(v).length);
+      return nested ? `${pad}${yamlString(k)}:${yamlValue(v, indent + 1)}` : `${pad}${yamlString(k)}: ${inline(v, indent + 1)}`;
+    }).join('\n');
+  }
+  return ` ${inline(value, indent)}`;
+}
+
+function inline(v, indent) {
+  if (Array.isArray(v)) return '[]';
+  if (!isScalar(v)) return '{}';
+  if (typeof v === 'string') return blockText(v, '  '.repeat(indent)) || yamlScalar(v);
+  return yamlScalar(v);
+}
+
+function toYaml(value) {
+  if (isScalar(value) || (Array.isArray(value) ? !value.length : !Object.keys(value).length)) return inline(value, 1) + '\n';
+  return yamlValue(value, 0).replace(/^\n/, '') + '\n';
+}
+
 export async function render(api) {
   const root = api.element;
   const params = api.params || {};
   const view = { search: '', kind: 'all', showClosed: false, selected: params.path || null };
   let data = { documents: [], kinds: [] };
+  let proposals = [];  // change-b93e1a9b (FR-08): pending proposals, newest first
+  let proposalError = null;
   let doc = null;
   let error = null;
   let docError = null;
   let first = true;
+  let listToken = 0;  // change-b93e1a9b (FR-11)
+  let viewToken = 0;
+  let proposalToken = 0;
+  let centred = null;  // change-b93e1a9b (FR-12): the selection last centred
+  const notes = new Map();  // proposal id or group key -> {error} | {written, reset, warnings}
+  let screenNote = null;  // the result of the last accept or direct edit
+  const open = new Set();  // keys of the edit and ask areas left open across redraws
 
   /* ---------- controls ---------- */
   const search = el('input');
@@ -115,7 +217,18 @@ export async function render(api) {
   root.replaceChildren(page);
   splitPane(page, tableCard, details, 'docs');  // change-7517d2b2
 
+  /* ---------- data helpers ---------- */
+  const rootOf = k => (data.kinds.find(x => x.kind === k) || {}).root || k;
+  const proposed = () => proposals.filter(p => p.op === 'create');
+  const revisionsOf = path => proposals.filter(p => p.op === 'group' && p.path === path);
+  const selectedProposal = () => (view.selected && view.selected.startsWith(PROPOSAL)
+    ? proposals.find(p => PROPOSAL + p.id === view.selected) || null : null);
+
   /* ---------- drawing ---------- */
+  function matches(q, ...texts) {
+    return !q || texts.some(t => (t || '').toLowerCase().includes(q));
+  }
+
   function visible() {
     const q = view.search.trim().toLowerCase();
     return data.documents
@@ -123,6 +236,18 @@ export async function render(api) {
       .filter(d => view.kind === 'all' || d.kind === view.kind)
       .filter(d => !q || d.uuid.includes(q) || d.path.toLowerCase().includes(q)
         || (d.title || '').toLowerCase().includes(q));
+  }
+
+  function visibleProposed() {  // change-b93e1a9b (FR-08)
+    const q = view.search.trim().toLowerCase();
+    return proposed()
+      .filter(p => view.kind === 'all' || p.doc === view.kind)
+      .filter(p => matches(q, p.uuid, proposedTitle(p), p.summary));
+  }
+
+  function proposedTitle(p) {
+    const t = p.fields && p.fields.title;
+    return typeof t === 'string' && t ? t : '';
   }
 
   function drawKinds() {
@@ -136,23 +261,39 @@ export async function render(api) {
     kind.value = view.kind;
   }
 
+  function row(key, cells, extra) {
+    const tr = el('tr', `click${key === view.selected ? ' sel' : ''}${extra ? ` ${extra}` : ''}`);
+    tr.tabIndex = 0;
+    tr.dataset.key = key;
+    const pick = () => { select(key); };
+    tr.addEventListener('click', pick);
+    tr.addEventListener('keydown', e => { if (e.key === 'Enter') pick(); });
+    tr.append(...cells);
+    return tr;
+  }
+
   function drawRows() {
-    const rows = visible().map(d => {
-      const tr = el('tr', `click${d.path === view.selected ? ' sel' : ''}`);
-      tr.tabIndex = 0;
-      const pick = () => { select(d.path); };
-      tr.addEventListener('click', pick);
-      tr.addEventListener('keydown', e => { if (e.key === 'Enter') pick(); });
+    const rows = visibleProposed().map(p => row(PROPOSAL + p.id, [  // change-b93e1a9b (FR-08)
+      cell(p.uuid ? el('span', 'uuid', p.uuid) : el('span', 'muted small', 'new work item')),
+      cell(p.doc),
+      cell(proposedTitle(p) || p.summary || '—', proposedTitle(p) || p.summary ? '' : 'muted'),
+      cell(el('span', 'chip s-current', 'Proposed')),
+      cell(p.summary && proposedTitle(p) ? p.summary : '—', 'small muted'),
+    ], 'prow'));
+    for (const d of visible()) {
       const status = [d.status, d.closed ? 'closed' : null].filter(s => s !== null && s !== undefined);
-      tr.append(
+      const statusCell = cell(status.length ? status.join(' · ') : '—', 'small');
+      if (!d.closed && revisionsOf(d.path).length) {
+        statusCell.append(document.createTextNode(' '), el('span', 'chip s-current', 'revision proposed'));
+      }
+      rows.push(row(d.path, [
         cell(el('span', 'uuid', d.uuid)),
         cell(d.kind),
         cell(d.title || '—', d.title ? '' : 'muted'),
-        cell(status.length ? status.join(' · ') : '—', 'small'),
+        statusCell,
         cell(el('code', 'small', d.path)),
-      );
-      return tr;
-    });
+      ]));
+    }
     if (!rows.length) {
       const tr = el('tr');
       const td = cell(error ? `Documents could not be loaded: ${error}` : 'No matching documents.', error ? 'err' : 'muted');
@@ -160,78 +301,404 @@ export async function render(api) {
       tr.append(td);
       rows.push(tr);
     }
+    if (proposalError) {  // change-b93e1a9b (FR-08)
+      const tr = el('tr');
+      const td = cell(`Proposals could not be loaded: ${proposalError}`, 'err small');
+      td.colSpan = 5;
+      tr.append(td);
+      rows.unshift(tr);
+    }
     tbody.replaceChildren(...rows);
+  }
+
+  /* change-b93e1a9b (FR-12): the selected row centred in the list, below the sticky header */
+  function centre() {
+    if (!view.selected || centred === view.selected || !details.childElementCount) return;
+    const key = view.selected;
+    requestAnimationFrame(() => {
+      const tr = [...tbody.children].find(r => r.dataset.key === key);
+      if (!tr || view.selected !== key) return;
+      centred = key;
+      const box = tableCard.getBoundingClientRect();
+      const header = thead.getBoundingClientRect().height;
+      const r = tr.getBoundingClientRect();
+      const room = tableCard.clientHeight - header;
+      tableCard.scrollTop += (r.top - box.top - tableCard.clientTop - header) - (room - r.height) / 2;
+    });
+  }
+
+  function fieldTable(rootName, fields) {
+    const t = el('table');
+    const fh = el('tr');
+    for (const h of [rootName, 'Value', '']) fh.append(el('th', '', h));
+    const fHead = el('thead');
+    fHead.append(fh);
+    const fBody = el('tbody');
+    for (const f of fields) {
+      const tr = el('tr');
+      tr.append(cell(el('code', 'small', f.name)), cell(valueNode(f.value)),
+        cell(f.generated ? el('span', 'chip', 'generated') : '', 'small'));
+      fBody.append(tr);
+    }
+    t.append(fHead, fBody);
+    return t;
+  }
+
+  function resultNote(key) {
+    const n = notes.get(key);
+    if (!n) return [];
+    const out = [];
+    if (n.error) out.push(el('div', 'err small', n.error));
+    for (const f of n.findings || []) out.push(el('div', 'alert info small', f));
+    return out;
+  }
+
+  function screenNotes() {
+    if (!screenNote) return [];
+    const out = [];
+    const ok = el('div', 'small');
+    ok.append(document.createTextNode(`${screenNote.what}: `), el('code', '', screenNote.path || ''));
+    out.push(ok);
+    if (screenNote.reset) {
+      const r = screenNote.reset;
+      out.push(el('div', 'alert notice small', `Status reset: ${r.field} ${r.from} → ${r.to}; the approval of this stage is stale.`));
+    }
+    for (const w of screenNote.warnings || []) out.push(el('div', 'alert info small', w));
+    return out;
+  }
+
+  /* ---------- proposals (FR-08) ---------- */
+  /* An action, then the pending proposals again. The document list and views are cached by the
+     server until its next state event, which follows a write within the poll interval and
+     refreshes the rest (api.on('state', refresh)). */
+  async function act(key, fn) {
+    notes.delete(key);
+    try {
+      await fn();
+    } catch (err) {
+      notes.set(key, { error: err.message });
+    }
+    await refreshProposals();
+  }
+
+  async function refreshProposals() {
+    const token = ++proposalToken;
+    let got = null;
+    try {
+      got = await api.get('/api/proposals?state=pending');
+    } catch (err) {
+      if (token === proposalToken) proposalError = err.message;
+    }
+    if (token !== proposalToken) return;
+    if (got) { proposals = got.proposals; proposalError = null; }
+    drawRows();
+    drawDetails();
+  }
+
+  function proposalTools(p) {
+    const key = p.id;
+    const box = el('div');
+    const err = el('div', 'err small');
+
+    const accept = button('Accept', 'b sm p', () => act(key, async () => {
+      const out = await api.post(`/api/proposals/${encodeURIComponent(p.id)}/accept`, { session: p.session });
+      screenNote = { what: 'Written', path: out.path, reset: out.status_reset, warnings: out.warnings };
+      if (view.selected === PROPOSAL + p.id) { view.selected = out.path; doc = null; docError = null; ++viewToken; }
+    }));
+    const edit = button('Edit', 'b sm', () => { open.add(`edit:${key}`); bar.hidden = true; editor.hidden = false; });
+    const reject = button('Reject', 'b sm', () => { open.add(`reject:${key}`); bar.hidden = true; ask.hidden = false; reason.focus(); });
+    const bar = el('div', 'mact');
+    bar.append(accept, edit, reject);
+
+    // Reject with a reason (FR-08 of change-22173e83: the planner replies in the proposal's session)
+    const reason = el('input', 'preason');
+    reason.type = 'text';
+    reason.placeholder = 'Reason for the planner';
+    reason.setAttribute('aria-label', 'Rejection reason');
+    const sendReject = button('Send rejection', 'b sm p', () => {
+      if (!reason.value.trim()) { err.textContent = 'Give a reason.'; reason.focus(); return; }
+      open.delete(`reject:${key}`);
+      act(key, () => api.post(`/api/proposals/${encodeURIComponent(p.id)}/reject`,
+        { session: p.session, reason: reason.value.trim() }));
+    });
+    reason.addEventListener('keydown', ev => {
+      if (ev.key === 'Enter' && !ev.isComposing) { ev.preventDefault(); sendReject.click(); }
+    });
+    const ask = el('div', 'mact rejrow');
+    ask.append(reason, sendReject, button('Cancel', 'b sm', () => {
+      open.delete(`reject:${key}`); ask.hidden = true; bar.hidden = false; err.textContent = '';
+    }));
+    ask.hidden = !open.has(`reject:${key}`);
+
+    // Edit: one YAML text area per proposed part, then Save (FR-03 with format yaml)
+    const editor = el('div', 'yedit');
+    const areas = [];
+    const parts = p.op === 'create'
+      ? [[ROOT_GROUP, p.fields || {}], ...Object.entries(p.groups || {})]
+      : Object.entries(p.groups || {});
+    for (const [name, value] of parts) {
+      const label = el('label', 'lbl', name === ROOT_GROUP ? `fields (${rootOf(p.doc)})` : name);
+      const area = el('textarea', 'yamltext');
+      area.value = toYaml(value);
+      area.rows = Math.min(16, Math.max(3, area.value.split('\n').length));
+      area.spellcheck = false;
+      area.setAttribute('aria-label', `YAML of ${name}`);
+      label.htmlFor = area.id = `yaml-${p.id}-${name}`;
+      areas.push([name, area]);
+      editor.append(label, area);
+    }
+    const save = button('Save', 'b sm p', () => {
+      const body = { session: p.session, format: 'yaml', groups: {} };
+      for (const [name, area] of areas) {
+        if (p.op === 'create' && name === ROOT_GROUP) body.fields = area.value;
+        else body.groups[name] = area.value;
+      }
+      open.delete(`edit:${key}`);
+      act(key, async () => {
+        const out = await api.post(`/api/proposals/${encodeURIComponent(p.id)}/edit`, body);
+        // the edited proposal supersedes this one: a selected proposed document follows it
+        if (out.proposal && view.selected === PROPOSAL + p.id) view.selected = PROPOSAL + out.proposal.id;
+      });
+    });
+    const actions = el('div', 'mact');
+    actions.append(save, button('Cancel', 'b sm', () => {
+      open.delete(`edit:${key}`); editor.hidden = true; bar.hidden = false;
+    }));
+    editor.append(actions);
+    editor.hidden = !open.has(`edit:${key}`);
+    bar.hidden = !ask.hidden || !editor.hidden;
+
+    box.append(bar, ask, editor, err, ...resultNote(key));
+    return box;
+  }
+
+  function proposalMeta(p) {
+    const meta = el('div', 'small muted');
+    meta.textContent = [p.origin === 'operator' ? 'edited by the operator' : 'by the planner',
+      `session ${p.session}`, p.id].join(' · ');
+    return meta;
+  }
+
+  function drawProposed(p) {  // a proposed new document in the structured form
+    const h2 = el('h2', '', `${p.doc}: `);
+    h2.append(p.uuid ? el('span', 'uuid', p.uuid) : el('span', 'muted', 'new work item'),
+      document.createTextNode(' '), el('span', 'chip s-current', 'Proposed'));
+    const dhead = el('div', 'dhead');
+    dhead.append(h2);
+    const parts = [dhead, ...screenNotes()];
+    const card = el('div', 'card proposed');
+    if (p.summary) card.append(el('div', '', p.summary));
+    card.append(proposalMeta(p));
+    card.append(el('div', 'small muted', 'Template defaults and generated fields (id, date, version history) are filled in when it is accepted.'));
+    card.append(proposalTools(p));
+    parts.push(card);
+    const fields = Object.entries(p.fields || {}).map(([name, value]) => ({ name, value, generated: false }));
+    if (fields.length) {
+      const fc = el('div', 'card proposed gap-top');
+      fc.append(fieldTable(rootOf(p.doc), fields));
+      parts.push(fc);
+    }
+    for (const [name, value] of Object.entries(p.groups || {})) {
+      const section = el('details', 'card proposed gap-top');
+      section.open = true;
+      const summary = el('summary');
+      summary.append(el('code', '', name));
+      section.append(summary, valueNode(value));
+      parts.push(section);
+    }
+    details.replaceChildren(...parts);
+  }
+
+  function revisionPair(p, current) {  // FR-08: current and proposed side by side
+    const wrap = el('div', 'gap-top');
+    const pair = el('div', 'revpair');
+    const cur = el('div', 'revside');
+    cur.append(el('div', 'lbl', 'Current'), current === undefined ? el('span', 'muted small', 'not present') : valueNode(current));
+    const pro = el('div', 'revside proposed');
+    const value = (p.groups || {})[p.group];
+    pro.append(el('div', 'lbl', 'Proposed (keys not given stay as they are)'), valueNode(value));
+    pair.append(cur, pro);
+    if (p.summary) wrap.append(el('div', 'small', p.summary));
+    wrap.append(proposalMeta(p), pair, proposalTools(p));
+    return wrap;
+  }
+
+  /* ---------- Ask planner to revise, Edit directly (FR-09) ---------- */
+  function groupTools(group, current) {
+    const key = `group:${doc.path}:${group}`;
+    const box = el('div', 'gap-top');
+    const err = el('div', 'err small');
+
+    const askBtn = button('Ask planner to revise', 'b sm', () => { open.add(`ask:${key}`); bar.hidden = true; ask.hidden = false; note.focus(); });
+    const editBtn = button('Edit directly', 'b sm', () => { open.add(`edit:${key}`); bar.hidden = true; editor.hidden = false; area.focus(); });
+    const bar = el('div', 'mact');
+    bar.append(askBtn, editBtn);
+
+    const note = el('input', 'preason');
+    note.type = 'text';
+    note.placeholder = 'What should change';
+    note.setAttribute('aria-label', `Note for the planner on ${group}`);
+    const path = doc.path;
+    const uuid = doc.uuid;
+    const sendAsk = button('Send to planner', 'b sm p', () => {
+      if (!note.value.trim()) { err.textContent = 'Give a note.'; note.focus(); return; }
+      const content = `Please revise the ${group} group of ${path}: ${note.value.trim()}`;
+      open.delete(`ask:${key}`);
+      act(key, async () => {
+        const session = await api.openPlannerSession(uuid);
+        await api.post(`/api/chat/sessions/${encodeURIComponent(session.id)}/messages`, { content });
+        await api.openPlannerSession(uuid);  // shows the sent message and the running reply
+      });
+    });
+    note.addEventListener('keydown', ev => {
+      if (ev.key === 'Enter' && !ev.isComposing) { ev.preventDefault(); sendAsk.click(); }
+    });
+    const ask = el('div', 'mact rejrow');
+    ask.append(note, sendAsk, button('Cancel', 'b sm', () => {
+      open.delete(`ask:${key}`); ask.hidden = true; bar.hidden = false; err.textContent = '';
+    }));
+    ask.hidden = !open.has(`ask:${key}`);
+
+    const editor = el('div', 'yedit');
+    const area = el('textarea', 'yamltext');
+    area.value = toYaml(current);
+    area.rows = Math.min(16, Math.max(3, area.value.split('\n').length));
+    area.spellcheck = false;
+    area.setAttribute('aria-label', `YAML of ${group}`);
+    const save = button('Save', 'b sm p', () => {
+      open.delete(`edit:${key}`);
+      act(key, async () => {
+        const out = await api.post(`/api/docs/${encodeURIComponent(uuid)}/${encodeURIComponent(doc.kind)}`,
+          { path, group, value: area.value });
+        screenNote = { what: 'Edited directly', path: out.path, reset: out.status_reset, warnings: out.warnings };
+        if (view.selected === out.path && out.view) { doc = out.view; docError = null; ++viewToken; }
+      });
+    });
+    const actions = el('div', 'mact');
+    actions.append(save, button('Cancel', 'b sm', () => {
+      open.delete(`edit:${key}`); editor.hidden = true; bar.hidden = false;
+    }));
+    editor.append(el('div', 'small muted', 'The text replaces the whole current value; a key removed here is removed from the document.'), area, actions);
+    editor.hidden = !open.has(`edit:${key}`);
+    bar.hidden = !ask.hidden || !editor.hidden;
+
+    box.append(bar, ask, editor, err, ...resultNote(key));
+    return box;
   }
 
   function drawDetails() {
     if (!view.selected) { details.replaceChildren(); return; }
+    const p = selectedProposal();
+    if (view.selected.startsWith(PROPOSAL)) {
+      if (p) drawProposed(p);
+      else details.replaceChildren(...screenNotes(), el('div', 'note', 'The proposal is no longer pending.'));
+      return;
+    }
     if (docError) {
       details.replaceChildren(el('div', 'note err', `${view.selected}: ${docError}`));
       return;
     }
-    if (!doc) { details.replaceChildren(); return; }
+    if (!doc) {  // a document written a moment ago is listed after the server's next state event
+      const listed = data.documents.some(d => d.path === view.selected);
+      details.replaceChildren(...screenNotes(), ...(listed || screenNote ? [] : [el('div', 'note', `${view.selected} is not in the document list.`)]));
+      return;
+    }
     const h2 = el('h2', '', `${doc.kind}: `);
     h2.append(el('span', 'uuid', doc.uuid), el('span', 'muted small', ` · ${doc.path}${doc.closed ? ' · closed' : ''}`));
-    const parts = [h2];
+    const dhead = el('div', 'dhead');
+    dhead.append(h2);
+    const parts = [dhead, ...screenNotes()];
     if (doc.error) parts.push(el('div', 'alert info small err', `Parse error: ${doc.error}`));
+    if (doc.notice) {  // change-b93e1a9b (FR-10): no YAML block, the text read-only
+      parts.push(el('div', 'alert info small', doc.notice));
+      const textCard = el('div', 'card');
+      textCard.append(el('pre', 'doctext', doc.text || ''));
+      parts.push(textCard);
+    }
+    const editable = !doc.closed && !doc.error && !doc.notice;  // P00.14: closed documents read-only
+    const revisions = doc.closed ? [] : revisionsOf(doc.path);
 
     if (doc.fields.length) {
-      const fieldTable = el('table');
-      const fh = el('tr');
-      for (const h of [doc.root, 'Value', '']) fh.append(el('th', '', h));
-      const fHead = el('thead');
-      fHead.append(fh);
-      const fBody = el('tbody');
-      for (const f of doc.fields) {
-        const tr = el('tr');
-        tr.append(cell(el('code', 'small', f.name)), cell(valueNode(f.value)),
-          cell(f.generated ? el('span', 'chip', 'generated') : '', 'small'));
-        fBody.append(tr);
-      }
-      fieldTable.append(fHead, fBody);
       const fieldsCard = el('div', 'card');
-      fieldsCard.append(fieldTable);
+      fieldsCard.append(fieldTable(doc.root, doc.fields));
+      const own = Object.fromEntries(doc.fields.filter(f => !f.generated).map(f => [f.name, f.value]));
+      for (const r of revisions.filter(x => x.group === ROOT_GROUP)) fieldsCard.append(revisionPair(r, own));
+      if (editable) fieldsCard.append(groupTools(ROOT_GROUP, own));
       parts.push(fieldsCard);
     }
 
+    const shown = new Set();
     for (const g of doc.groups) {
+      shown.add(g.name);
+      const mine = revisions.filter(x => x.group === g.name);
       const section = el('details', 'card gap-top');
+      section.open = mine.length > 0 || open.has(`section:${doc.path}:${g.name}`);
+      section.addEventListener('toggle', () => {
+        if (section.open) open.add(`section:${doc.path}:${g.name}`); else open.delete(`section:${doc.path}:${g.name}`);
+      });
       const summary = el('summary');
       summary.append(el('code', '', g.name));
       if (g.generated) summary.append(document.createTextNode(' '), el('span', 'chip', 'generated'));
       if (!g.known) summary.append(document.createTextNode(' '), el('span', 'chip s-blocked', 'not in template'));
+      if (mine.length) summary.append(document.createTextNode(' '), el('span', 'chip s-current', 'revision proposed'));
       section.append(summary, valueNode(g.value));
+      for (const r of mine) section.append(revisionPair(r, g.value));
+      if (editable && g.known && !g.generated) section.append(groupTools(g.name, g.value));
+      parts.push(section);
+    }
+    for (const r of revisions.filter(x => x.group !== ROOT_GROUP && !shown.has(x.group))) {
+      const section = el('details', 'card gap-top');  // a revision of a group the document lacks
+      section.open = true;
+      const summary = el('summary');
+      summary.append(el('code', '', r.group), document.createTextNode(' '), el('span', 'chip s-current', 'revision proposed'));
+      section.append(summary, revisionPair(r, undefined));
       parts.push(section);
     }
     details.replaceChildren(...parts);
   }
 
   async function loadView() {
-    if (!view.selected) { doc = null; docError = null; return; }
+    const path = view.selected;
+    if (!path || path.startsWith(PROPOSAL)) { doc = null; docError = null; return; }
+    const token = ++viewToken;  // change-b93e1a9b (FR-11)
+    if (!data.documents.some(d => d.path === path)) { doc = null; docError = null; return; }  // only listed paths
+    let got = null;
+    let failed = null;
     try {
-      doc = await api.get(`/api/docs/view?path=${encodeURIComponent(view.selected)}`);
-      docError = null;
+      got = await api.get(`/api/docs/view?path=${encodeURIComponent(path)}`);
     } catch (err) {
-      doc = null;
-      docError = err.message;
+      failed = err.message;
     }
+    if (token !== viewToken || view.selected !== path) return;  // a late response of another row
+    doc = got;
+    docError = failed;
   }
 
-  async function select(path) {
-    view.selected = path;
+  async function select(key) {
+    if (key !== view.selected) screenNote = null;
+    view.selected = key;
     drawRows();
+    if (key.startsWith(PROPOSAL)) { doc = null; docError = null; drawDetails(); centre(); return; }
     await loadView();
+    if (view.selected !== key) return;
     drawDetails();
+    centre();
   }
 
   async function refresh() {
-    try {
-      data = await api.get('/api/docs/');
+    const token = ++listToken;  // change-b93e1a9b (FR-11)
+    const [docsOut, propsOut] = await Promise.allSettled([
+      api.get('/api/docs/'), api.get('/api/proposals?state=pending')]);
+    if (token !== listToken) return;  // a newer list request is under way
+    if (docsOut.status === 'fulfilled') {
+      data = docsOut.value;
       error = null;
-    } catch (err) {
-      error = err.message;
+    } else {
+      error = docsOut.reason.message;
       data = { documents: [], kinds: data.kinds };
     }
+    proposals = propsOut.status === 'fulfilled' ? propsOut.value.proposals : [];
+    proposalError = propsOut.status === 'fulfilled' ? null : propsOut.reason.message;
     const chosen = data.documents.find(d => d.path === view.selected);
     if (first && chosen && chosen.closed) {  // opened with api.params {path} of a closed document
       view.showClosed = true;
@@ -240,8 +707,11 @@ export async function render(api) {
     first = false;
     drawKinds();
     drawRows();
+    const key = view.selected;
     await loadView();
+    if (token !== listToken || view.selected !== key) return;
     drawDetails();
+    centre();
   }
 
   api.on('state', refresh);

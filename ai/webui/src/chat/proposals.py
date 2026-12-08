@@ -189,11 +189,14 @@ def _group_value_problems(name: str, value: Any, default: Any, keys: list[str]) 
     return []
 
 
-def validate(project_root: str | Path, manifest: Any, args: Any) -> tuple[dict | None, list[str]]:
+def validate(project_root: str | Path, manifest: Any, args: Any, *,
+             replace: bool = False) -> tuple[dict | None, list[str]]:
     """
     (proposal, problems) of propose_document arguments (FR-01, FR-02). The
     proposal is {op, uuid, doc, fields, groups, summary}; it is None when any
-    problem is found. Reads the workspace; writes nothing.
+    problem is found. Reads the workspace; writes nothing. replace
+    (change-b93e1a9b, FR-09 amendment 1, direct edits): the enum rules of op
+    group see the group as replaced by the value, not merged.
     """
     if not isinstance(args, dict):
         return None, ["arguments: must be an object"]
@@ -324,12 +327,14 @@ def validate(project_root: str | Path, manifest: Any, args: Any) -> tuple[dict |
         name, value = next(iter(usable_groups.items()))
         current = _current(project_root, target["path"])
         if name == ROOT_GROUP:
-            merged = {**(current.get(spec.root) if isinstance(current.get(spec.root), dict) else {}), **value}
+            merged = {} if replace else dict(current.get(spec.root) if isinstance(current.get(spec.root), dict)
+                                             else {})
+            merged.update(value)
             problems += _root_enums(root_schema, merged, spec, f"groups.{ROOT_GROUP}")
         else:
             existing = current.get(name)
-            merged = ({**existing, **value} if isinstance(existing, dict) and isinstance(value, dict)
-                      else value)
+            merged = ({**existing, **value}
+                      if not replace and isinstance(existing, dict) and isinstance(value, dict) else value)
             problems += _enum_problems(_props(schema, name), merged, f"groups.{name}")
 
     if problems:
@@ -496,7 +501,7 @@ def pending_all(store: Any, project_root: str | Path, manifest: Any, *, uuid: st
     for entry in store.entries():
         events, _ = store.visible(entry["id"])
         decided = decisions(events)
-        for e in events:
+        for n, e in enumerate(events):
             p = e.get("proposal") if e.get("type") == "proposal" else None
             if not isinstance(p, dict) or p.get("id") in decided:
                 continue
@@ -513,8 +518,12 @@ def pending_all(store: Any, project_root: str | Path, manifest: Any, *, uuid: st
             out.append({"id": p.get("id"), "session": entry["id"], "doc": p.get("doc"), "op": p.get("op"),
                         "uuid": p.get("uuid"), "group": group_of(p), "path": target,
                         "summary": p.get("summary"), "fields": p.get("fields") or {},
-                        "groups": p.get("groups") or {}, "origin": origin_of(p), "time": e.get("time")})
-    out.sort(key=lambda x: str(x.get("time") or ""), reverse=True)
+                        "groups": p.get("groups") or {}, "origin": origin_of(p), "time": e.get("time"),
+                        "_n": n})
+    # stored times have whole seconds: within one session, a later event of the same second is newer
+    out.sort(key=lambda x: (str(x.get("time") or ""), x["_n"]), reverse=True)
+    for x in out:
+        del x["_n"]
     return out
 
 

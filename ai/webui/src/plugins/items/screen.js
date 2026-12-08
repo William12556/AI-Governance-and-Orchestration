@@ -12,6 +12,11 @@
   change-b6ea5352 (FR-08): the details area has a 'Planner session' button
   that opens the item's planner session in the chat region
   (api.openPlannerSession).
+  change-b93e1a9b: the details are drawn from the list response, so a list
+  response is applied only when it belongs to the latest list request
+  (FR-11); the details heading stays visible while the details scroll and
+  the selected row is centred in the list when the details open or the
+  selection changes (FR-12).
   Text is set with textContent only; no inline script or style (CSP).
   Copyright (c) 2026 William Watson. MIT License.
 */
@@ -80,6 +85,8 @@ export async function render(api) {
   if (params.uuid) view.selected = params.uuid;
   let data = { items: [], warnings: [], stages: [] };
   let error = null;
+  let listToken = 0;  // change-b93e1a9b (FR-11)
+  let centred = null;  // change-b93e1a9b (FR-12): the selection last centred
 
   /* ---------- controls ---------- */
   const search = el('input');
@@ -156,6 +163,7 @@ export async function render(api) {
     const rows = visible().map(item => {
       const tr = el('tr', `click${item.uuid === view.selected ? ' sel' : ''}`);
       tr.tabIndex = 0;
+      tr.dataset.key = item.uuid;
       const pick = () => { view.selected = item.uuid; draw(); };
       tr.addEventListener('click', pick);
       tr.addEventListener('keydown', e => { if (e.key === 'Enter') pick(); });
@@ -185,7 +193,7 @@ export async function render(api) {
     const h2 = el('h2', '', 'Details: ');
     h2.append(el('span', 'uuid', item.uuid), document.createTextNode(` ${item.title}`));
     if (item.path) h2.append(el('span', 'muted small', ` · path ${item.path}`));
-    const head = el('div', 'row between');
+    const head = el('div', 'row between dhead');  // change-b93e1a9b (FR-12): sticky heading
     head.append(h2);
     if (api.openPlannerSession) {  // change-b6ea5352 (FR-08)
       const planner = el('button', 'b sm', 'Planner session');
@@ -246,17 +254,43 @@ export async function render(api) {
     details.replaceChildren(head, stagesCard, grid);
   }
 
+  /* change-b93e1a9b (FR-12): the selected row centred in the list, below the sticky header */
+  function centre() {
+    if (!view.selected || centred === view.selected || !details.childElementCount) return;
+    const key = view.selected;
+    requestAnimationFrame(() => {
+      const tr = [...tbody.children].find(r => r.dataset.key === key);
+      if (!tr || view.selected !== key) return;
+      centred = key;
+      const box = tableCard.getBoundingClientRect();
+      const header = thead.getBoundingClientRect().height;
+      const r = tr.getBoundingClientRect();
+      const room = tableCard.clientHeight - header;
+      tableCard.scrollTop += (r.top - box.top - tableCard.clientTop - header) - (room - r.height) / 2;
+    });
+  }
+
   function draw() {
     drawRows();
     drawDetails();
+    centre();
   }
 
   async function refresh() {
+    const token = ++listToken;  // change-b93e1a9b (FR-11)
+    let got = null;
+    let failed = null;
     try {
-      data = await api.get('/api/items/');
-      error = null;
+      got = await api.get('/api/items/');
     } catch (err) {
-      error = err.message;
+      failed = err.message;
+    }
+    if (token !== listToken) return;  // a newer list request is under way
+    if (failed === null) {
+      data = got;
+      error = null;
+    } else {
+      error = failed;
       data = { items: [], warnings: [], stages: data.stages };
     }
     drawFilter();

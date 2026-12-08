@@ -43,6 +43,10 @@ change-b93e1a9b (work item 2c2):
              YAML parse (400), validation as a group revision (400 with
              every problem), version_history entry 'Edited directly
              (operator)', status reset, linter and undo (422).
+             Amendment 1: a direct edit replaces the group with the value
+             given (for 'fields': the non-generated root fields; generated
+             ones are kept), so a key removed in the text area is removed
+             from the document. Proposals keep the key-by-key merge.
 """
 
 from __future__ import annotations
@@ -270,11 +274,14 @@ def _create(project_root: Path, manifest: Any, proposal: dict, pid: str, uuid: s
 
 
 def _revise(project_root: Path, manifest: Any, proposal: dict, pid: str,
-            today: datetime.date, note: str | None = None) -> tuple[str, str, dict | None]:
+            today: datetime.date, note: str | None = None,
+            replace: bool = False) -> tuple[str, str, dict | None]:
     """
     (path, new content, status reset or None) of a group revision; note is
     the version_history entry (default 'Revised <group> (proposal <pid>)';
-    change-b93e1a9b, FR-09).
+    change-b93e1a9b, FR-09). replace (FR-09 amendment 1, direct edits): the
+    group becomes the value given instead of the key-by-key merge; for the
+    root fields the generated fields are kept and the others replaced.
     """
     kind = proposal["doc"]
     spec = manifest.documents[kind]
@@ -289,11 +296,15 @@ def _revise(project_root: Path, manifest: Any, proposal: dict, pid: str,
         nonlocal reset
         if name == proposals.ROOT_GROUP:
             root = data.get(spec.root) if isinstance(data.get(spec.root), dict) else {}
-            root.update(copy.deepcopy(value))
+            if replace:
+                root = replaced_root(root, value, spec.generated)
+            else:
+                root.update(copy.deepcopy(value))
             data[spec.root] = root
         else:
             existing = data.get(name)
-            new = ({**existing, **copy.deepcopy(value)} if isinstance(existing, dict) and isinstance(value, dict)
+            new = ({**existing, **copy.deepcopy(value)}
+                   if not replace and isinstance(existing, dict) and isinstance(value, dict)
                    else copy.deepcopy(value))
             ordered = _insert(data, name, new, documents.GENERATED_GROUPS)
             data.clear()
@@ -309,6 +320,24 @@ def _revise(project_root: Path, manifest: Any, proposal: dict, pid: str,
     path = Path(project_root) / target["path"]
     text = _revise_text(path.read_text(encoding="utf-8"), change)
     return target["path"], text, reset
+
+
+def replaced_root(current: dict, value: dict, generated: Any) -> dict:
+    """
+    The root mapping of a direct edit of 'fields' (change-b93e1a9b, FR-09
+    amendment 1): the generated fields of current kept, the other fields
+    replaced by value; current's key order first, new keys at the end.
+    """
+    out: dict = {}
+    for key, item in current.items():
+        if key in generated:
+            out[key] = item
+        elif key in value:
+            out[key] = copy.deepcopy(value[key])
+    for key, item in value.items():
+        if key not in out:
+            out[key] = copy.deepcopy(item)
+    return out
 
 
 def _reciprocal(project_root: Path, manifest: Any, kind: str, uuid: str,
@@ -385,7 +414,7 @@ def _undo(project_root: Path, previous: list[tuple[str, bytes | None]]) -> None:
 def apply(project_root: str | Path, manifest: Any, proposal: dict | None, pid: str, *,
           today: datetime.date | None = None, python: str | None = None,
           timeout: float = LINTER_TIMEOUT, validate: Callable[[], dict] | None = None,
-          note: str | None = None) -> dict[str, Any]:
+          note: str | None = None, replace: bool = False) -> dict[str, Any]:
     """
     Write an accepted, validated proposal; returns {path, uuid, written,
     warnings, status_reset}. Raises WriteError (nothing left written).
@@ -393,18 +422,20 @@ def apply(project_root: str | Path, manifest: Any, proposal: dict | None, pid: s
     change-b93e1a9b (FR-01): runs under LOCK. validate, when given, is
     called inside the lock and returns the proposal to write (it raises to
     refuse); proposal is then ignored. note: the version_history entry of
-    a group revision (FR-09).
+    a group revision (FR-09); replace: the group is replaced, not merged
+    (FR-09 amendment 1, direct edits).
     """
     with LOCK:
         if validate is not None:
             proposal = validate()
         assert proposal is not None
         return _apply_locked(Path(project_root), manifest, proposal, pid, today or datetime.date.today(),
-                             python, timeout, note)
+                             python, timeout, note, replace)
 
 
 def _apply_locked(root: Path, manifest: Any, proposal: dict, pid: str, today: datetime.date,
-                  python: str | None, timeout: float, note: str | None) -> dict[str, Any]:
+                  python: str | None, timeout: float, note: str | None,
+                  replace: bool = False) -> dict[str, Any]:
     """apply() inside LOCK: plan, write, lint, undo on an ERROR or any failure."""
     reset = None
     planned: list[tuple[str, str]] = []
@@ -419,7 +450,7 @@ def _apply_locked(root: Path, manifest: Any, proposal: dict, pid: str, today: da
             planned.append(other)
     else:
         uuid = proposal["uuid"]
-        rel, content, reset = _revise(root, manifest, proposal, pid, today, note)
+        rel, content, reset = _revise(root, manifest, proposal, pid, today, note, replace)
         planned.append((rel, content))
 
     previous: list[tuple[str, bytes | None]] = []
@@ -474,7 +505,8 @@ def edit_direct(project_root: str | Path, manifest: Any, uuid: str, kind: str, b
     POST /api/docs/{uuid}/{kind} {path, group, value} (FR-09): the operator's
     edit of one group (or 'fields', the root fields) of the open document
     at path, written under LOCK as a group revision with the version entry
-    DIRECT_NOTE. Returns {path, warnings, status_reset, view}. Raises
+    DIRECT_NOTE. The group is replaced by the value (amendment 1; for
+    'fields' the generated root fields are kept). Returns {path, warnings, status_reset, view}. Raises
     EditError (400 body, value or problems; 404 unknown document; 409 closed
     or not the work item's open document) or WriteError (422 linter ERROR,
     every write undone).
@@ -502,12 +534,12 @@ def edit_direct(project_root: str | Path, manifest: Any, uuid: str, kind: str, b
         active = proposals.active_document(root, manifest, kind, uuid)
         if active is None or active["path"] != path:
             raise EditError(409, f"{path} is not the open {kind} document of {uuid}", "path")
-        proposal, problems = proposals.validate(root, manifest, args)
+        proposal, problems = proposals.validate(root, manifest, args, replace=True)
         if problems:
             raise EditError(400, "Edit not valid: " + "; ".join(problems), "value", problems)
         return proposal
 
     result = apply(root, manifest, None, "", today=today, python=python, timeout=timeout,
-                   validate=validate, note=DIRECT_NOTE)
+                   validate=validate, note=DIRECT_NOTE, replace=True)
     return {"path": result["path"], "warnings": result["warnings"], "status_reset": result["status_reset"],
             "view": documents.view(root, manifest, result["path"])}
