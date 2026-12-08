@@ -3,7 +3,7 @@
 Created: 2026 November 30
 
 **UUID:** `7d400678`
-**Status:** Approved 2026-11-30 (v1.0); amended 2026-12-03 (v1.1 to v1.3) and 2026-12-04 (v1.4 to v1.6) and 2026-12-07 (v1.7 and v1.8).
+**Status:** Approved 2026-11-30 (v1.0); amended 2026-12-03 (v1.1 to v1.3) and 2026-12-04 (v1.4 to v1.6) and 2026-12-07 (v1.7 and v1.8) and 2026-12-08 (v1.9).
 **Requirements:** `dev/requirements/requirements-7d400678-web-gui.md` v1.0 (approved 2026-11-30)
 **Prototype:** `dev/mockups/webui-prototype.html`
 
@@ -203,8 +203,10 @@ Sequence for `POST /api/approvals` (FR-07):
 
 1. If the stage's document has a status that approval completes (from the template metadata, e.g. `proposed` → `approved`), set it.
 2. If `commit_first`, commit the work item's uncommitted documents with the planner-drafted message (§7.7).
-3. Call the `approve()` function of `approve.py` for the work item and stage (it returns an exit code and a message); it records the blob hashes and commits `ai/approvals.yaml` with `approve: <uuid> <stage>`.
+3. Run `approve.py <uuid> <stage>` as a subprocess from the project root (v1.9; the GUI imports no engine code, operator decision 2026-12-04); it records the blob hashes and commits `ai/approvals.yaml` with `approve: <uuid> <stage>`.
 4. On failure in step 3, the status change of step 1 is reverted.
+
+Review cards (v1.9, FR-07-01): Review and approve opens a review event in the work item's planner session with the stage's documents, their commit state and the linter findings, and asks the planner for an assessment, which the recording-only tool `assess_approval` adds. The card's Approve is the only approval path; it runs under the writer lock. Until increment 3 brings commit-first, Approve is allowed with uncommitted documents: the approval records them as they are, and the card says so (operator decision 2026-12-08).
 
 ### 7.5 Engine Control
 
@@ -313,7 +315,7 @@ The GUI validates a proposal against the template metadata before showing it; an
 | Path | Format | Git |
 |---|---|---|
 | `ai/chat/profiles.yaml` | `profiles: [{name, prompt, sampling: {…}}]` | Committed |
-| `ai/chat/sessions/<id>.jsonl` | One JSON event per line: `message`, `error`, `delete`, `settings`, `proposal`, `decision`, `review`, `card` | Ignored |
+| `ai/chat/sessions/<id>.jsonl` | One JSON event per line: `message`, `error`, `delete`, `settings`, `proposal`, `decision`, `review`, `assessment`, `approval`, `card` | Ignored |
 | `ai/chat/sessions/index.json` | Session id, kind (`project`, `item`, `new`), work item, title, profile, model, last use | Ignored |
 
 - Sessions are append-only: a decision on a proposal is a new event, so a crash never corrupts earlier content (NFR-05).
@@ -584,6 +586,7 @@ Internal documents only:
 | 1.6 | 2026-12-04 | §8.1, §9.2 default planner binding `webui.planner` instead of `roles.planner`; §14.0 work item 2b as 2b1 and 2b2; planner profile text drafted by the planner for operator approval (operator decisions 2026-12-04) |
 | 1.7 | 2026-12-07 | §8.2 message ids, delete events, reply groups, edit and regenerate; §9.1 `error`, `delete` and `settings` events; §14.0 work item 2b2 as 2b2a and 2b2b, reasoning level deferred (operator decisions 2026-12-07) |
 | 1.8 | 2026-12-07 | §7.3 new work items link a new session, never rename it; the project session is not linked; files left for the Git screen; one writer lock; §8.2 message actions supersede proposals; decisions in the next operator message (operator decisions 2026-12-07) |
+| 1.9 | 2026-12-08 | §7.4 approve.py as a subprocess; review cards with the planner assessment (`assess_approval`); approval allowed with uncommitted documents until increment 3; §9.1 `assessment` and `approval` events (operator decisions 2026-12-04 and 2026-12-08) |
 
 ---
 
