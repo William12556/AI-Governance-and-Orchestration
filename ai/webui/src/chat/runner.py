@@ -977,7 +977,13 @@ class ChatService:
             return {"message": result["message"], "status_set": result["status_set"],
                     "view": self.view(session_id, fresh=True)}
 
-        return await self._act(session_id, work)
+        out = await self._act(session_id, work)
+        # change-6e97d1c0 amendment 1: ai/approvals.yaml is outside the hub's
+        # watched areas, and an approval without a status write (prompt,
+        # accept) changes nothing else there; this state event renews the
+        # cached work items and dashboard and refreshes the open screens.
+        self.publish("state", {"areas": ["workspace"]})
+        return out
 
     async def _append(self, session_id: str, event: dict) -> None:
         await asyncio.to_thread(self.store.append, session_id, event)
