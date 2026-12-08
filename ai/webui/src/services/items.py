@@ -8,8 +8,12 @@ documents, the manifest and git read commands (git log, git status,
 git rev-parse); no model call (NFR-06), no write.
 
 change-6e97d1c0 (FR-01): each work item carries approvals, the ids of its
-stages whose missing entry is an operator approval or a stale approval, in
-stage order; a closed item has none.
+stages that need the operator's approval, in stage order; a closed item has
+none. Amendment 1: a stage with evidence is listed only while the item has
+an open document of it; the acceptance stage is listed from the engine state
+(a SHIP whose run names the item) while the loop stage is current, without
+a change to stages.py. The engine state is read once per items() call
+(engine_control.engine_state, read-only).
 """
 
 from __future__ import annotations
@@ -22,6 +26,8 @@ from pathlib import Path
 from typing import Any
 
 import docs
+import engine_control
+import paths
 import stages
 from services import Cache
 
@@ -160,24 +166,52 @@ def _next_action(manifest, item) -> dict[str, str]:
 APPROVAL_ENTRIES = ("operator approval", "the approval does not match")
 
 
-def approval_stages(manifest, item, closed: bool = False) -> list[str]:
+def names_item(engine: dict[str, Any] | None, uuid: str) -> bool:
+    """True when the engine state's task_ref or task_file names the UUID (change-6e97d1c0 amendment 1)."""
+    if not engine:
+        return False
+    return any(isinstance(engine.get(key), str) and uuid in engine[key] for key in ("task_ref", "task_file"))
+
+
+def approval_stages(manifest, item, closed: bool = False,
+                    engine: dict[str, Any] | None = None) -> list[str]:
     """
-    The ids of the item's stages whose missing entry is an operator approval
-    or a stale approval, in manifest stage order; none for a closed item
-    (change-6e97d1c0, FR-01).
+    The ids of the item's stages that need the operator's approval, in
+    manifest stage order; none for a closed item (change-6e97d1c0, FR-01,
+    amendment 1):
+
+    (i) a stage with evidence whose missing entry is an operator approval or
+        a stale approval, while the item has an open (not closed) document
+        of that stage;
+    (ii) a stage after the loop stage on the item's path with an approval
+        and no evidence (SE: accept), while the loop stage is current, the
+        engine state (engine_control.engine_state) is 'ship' with a run that
+        names the item, and the stage has no committed approval.
     """
     if closed:
         return []
     wanted = set()
     for entry in item.missing:
         stage_id, _, rest = entry.partition(": ")
-        if rest.startswith(APPROVAL_ENTRIES):
+        if not rest.startswith(APPROVAL_ENTRIES):
+            continue
+        st = next((s for s in manifest.stages if s.id == stage_id), None)
+        if st is not None and st.evidence and any(d.stage == stage_id and not d.closed
+                                                  for d in item.documents):
             wanted.add(stage_id)
+    loop_id = manifest.loop_stage().id
+    if (item.path is not None and item.current_stage == loop_id and engine
+            and engine.get("status") == "ship" and names_item(engine, item.uuid)):
+        path_ids = manifest.paths[item.path]["stages"]
+        for sid in path_ids[path_ids.index(loop_id) + 1:]:
+            st = manifest.stage(sid)
+            if st.approval and not st.evidence and sid not in item.approvals:
+                wanted.add(sid)
     return [st.id for st in manifest.stages if st.id in wanted]
 
 
 def _build(project_root: str | Path, manifest, item, commits: dict[str, int], dirty: set[str],
-           in_git: bool, now: float) -> dict[str, Any]:
+           in_git: bool, now: float, engine: dict[str, Any] | None = None) -> dict[str, Any]:
     latest: float | None = None
     for d in item.documents:
         rel = d.path.replace(os.sep, "/")
@@ -204,7 +238,7 @@ def _build(project_root: str | Path, manifest, item, commits: dict[str, int], di
         "closed": closed,
         "last_activity": _iso(latest) if latest is not None else None,
         "inactive": inactive,
-        "approvals": approval_stages(manifest, item, closed),  # change-6e97d1c0 (FR-01)
+        "approvals": approval_stages(manifest, item, closed, engine),  # change-6e97d1c0 (FR-01)
     }
 
 
@@ -218,7 +252,8 @@ def items(project_root: str | Path, manifest) -> dict[str, Any]:
     commits = commit_times(project_root, prefix) if in_git else {}
     dirty = dirty_paths(project_root, prefix) if in_git else set()
     now = time.time()
-    return {"items": [_build(project_root, manifest, report.work_items[u], commits, dirty, in_git, now)
+    engine = engine_control.engine_state(paths.state_dir(project_root))  # change-6e97d1c0 amendment 1
+    return {"items": [_build(project_root, manifest, report.work_items[u], commits, dirty, in_git, now, engine)
                       for u in sorted(report.work_items)],
             "warnings": list(report.warnings)}
 

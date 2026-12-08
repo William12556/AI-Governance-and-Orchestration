@@ -188,8 +188,10 @@ $('split').addEventListener('pointerdown', e => {
 /* ---------- start ---------- */
 async function start() {
   applyLayout();
-  // change-e534ddb0; change-b6ea5352: show opens a hidden chat region, the result opens item sessions
-  chat = initChat({ element: $('chatBody'), region: $('chat'), get, post, on: onShell, show: showChat });
+  // change-e534ddb0; change-b6ea5352: show opens a hidden chat region, the result opens item sessions;
+  // change-6e97d1c0 (FR-06 amendment 1): open lets a review card's document links open Documents
+  chat = initChat({ element: $('chatBody'), region: $('chat'), get, post, on: onShell, show: showChat,
+                    open: (id, params) => select(id, params) });
   let shell;
   try {
     shell = await get('/api/shell');

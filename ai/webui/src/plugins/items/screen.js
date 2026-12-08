@@ -21,6 +21,8 @@
   /api/reviews and opens the item's planner session, where the review card
   is shown, with the chat region shown (api.openPlannerSession). The
   approval itself is the card's Approve; nothing is approved here.
+  Amendment 1: the accept row offers it when the server lists accept in
+  the item's approvals (a SHIP whose run names the item).
   Text is set with textContent only; no inline script or style (CSP).
   Copyright (c) 2026 William Watson. MIT License.
 */
