@@ -615,7 +615,7 @@ def test_t8_tool_list(server, root):
     assert status == 200 and missing == 404 and body["max_rounds"] == 5
     assert [(t["name"], t["source"]) for t in body["tools"]] == [
         ("fs_read", "mcp"), ("work_status", "gui"), ("read_template", "gui"), ("read_guide", "gui"),
-        ("propose_document", "gui")]
+        ("assess_approval", "gui"), ("propose_document", "gui")]
     assert body["tools"][0]["description"] == "Read one file" and all(t["description"] for t in body["tools"])
     assert body["notice"] == "Only the GUI tools are offered: MCP servers not connected: git (see the GUI's terminal output)"
     assert [t["function"]["name"] for t in svc._offered][0] == "fs_read"  # kept for the estimate

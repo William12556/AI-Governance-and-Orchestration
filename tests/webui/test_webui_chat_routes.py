@@ -138,7 +138,7 @@ def test_t9_message_reply_with_tool_round(server, root):
     sent = provider.calls[0]
     assert sent["model"] == PLANNER_MODEL and sent["sampling"] == {"temperature": 0.3, "top_p": 0.95}
     assert sent["messages"][0]["content"].startswith("You are the planner")
-    assert sorted(t["function"]["name"] for t in sent["tools"]) == ["propose_document", "read_guide", "read_template", "work_status"]
+    assert sorted(t["function"]["name"] for t in sent["tools"]) == ["assess_approval", "propose_document", "read_guide", "read_template", "work_status"]
     assert provider.calls[1]["messages"][-1]["role"] == "tool"
 
     entry = out["list"]["sessions"][0]
