@@ -483,14 +483,21 @@ def test_t9_acceptance_after_ship(server, root):
     assert found["current_stage"] == "implement" and found["approvals"] == ["accept"]
     assert items_service.item(root, MANIFEST, A)["approvals"] == ["change"]  # not named by the run
     app, svc = make_app(server, root, planner=False)
+    hub = app[server.HUB_KEY]
+    manifest_fn = lambda: MANIFEST  # noqa: E731
+    cached = {}
 
     async def go(client):
         status, body = await _open(client, B, "accept")
         rid, sid = body["review"]["id"], body["session"]["id"]
-        return status, body["review"], await post(client, "/api/approvals", {"uuid": B, "stage": "accept",
-                                                                             "session": sid, "review": rid})
+        cached["before"] = items_service.find(items_service.cached_items(root, hub, manifest_fn), B)
+        out = await post(client, "/api/approvals", {"uuid": B, "stage": "accept", "session": sid, "review": rid})
+        cached["after"] = items_service.find(items_service.cached_items(root, hub, manifest_fn), B)
+        return status, body["review"], out
 
     status, review, (astatus, abody) = with_client(app, go)
+    # only ai/approvals.yaml changed: the route's state event renews the cached work items
+    assert cached["before"]["current_stage"] == "implement" and cached["after"]["current_stage"] is None
     assert status == 201
     assert review["documents"] == [] and review["findings"] == []
     assert review["engine"] == {"status": "ship", "rc": 0}
