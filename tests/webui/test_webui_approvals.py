@@ -1,4 +1,5 @@
-"""Review cards, assessments and approvals (change-6e97d1c0; prompt-6e97d1c0 T1 to T12).
+"""Review cards, assessments and approvals (change-6e97d1c0; prompt-6e97d1c0 T1 to T12,
+amendment 1: T1 stage without its document, T9 acceptance, T12 app.js).
 
 The fixture project links the repository's governance model, ai/engine/ and
 ai/core/ in, so the writer runs the real linter and an approval runs the
@@ -32,6 +33,7 @@ ORIGIN = f"http://{HOST_HEADER}"
 STATIC = REPO / "ai" / "webui" / "static"
 PLUGINS = REPO / "ai" / "webui" / "src" / "plugins"
 CHAT_JS = STATIC / "chat.js"
+APP_JS = STATIC / "app.js"
 ITEMS_JS = PLUGINS / "items" / "screen.js"
 DASH_JS = PLUGINS / "dashboard" / "screen.js"
 U, V = "f0f0f0f1", "f0f0f0f2"
@@ -130,6 +132,17 @@ def test_t1_closed_item_has_none(root):
     item = stages.scan(str(root), MANIFEST).work_items[A]
     assert items_service.approval_stages(MANIFEST, item) == ["change"]
     assert items_service.approval_stages(MANIFEST, item, closed=True) == []
+
+
+def test_t1_stage_without_its_document(root):
+    """Amendment 1 (FR-01 (i)): the prompt stage needs approval but has no prompt document."""
+    ok, text = approvals_service.run_approve(root, A, "change")
+    assert ok, text
+    item = stages.scan(str(root), MANIFEST).work_items[A]
+    assert item.current_stage == "prompt"
+    assert any(m.startswith("prompt: operator approval") for m in item.missing)
+    assert items_service.item(root, MANIFEST, A)["approvals"] == []
+    assert items_service.approval_stages(MANIFEST, item) == []
 
 
 # --- T2 (FR-02) ---
@@ -441,6 +454,55 @@ def test_t8_refusals(server, root):
     assert out["closed"][0] == 409 and "approved, not open" in out["closed"][1]["error"]
 
 
+# --- T9 (FR-01 (ii), FR-05; amendment 1) ---
+
+def _run_record(root: Path, task_uuid: str, complete: bool) -> None:
+    """An ended engine run of the prompt of task_uuid; .complete (SHIP) when complete."""
+    state = root / "ai" / "state"
+    state.mkdir(exist_ok=True)
+    record = {"pid": 2 ** 22 + 1, "started": "2020-01-01T09:00:00+00:00", "ended": "2020-01-01T09:30:00+00:00",
+              "task_file": f"ai/workspace/prompt/prompt-{task_uuid}-beta.md", "rc": 0}
+    (state / "run.json").write_text(json.dumps(record))
+    if complete:
+        (state / ".complete").write_text("SHIP\n")
+
+
+@pytest.mark.parametrize("case", ["other item", "ended"])
+def test_t9_accept_not_listed(root, case):
+    _run_record(root, A if case == "other item" else B, complete=case != "ended")
+    expected = "ship" if case == "other item" else "ended"
+    import engine_control, paths
+    assert engine_control.engine_state(paths.state_dir(root))["status"] == expected
+    found = items_service.item(root, MANIFEST, B)
+    assert found["current_stage"] == "implement" and found["approvals"] == []
+
+
+def test_t9_acceptance_after_ship(server, root):
+    _run_record(root, B, complete=True)
+    found = items_service.item(root, MANIFEST, B)
+    assert found["current_stage"] == "implement" and found["approvals"] == ["accept"]
+    assert items_service.item(root, MANIFEST, A)["approvals"] == ["change"]  # not named by the run
+    app, svc = make_app(server, root, planner=False)
+
+    async def go(client):
+        status, body = await _open(client, B, "accept")
+        rid, sid = body["review"]["id"], body["session"]["id"]
+        return status, body["review"], await post(client, "/api/approvals", {"uuid": B, "stage": "accept",
+                                                                             "session": sid, "review": rid})
+
+    status, review, (astatus, abody) = with_client(app, go)
+    assert status == 201
+    assert review["documents"] == [] and review["findings"] == []
+    assert review["engine"] == {"status": "ship", "rc": 0}
+    assert astatus == 200, abody
+    assert abody["message"].startswith(f"approved and committed: {B} accept") and abody["status_set"] is None
+    assert head_message(root) == f"approve: {B} accept"
+    assert stages.committed_approvals(str(root))[(B, "accept")] == {}  # no hashes
+    after = items_service.item(root, MANIFEST, B)
+    assert after["current_stage"] is None and after["approvals"] == []
+    assert after["next_action"]["what"] == "Complete"
+
+
 # --- T10 (FR-08) ---
 
 def test_t10_dashboard_entries(server, root):
@@ -548,5 +610,7 @@ def test_t12_static_checks():
         assert ".style." not in text and "setAttribute('style'" not in text
         assert "<script" not in text and "eval(" not in text and "new Function" not in text
         assert not re.search(r"https?://", text)
+    app_js = APP_JS.read_text()  # amendment 1: the shell passes open to initChat
+    assert "open: (id, params) => select(id, params) });" in app_js and "change-6e97d1c0" in app_js
     css = (STATIC / "app.css").read_text()
     assert ".msg.prop.review" in css and ".rassess" in css
