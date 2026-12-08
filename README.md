@@ -66,6 +66,10 @@ The engine's worker and reviewer are each bound to a provider and a model in `ai
 
 - Web interface for managing governance models and engine runs (*Planned*)
 
+![Web interface prototype: Dashboard with the planner chat and its settings drawer](docs/images/webui-prototype.png)
+
+*Planned:* prototype of the web interface with simulated data ([dev/mockups/webui-prototype.html](dev/mockups/webui-prototype.html)). The interface is in development and not yet released.
+
 [Return to Table of Contents](#table-of-contents)
 
 ---
@@ -189,6 +193,7 @@ This framework is experimental, serving as a learning exercise in AI agent gover
 | 4.4 | 2026-11-03 | Internal links changed from Obsidian anchor syntax to GitHub heading anchors |
 | 4.5 | 2026-11-03 | Table of Contents formatted as a bulleted list |
 | 4.6 | 2026-11-14 | §2.2: manual worker with Mistral Vibe has a profile (documented, not tested) |
+| 4.7 | 2026-12-08 | §2.3: web interface prototype image, marked *Planned* |
 
 ---
 
