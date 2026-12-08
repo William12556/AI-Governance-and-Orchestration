@@ -46,6 +46,14 @@ a blank line. A decision after the last operator message goes to the start
 of that message only when its time is before the message's; otherwise it
 waits for the next operator message. A line the operator message already
 starts with (the rejection message of reject) is not repeated.
+
+change-6e97d1c0 (FR-09): review, assessment and approval events are not
+sent as system messages either. An approval result is one line
+('Approval of <stage> of <uuid>: approved' or '...: failed: <reason>',
+reviews.context_line) placed like a decision line at the start of the next
+operator message. A review event adds no line (the operator message that
+requests the assessment names the review); an assessment adds none (the
+model has its tool result).
 """
 
 from __future__ import annotations
@@ -60,7 +68,7 @@ import stages
 from providers import query_omlx_context_window
 from services import items as items_service
 
-from chat import proposals
+from chat import proposals, reviews
 
 CONTEXT_MD_CHARS = 8000
 DEFAULT_WINDOW = 32768
@@ -215,13 +223,16 @@ def decision_prefixes(events: list[dict]) -> dict[int, list[str]]:
     operator messages go to the second; lines after the last one go to it
     only when their time is before its time. A line the message's content
     already starts with is left out (reject's own message names its proposal).
+    change-6e97d1c0 (FR-09): approval result lines are placed the same way.
     """
+    by_id = reviews.reviews_by_id(events)
     out: dict[int, list[str]] = {}
     waiting: list[tuple[str, dict]] = []
     last_user: int | None = None
     for i, e in enumerate(events):
-        if e.get("type") == "decision":
-            line = proposals.context_line(e)
+        if e.get("type") in ("decision", "approval"):
+            line = (proposals.context_line(e) if e["type"] == "decision"
+                    else reviews.context_line(e, by_id))
             if line:
                 waiting.append((line, e))
         elif e.get("type") == "message" and e.get("role") == "user":

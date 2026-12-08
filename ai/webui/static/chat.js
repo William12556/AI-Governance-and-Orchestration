@@ -43,6 +43,17 @@
   (a linter ERROR) shows the error and the card stays pending. Decided cards
   show their state and reason. No card action while a reply runs. Decision
   events are shown only through their proposal's card.
+
+  change-6e97d1c0 (work item 2d, FR-06): a review event is shown as a card:
+  'Review: <stage> of <uuid>', the stage's documents each marked committed
+  or uncommitted (links to Documents when the shell passes api.open, else
+  the path), a notice when any is uncommitted, the engine state of a stage
+  without documents, the linter findings, the latest assessment of the
+  planner or why there is none, and the state. An open card offers Approve
+  (POST /api/approvals); the button is disabled while the request runs and
+  the result (message, status set) or the failure is shown on the card. No
+  card action while a reply runs; an approved card has no action.
+  Assessment and approval events are shown only through their review's card.
   Copyright (c) 2026 William Watson. MIT License.
 */
 
@@ -156,10 +167,12 @@ export function renderText(text) {
 /* ---------- the chat region ---------- */
 export function initChat(api) {
   const { element, region, get, post, on, show } = api;
+  const open = api.open;  // change-6e97d1c0 (FR-06): Documents links, when the shell passes it
   const prefs = loadPrefs();
   const state = {
     sessions: [], current: 'project', view: null, models: null, profiles: null,
     cardNotes: new Map(),   // change-22173e83: p-id -> {error} or {reset} shown on the card
+    reviewNotes: new Map(), // change-6e97d1c0: r-id -> {busy} or {error} shown on the review card
     pending: null,   // {reply, box, think, thinkText, tools, toolEls, textEl, text, frame}
     query: '', listTimer: 0, stateTimer: 0,
   };
@@ -554,6 +567,93 @@ export function initChat(api) {
     return box;
   }
 
+  /* change-6e97d1c0 (FR-06): review cards */
+  const UNCOMMITTED_NOTICE = 'Uncommitted documents: the approval records them as they are now. Commit them afterwards; the change document’s status change, if any, is also left to commit.';
+
+  function docPath(path) {
+    if (!open) return el('code', 'small', path);
+    const b = el('button', 'link');
+    b.type = 'button';
+    b.append(el('code', 'small', path));
+    b.addEventListener('click', () => open('docs', { path }));
+    return b;
+  }
+
+  function reviewCard(e, running) {
+    const r = e.review || {};
+    const a = e.assessment || null;
+    const ap = e.approval || null;
+    const st = r.state || 'open';
+    const card = el('div', `msg prop review ${st}`);
+    const head = el('div', 'prophead');
+    head.append(el('strong', '', `Review: ${r.stage || ''} of ${r.uuid || ''}`), el('span', `chip pstate ${st}`, st));
+    card.append(head, el('div', 'small muted', r.id || ''));
+
+    const docs = r.documents || [];
+    if (docs.length) {
+      const list = el('div', 'rdocs');
+      for (const d of docs) {
+        const line = el('div', 'row');
+        line.append(docPath(d.path), el('span', `chip ${d.committed ? 's-done' : 's-blocked'}`, d.committed ? 'committed' : 'uncommitted'));
+        list.append(line);
+      }
+      card.append(list);
+      if (docs.some(d => !d.committed)) card.append(el('div', 'alert notice small', UNCOMMITTED_NOTICE));
+    } else card.append(el('div', 'small muted', 'No documents: this stage records no document hashes.'));
+    if (r.engine) {
+      const rc = r.engine.rc !== null && r.engine.rc !== undefined ? ` · rc ${r.engine.rc}` : '';
+      card.append(el('div', 'small', `Engine: ${r.engine.status || 'unknown'}${rc}`));
+    }
+
+    const findings = r.findings || [];
+    if (findings.length) {
+      const det = el('details', 'propbody');
+      det.open = true;
+      det.append(el('summary', '', `Linter findings (${findings.length})`), el('pre', 'code', findings.join('\n')));
+      card.append(det);
+    } else card.append(el('div', 'small muted', 'No linter findings'));
+
+    const verdict = el('div', 'rassess');
+    if (a) {
+      verdict.append(el('div', 'lbl', `Planner’s assessment: ${a.recommendation}`));
+      const t = el('div', 'mtext');
+      t.append(renderText(a.assessment || ''));
+      verdict.append(t);
+    } else verdict.append(el('div', 'small muted', r.planner === false ? 'No planner model configured' : 'Waiting for the planner’s assessment'));
+    card.append(verdict);
+
+    if (ap) {
+      if (ap.state === 'approved') {
+        card.append(el('pre', 'code', ap.message || 'approved'));
+        if (ap.status_set) card.append(el('div', 'small', `Status set: ${ap.status_set.field} = ${ap.status_set.value} in ${ap.status_set.path}`));
+      } else {
+        card.append(el('div', 'err small', 'The approval failed; the status change was undone.'), el('pre', 'code', ap.message || ''));
+      }
+    }
+    const note = state.reviewNotes.get(r.id) || {};
+    if (note.error) card.append(el('div', 'err small', note.error));
+    if (st === 'open' && !running) {
+      const approve = button(note.busy ? 'Approving…' : 'Approve', 'b sm p', () => {
+        state.reviewNotes.set(r.id, { busy: true });
+        approve.disabled = true;
+        approve.textContent = 'Approving…';
+        act('Approve', async () => {
+          try {
+            const out = await post('/api/approvals', { uuid: r.uuid, stage: r.stage, session: state.current, review: r.id });
+            state.reviewNotes.delete(r.id);
+            showView(out.view);
+          } catch (err) {
+            state.reviewNotes.set(r.id, { error: `Approve: ${err.message}` });
+            await loadSession();
+          }
+        });
+      });
+      approve.disabled = Boolean(note.busy);
+      card.append(actionRow(approve));
+    }
+    return card;
+  }
+
   function actionRow(...buttons) {
     const row = el('div', 'mact');
     row.append(...buttons);
@@ -568,6 +668,7 @@ export function initChat(api) {
     const shown = [];     // {e, node}
     for (const e of events) {
       if (e.type === 'proposal') { nodes.push(proposalCard(e, running)); continue; }  // change-22173e83
+      if (e.type === 'review') { nodes.push(reviewCard(e, running)); continue; }  // change-6e97d1c0
       if (e.type === 'error') {
         const n = el('div', 'alert notice small');
         n.append(el('div', '', e.text));

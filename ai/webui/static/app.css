@@ -196,3 +196,9 @@ tr.prow:not(.sel){background:light-dark(#f2f7ff,#18202c)}
  .fill>.note{margin-top:0}
  .fill.split>.details{padding-bottom:0}
 }
+/* Review cards (change-6e97d1c0, FR-06): documents and their commit state, findings, assessment, Approve */
+.msg.prop.review.open{border-left-color:var(--accent)}.msg.prop.review.approved{border-left-color:var(--ok)}
+.pstate.open{border-color:var(--accent);color:var(--accent)}.pstate.approved{border-color:var(--ok);color:var(--ok)}
+.rdocs{margin:4px 0}.rdocs .row{gap:6px;flex-wrap:wrap}
+.rassess{margin:6px 0;padding:6px 8px;border:1px solid var(--border);border-radius:6px}
+.msg.prop.review pre.code{white-space:pre-wrap}

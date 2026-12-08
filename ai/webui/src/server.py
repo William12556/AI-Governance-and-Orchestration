@@ -17,6 +17,8 @@ Routes:
     /api/proposals/...          proposal decisions (change-22173e83; _add_chat_routes)
     POST /api/docs/{uuid}/{kind}  direct edit of a document group (change-b93e1a9b;
                                 _add_chat_routes, matched before the docs plugin's routes)
+    POST /api/reviews           open a review card (change-6e97d1c0; _add_chat_routes)
+    POST /api/approvals         approve an open review (change-6e97d1c0; _add_chat_routes)
     /api/<id>/...               plugin routes (plugins.py)
 
 Every request passes the security middleware (security.py, design §6.0).
@@ -67,6 +69,7 @@ if web is not None:
     from providers import ConfigError  # noqa: E402  change-b6ea5352
     from services import writer  # noqa: E402  change-b93e1a9b (FR-09)
     from services.writer import EditError, WriteError  # noqa: E402  change-22173e83, change-b93e1a9b
+    from services.approvals import ApprovalError  # noqa: E402  change-6e97d1c0
 
 HOST = "127.0.0.1"  # CON-04, design §6.0: never 0.0.0.0
 DEFAULT_PORT = 8731
@@ -292,6 +295,14 @@ def _add_chat_routes(app: "web.Application", chat: "ChatService") -> None:
     The last is registered here, before the plugin sub-applications, so it
     is matched before the docs plugin's GET routes under /api/docs/.
 
+    change-6e97d1c0 (work item 2d, design §5.2, §7.4):
+
+        POST /api/reviews                        {uuid, stage} -> 201 {session, review, reply?, error?},
+                                                 200 for the open review of that stage (FR-02)
+        POST /api/approvals                      {uuid, stage, session, review} -> {message, status_set,
+                                                 view}; 422 {error, message} when approve.py fails,
+                                                 422 {error, findings} on a linter ERROR (FR-04)
+
     Services run in threads or as tasks, so the poller is not blocked; the
     route handlers read the service from app[CHAT_KEY].
     """
@@ -316,6 +327,11 @@ def _add_chat_routes(app: "web.Application", chat: "ChatService") -> None:
             return _error(f"Configuration: {e}", 500)
         except WriteError as e:  # change-22173e83 (FR-06): every write of the accept is undone
             return web.json_response({"error": e.message, "findings": e.findings}, status=e.status)
+        except ApprovalError as e:  # change-6e97d1c0 (FR-04): refused, or approve.py failed
+            body = {"error": e.message}
+            if e.output is not None:
+                body["message"] = e.output
+            return web.json_response(body, status=e.status)
         except EditError as e:  # change-b93e1a9b (FR-09): refused before any write
             body = {"error": e.message, "problems": e.problems}
             if e.field:
@@ -474,6 +490,21 @@ def _add_chat_routes(app: "web.Application", chat: "ChatService") -> None:
             return web.json_response(await asyncio.to_thread(work))
         return await guarded(go)
 
+    # --- change-6e97d1c0 (FR-02, FR-04) ---
+
+    async def open_review(request: web.Request) -> web.Response:
+        async def go():
+            body = await json_body(request)
+            status, out = await service(request).open_review(body)
+            return web.json_response(out, status=status)
+        return await guarded(go)
+
+    async def approve(request: web.Request) -> web.Response:
+        async def go():
+            body = await json_body(request)
+            return web.json_response(await service(request).approve(body))
+        return await guarded(go)
+
     async def context_use(request: web.Request) -> web.Response:
         async def go():
             session_id = request.query.get("session", "")
@@ -502,6 +533,8 @@ def _add_chat_routes(app: "web.Application", chat: "ChatService") -> None:
     app.router.add_get("/api/proposals", list_proposals)  # change-b93e1a9b
     app.router.add_post("/api/proposals/{id}/edit", edit_proposal)
     app.router.add_post("/api/docs/{uuid:[0-9a-f]{8}}/{kind}", edit_document)
+    app.router.add_post("/api/reviews", open_review)  # change-6e97d1c0
+    app.router.add_post("/api/approvals", approve)
 
 
 # --- main (FR-02, FR-03, FR-08) ---

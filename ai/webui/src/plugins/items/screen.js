@@ -3,8 +3,7 @@
   FR-01-08; change-1577d969).
   Table of work items with search, stage filter and "Show closed"; sorted by
   current stage in manifest order (complete last), then last activity, newest
-  first. Selecting a row shows the details panel below the table. Read-only:
-  no action buttons. Re-fetched on state events, keeping search, filter and
+  first. Selecting a row shows the details panel below the table. Re-fetched on state events, keeping search, filter and
   selection. api.params: {stage} sets the filter, {uuid} selects an item.
   Document paths in the details panel open the Documents screen
   (change-b82c3087).
@@ -17,6 +16,11 @@
   (FR-11); the details heading stays visible while the details scroll and
   the selected row is centred in the list when the details open or the
   selection changes (FR-12).
+  change-6e97d1c0 (FR-07): the stage table row of each stage in the item's
+  approvals (none for a closed item) has 'Review and approve': it posts
+  /api/reviews and opens the item's planner session, where the review card
+  is shown, with the chat region shown (api.openPlannerSession). The
+  approval itself is the card's Approve; nothing is approved here.
   Text is set with textContent only; no inline script or style (CSP).
   Copyright (c) 2026 William Watson. MIT License.
 */
@@ -60,6 +64,29 @@ function chips(item) {
 function nextAction(item) {
   const na = item.next_action;
   return na.who ? `${na.who}: ${na.what}` : na.what;
+}
+
+/* change-6e97d1c0 (FR-07): open a review card for a stage, then the item's planner session */
+function reviewButton(api, item, stage) {
+  const box = el('span', 'row');
+  const err = el('span', 'err small');
+  const b = el('button', 'b sm p', 'Review and approve');
+  b.type = 'button';
+  b.title = `Open a review card for the ${stage} stage of ${item.uuid} in its planner session`;
+  b.addEventListener('click', async () => {
+    err.textContent = '';
+    b.disabled = true;
+    try {
+      await api.post('/api/reviews', { uuid: item.uuid, stage });
+      if (api.openPlannerSession) await api.openPlannerSession(item.uuid);
+    } catch (e) {
+      err.textContent = `Review and approve: ${e.message}`;
+    } finally {
+      b.disabled = false;
+    }
+  });
+  box.append(b, err);
+  return box;
 }
 
 /* change-b82c3087 (FR-06): a document path opens the Documents screen on that document */
@@ -226,8 +253,12 @@ export async function render(api) {
       }
       const statuses = docs.map(d => d.status).filter(s => s !== null && s !== undefined);
       const tr = el('tr');
+      const state = el('span', 'row');
+      state.append(chip(c.state, CHIP_CLASS[c.state]));
+      // change-6e97d1c0 (FR-07): a stage that needs the operator's approval
+      if (!item.closed && (item.approvals || []).includes(c.stage)) state.append(reviewButton(api, item, c.stage));
       tr.append(cell(c.stage), cell(paths), cell(statuses.length ? statuses.join(', ') : '—', 'small'),
-        cell(chip(c.state, CHIP_CLASS[c.state])));
+        cell(state));
       sBody.append(tr);
     }
     stageTable.append(sHead, sBody);

@@ -2,6 +2,10 @@
   Dashboard screen (design-7d400678 §14.0; requirements FR-08, read-only part; change-1577d969).
   Cards Engine, Engine context budget and Git; Waiting for you; Pipeline;
   Notices. Data from GET /api/dashboard/; re-fetched on state events.
+  change-6e97d1c0 (FR-08): a review entry opens its work item's planner
+  session (api.openPlannerSession); a proposal entry opens Documents on its
+  target document ({path}) or, without one, Documents. Other entries with a
+  work item open it in Work items.
   Text is set with textContent only; no inline script or style (CSP).
   Copyright (c) 2026 William Watson. MIT License.
 */
@@ -60,6 +64,19 @@ function gitCard(git) {
   return card;
 }
 
+/* change-6e97d1c0 (FR-08): what a Waiting for you entry opens, or null */
+function entryAction(api, entry, err) {
+  if (entry.kind === 'review' && entry.uuid && api.openPlannerSession) {
+    return () => {
+      err.textContent = '';
+      api.openPlannerSession(entry.uuid).catch(e => { err.textContent = `Planner session: ${e.message}`; });
+    };
+  }
+  if (entry.kind === 'proposal') return () => api.open('docs', entry.path ? { path: entry.path } : undefined);
+  if (entry.uuid) return () => api.open('items', { uuid: entry.uuid });
+  return null;
+}
+
 function waitingList(api, waiting) {
   const card = el('div', 'card');
   if (!waiting.length) {
@@ -68,11 +85,13 @@ function waitingList(api, waiting) {
   }
   for (const entry of waiting) {
     const line = el('div');
-    if (entry.uuid) {
+    const err = el('span', 'err small');
+    const action = entryAction(api, entry, err);
+    if (action) {
       const link = el('button', 'link', entry.text);
       link.type = 'button';
-      link.addEventListener('click', () => api.open('items', { uuid: entry.uuid }));
-      line.append(link);
+      link.addEventListener('click', action);
+      line.append(link, err);
     } else {
       line.textContent = entry.text;
     }

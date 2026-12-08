@@ -7,6 +7,15 @@ from git read commands (git status, git rev-list), and the Waiting for you
 list, pipeline counts and notices from the work items service. No model
 call (NFR-06), no write. Only what work item 1c can compute is returned:
 no planner card, activity or proposals (operator decision 2026-12-03).
+
+change-6e97d1c0 (FR-08, FR-08-02): after the approval and ready entries and
+before the blocked entry, Waiting for you lists one review entry per open
+review ({kind: review, uuid, text: 'Review open: <stage> of <uuid>
+<title>'}) and one proposal entry per pending proposal ({kind: proposal,
+uuid, path, text: 'Proposal pending: <doc> of <uuid or new work
+item>'}), read from the chat session files. Those entries are not cached
+(a session change is not a workspace, engine or config event); they are
+added to the cached result on each call.
 """
 
 from __future__ import annotations
@@ -18,6 +27,7 @@ from typing import Any
 
 import engine_control
 import paths
+from chat import proposals, reviews, sessions
 from services import Cache
 from services import items as items_service
 
@@ -49,14 +59,52 @@ def _days_since(iso: str, now: float) -> int:
     return int((now - datetime.datetime.fromisoformat(iso).timestamp()) // 86400)
 
 
+def session_entries(project_root: str | Path, manifest, work: dict[str, Any]) -> list[dict[str, Any]]:
+    """
+    The review and proposal entries of Waiting for you (change-6e97d1c0,
+    FR-08): open reviews oldest first, then pending proposals newest first.
+    None without a sessions folder.
+    """
+    if not (Path(project_root) / sessions.SESSIONS_REL).is_dir():
+        return []
+    store = sessions.SessionStore(project_root)
+    out: list[dict[str, Any]] = []
+    for r in reviews.open_all(store):
+        it = items_service.find(work, r["uuid"]) if r.get("uuid") else None
+        label = _label(it) if it else str(r.get("uuid") or "")
+        out.append({"kind": "review", "uuid": r["uuid"],
+                    "text": f"Review open: {r['stage']} of {label}"})
+    for p in proposals.pending_all(store, project_root, manifest):
+        out.append({"kind": "proposal", "uuid": p.get("uuid"), "path": p.get("path"),
+                    "text": f"Proposal pending: {p.get('doc')} of {p.get('uuid') or 'new work item'}"})
+    return out
+
+
+def with_session_entries(result: dict[str, Any], entries: list[dict[str, Any]]) -> dict[str, Any]:
+    """result with entries inserted in waiting after the approval and ready entries (change-6e97d1c0)."""
+    if not entries:
+        return result
+    waiting = list(result["waiting"])
+    at = next((i for i, w in enumerate(waiting) if w["kind"] not in ("approval", "ready")), len(waiting))
+    return {**result, "waiting": waiting[:at] + entries + waiting[at:]}
+
+
 def dashboard(project_root: str | Path, manifest, work: dict[str, Any] | None = None,
               now: float | None = None) -> dict[str, Any]:
     """
     Engine, budget, git, waiting, pipeline and notices. work is a result of
-    items_service.items(); computed when not given.
+    items_service.items(); computed when not given. change-6e97d1c0: the
+    review and proposal entries of the chat sessions are included.
     """
-    now = time.time() if now is None else now
     work = items_service.items(project_root, manifest) if work is None else work
+    return with_session_entries(_dashboard(project_root, manifest, work, now),
+                                session_entries(project_root, manifest, work))
+
+
+def _dashboard(project_root: str | Path, manifest, work: dict[str, Any],
+               now: float | None = None) -> dict[str, Any]:
+    """dashboard() without the session entries (the cached part)."""
+    now = time.time() if now is None else now
     state_dir = paths.state_dir(project_root)
     engine = engine_control.engine_state(state_dir)
     budget = engine_control.read_budget(state_dir)
@@ -106,9 +154,11 @@ def dashboard(project_root: str | Path, manifest, work: dict[str, Any] | None = 
 
 
 def cached_dashboard(project_root: str | Path, hub, manifest_fn) -> dict[str, Any]:
-    """dashboard() cached until the hub's next state event for workspace, engine or config (FR-05)."""
-    def compute() -> dict[str, Any]:
-        manifest = manifest_fn()
-        work = items_service.cached_items(project_root, hub, lambda: manifest)
-        return dashboard(project_root, manifest, work)
-    return _cache.get(project_root, hub, compute)
+    """
+    dashboard() cached until the hub's next state event for workspace, engine
+    or config (FR-05); change-6e97d1c0: the session entries are read on each call.
+    """
+    manifest = manifest_fn()
+    work = items_service.cached_items(project_root, hub, lambda: manifest)
+    base = _cache.get(project_root, hub, lambda: _dashboard(project_root, manifest, work))
+    return with_session_entries(base, session_entries(project_root, manifest, work))

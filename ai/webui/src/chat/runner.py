@@ -41,6 +41,13 @@ listing and the operator's edit (FR-02, FR-03); only a session of kind new
 is linked to a new work item (FR-04); delete, edit and regenerate supersede
 the pending proposals of the reply groups they remove (FR-06); regenerate
 records a model or profile that differs from the entry's (FR-07).
+
+change-6e97d1c0 (work item 2d): open_review() opens a review card in the
+work item's planner session and asks the planner for its assessment
+(FR-02); the ToolSet of a reply records assess_approval assessments in its
+own session (FR-03); approve() runs the card's Approve through
+services/approvals.py and appends the approval event (FR-04, FR-05). The
+view annotates review events with their state, assessment and approval.
 """
 
 from __future__ import annotations
@@ -56,10 +63,11 @@ import engine_control
 import paths
 from manifest import load_manifest, locate_manifest
 from providers import ConfigError, query_omlx_context_window
+from services import approvals as approvals_service
 from services import items as items_service
 from services import writer
 
-from chat import binding, context, omlx_admin, profiles, proposals, sessions, tools
+from chat import binding, context, omlx_admin, profiles, proposals, reviews, sessions, tools
 
 log = logging.getLogger("webui.chat")
 WINDOW_TTL = 60.0
@@ -244,6 +252,7 @@ class ChatService:
             return None
         events, warnings = self.store.visible(session_id)  # change-fba779c0 (FR-02)
         events = proposals.annotate(events)  # change-22173e83 (FR-03)
+        events = reviews.annotate(events)  # change-6e97d1c0 (FR-06)
         status = None
         if entry.get("uuid"):  # an item session or a linked session (change-22173e83, FR-08)
             found = (context.item_status(self.project_root, self.manifest(), entry["uuid"]) if fresh
@@ -861,6 +870,115 @@ class ChatService:
         await self._act(session_id, work)
         return await self.start(session_id, f"Proposal {proposal_id} rejected: {reason}", model, profile)
 
+    # --- reviews and approvals (change-6e97d1c0) ---
+
+    def _assessor(self, session_id: str) -> Callable[[dict], str]:
+        """The assess callable of a reply's ToolSet: records an assessment of this session's open review."""
+        return lambda arguments: reviews.record_assessment(self.store, session_id, arguments)
+
+    @staticmethod
+    def _uuid_stage(body: dict) -> tuple[str, str]:
+        uuid, stage = body.get("uuid"), body.get("stage")
+        if not isinstance(uuid, str) or not sessions.UUID_PATTERN.match(uuid):
+            raise RequestError(404, f"work item {uuid}: not found", "uuid")
+        if not isinstance(stage, str) or not stage:
+            raise RequestError(400, "stage: must be a stage id", "stage")
+        return uuid, stage
+
+    async def open_review(self, body: dict) -> tuple[int, dict]:
+        """
+        POST /api/reviews {uuid, stage} (FR-02): the stage must be in the work
+        item's approvals (400; 404 unknown item). The item's planner session is
+        opened as open_item does; an open review of that stage in it is
+        returned (200). Otherwise a review event is appended and, when a planner
+        model is configured and no reply of the session runs, a reply starts
+        with the request message. Returns (201 or 200, {session, review,
+        reply?, error?}); error says why no reply started.
+        """
+        uuid, stage = self._uuid_stage(body)
+
+        def work() -> tuple[int, dict]:
+            manifest = self.manifest()
+            found = items_service.item(self.project_root, manifest, uuid)  # fresh: no cache
+            if found is None:
+                raise RequestError(404, f"work item {uuid}: not found", "uuid")
+            if stage not in found["approvals"]:
+                raise RequestError(400, f"{uuid} {stage}: the stage does not need approval; "
+                                        f"stages that do: {', '.join(found['approvals']) or 'none'}", "stage")
+            entry, _ = self.open_item(uuid)
+            with self.store._lock:
+                events, _ = self.store.visible(entry["id"])
+                existing = reviews.open_review(events, uuid, stage)
+                if existing is not None:
+                    return 200, {"session": entry, "review": existing}
+            saved = entry.get("model") or self.providers.planner()[0]
+            review = reviews.build_review(self.project_root, manifest, found, stage, planner=bool(saved))
+            with self.store._lock:  # a second request for the same stage meanwhile
+                events, _ = self.store.visible(entry["id"])
+                existing = reviews.open_review(events, uuid, stage)
+                if existing is not None:
+                    return 200, {"session": entry, "review": existing}
+                reviews.record_review(self.store, entry["id"], review)
+            return 201, {"session": self.store.get(entry["id"]) or entry, "review": review}
+
+        status, out = await asyncio.to_thread(work)
+        if status != 201 or not out["review"]["planner"] or out["session"]["id"] in self.running:
+            return status, out
+        review = out["review"]
+        try:
+            out["reply"] = await self.start(out["session"]["id"],
+                                            reviews.request_message(stage, uuid, review["id"]))
+        except RequestError as e:  # the review stays open; the operator can ask in the chat
+            out["error"] = e.message
+        return status, out
+
+    def _open_review_of(self, session_id: str, review_id: Any, uuid: str, stage: str) -> dict:
+        """The open review review_id of the session naming uuid and stage; 404 unknown, 409 otherwise."""
+        events, _ = self.store.visible(session_id)
+        if not isinstance(review_id, str) or not reviews.REVIEW_ID.match(review_id):
+            raise RequestError(404, f"review {review_id}: not found in session {session_id}", "review")
+        review = reviews.find(events, review_id)
+        if review is None:
+            raise RequestError(404, f"review {review_id}: not found in session {session_id}", "review")
+        current = reviews.state(events, review_id)
+        if current != reviews.OPEN:
+            raise RequestError(409, f"review {review_id} is {current}, not open", "review")
+        if review.get("uuid") != uuid or review.get("stage") != stage:
+            raise RequestError(409, f"review {review_id} is the review of {review.get('stage')} of "
+                                    f"{review.get('uuid')}, not of {stage} of {uuid}", "review")
+        return review
+
+    async def approve(self, body: dict) -> dict:
+        """
+        POST /api/approvals {uuid, stage, session, review} (FR-04, FR-05): the
+        operator's Approve of an open review. 404 unknown session or review,
+        409 review not open or not of that uuid and stage, while a reply of
+        the session runs, or the stage no longer needs approval; 422 linter
+        ERROR on the status change (WriteError) or approve.py failed
+        (ApprovalError 422 with its output; the status change undone, the
+        approval event failed, the review open). Returns {message,
+        status_set, view}.
+        """
+        uuid, stage = self._uuid_stage(body)
+        session_id = self._session_of(body)
+        review_id = body.get("review")
+
+        def work() -> dict:
+            self._open_review_of(session_id, review_id, uuid, stage)
+            manifest = self.manifest()
+            result = approvals_service.approve(
+                self.project_root, manifest, uuid, stage,
+                check=lambda: self._open_review_of(session_id, review_id, uuid, stage))
+            reviews.record_approval(self.store, session_id, review_id, result["state"], result["message"],
+                                    result["status_set"])
+            if result["state"] != "approved":
+                raise approvals_service.ApprovalError(
+                    422, reviews.first_line(result["message"]) or "approve.py failed", result["message"])
+            return {"message": result["message"], "status_set": result["status_set"],
+                    "view": self.view(session_id, fresh=True)}
+
+        return await self._act(session_id, work)
+
     async def _append(self, session_id: str, event: dict) -> None:
         await asyncio.to_thread(self.store.append, session_id, event)
 
@@ -878,7 +996,8 @@ class ChatService:
             if notice:
                 await self._append(session_id, {"type": "error", "text": notice, "time": _now()})
             toolset = await asyncio.to_thread(tools.ToolSet, self.project_root, manifest, client, self.hub,
-                                              self._recorder(session_id))  # change-22173e83 (FR-01)
+                                              self._recorder(session_id),  # change-22173e83 (FR-01)
+                                              self._assessor(session_id))  # change-6e97d1c0 (FR-03)
             self._offered = toolset.offered  # change-b6ea5352 (FR-06, FR-11)
             window = await self.window(provider_name, model)
             entry = self.entry(session_id) or {"kind": sessions.kind_of(session_id)}

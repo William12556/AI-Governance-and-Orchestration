@@ -6,6 +6,10 @@ Wraps stages.scan of ai/core/ and adds per work item: title, stage chips,
 next action, closed state and last activity. Everything comes from the
 documents, the manifest and git read commands (git log, git status,
 git rev-parse); no model call (NFR-06), no write.
+
+change-6e97d1c0 (FR-01): each work item carries approvals, the ids of its
+stages whose missing entry is an operator approval or a stale approval, in
+stage order; a closed item has none.
 """
 
 from __future__ import annotations
@@ -152,6 +156,26 @@ def _next_action(manifest, item) -> dict[str, str]:
     return {"who": owner, "what": item.current_stage}
 
 
+# change-6e97d1c0 (FR-01): missing entries that need the operator's (re-)approval
+APPROVAL_ENTRIES = ("operator approval", "the approval does not match")
+
+
+def approval_stages(manifest, item, closed: bool = False) -> list[str]:
+    """
+    The ids of the item's stages whose missing entry is an operator approval
+    or a stale approval, in manifest stage order; none for a closed item
+    (change-6e97d1c0, FR-01).
+    """
+    if closed:
+        return []
+    wanted = set()
+    for entry in item.missing:
+        stage_id, _, rest = entry.partition(": ")
+        if rest.startswith(APPROVAL_ENTRIES):
+            wanted.add(stage_id)
+    return [st.id for st in manifest.stages if st.id in wanted]
+
+
 def _build(project_root: str | Path, manifest, item, commits: dict[str, int], dirty: set[str],
            in_git: bool, now: float) -> dict[str, Any]:
     latest: float | None = None
@@ -180,6 +204,7 @@ def _build(project_root: str | Path, manifest, item, commits: dict[str, int], di
         "closed": closed,
         "last_activity": _iso(latest) if latest is not None else None,
         "inactive": inactive,
+        "approvals": approval_stages(manifest, item, closed),  # change-6e97d1c0 (FR-01)
     }
 
 

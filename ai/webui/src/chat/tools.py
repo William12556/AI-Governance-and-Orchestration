@@ -9,14 +9,18 @@ Offered tools:
               '{PROJECT_ROOT}' substituted in command, args and env values as
               the engine does; connected on first use and closed with the
               application.
-    GUI       work_status, read_template, read_guide, propose_document.
+    GUI       work_status, read_template, read_guide, assess_approval,
+              propose_document.
 
 No write tool is ever offered, and dispatch() refuses at call time every name
 that is not in the offered set (CON-09). change-22173e83: propose_document
 validates a document proposal (chat/proposals.py) and records it in the
 session through the ToolSet's record callable; it writes no project file.
 The operator's accept writes the document (services/writer.py). No command is run on behalf of the
-model. Results are truncated to MAX_RESULT_CHARS. A reply uses at most
+model. Results are truncated to MAX_RESULT_CHARS. change-6e97d1c0: assess_approval records the planner's
+assessment of an open review of the calling session (chat/reviews.py)
+through the ToolSet's assess callable; it never approves (CON-08) and
+writes no project file. A reply uses at most
 MAX_ROUNDS tool rounds (runner.py). When mcp_servers is absent or fails to
 connect, only the GUI tools are offered and the failure is reported once.
 """
@@ -32,13 +36,14 @@ from typing import Any, Callable
 from providers import ConfigError, validate_timeout
 from services import items as items_service
 
-from chat import proposals
+from chat import proposals, reviews
 
 MAX_ROUNDS = 8
 MAX_RESULT_CHARS = 20000
 DEFAULT_MCP_TIMEOUT = 120.0
 PLACEHOLDER = "{PROJECT_ROOT}"
-GUI_TOOL_NAMES = ("work_status", "read_template", "read_guide", "propose_document")  # change-22173e83
+# change-22173e83; change-6e97d1c0: assess_approval directly before propose_document, which stays last
+GUI_TOOL_NAMES = ("work_status", "read_template", "read_guide", "assess_approval", "propose_document")
 
 
 def truncate(text: str, limit: int = MAX_RESULT_CHARS) -> str:
@@ -185,12 +190,14 @@ class ToolSet:
     """The tools offered for one reply and their dispatcher."""
 
     def __init__(self, project_root: str | Path, manifest: Any, mcp_client: Any = None,
-                 hub: Any = None, record: Callable[[dict], str] | None = None) -> None:
+                 hub: Any = None, record: Callable[[dict], str] | None = None,
+                 assess: Callable[[dict], str] | None = None) -> None:
         self.project_root = Path(project_root)
         self.manifest = manifest
         self.mcp = mcp_client
         self.hub = hub
         self.record = record  # change-22173e83: stores a valid proposal in the session; returns its id
+        self.assess = assess  # change-6e97d1c0: records an assessment in the session; returns the result text
         self.guides = guide_files(project_root, manifest)
         self.kinds = sorted(manifest.documents)
         self.offered: list[dict] = []
@@ -217,6 +224,19 @@ class ToolSet:
             tool("read_guide",
                  f"One guide by exact file name. Available: {guides}.",
                  _schema({"name": _choice(list(self.guides))}, ["name"])),
+            # change-6e97d1c0 (FR-03)
+            tool("assess_approval",
+                 "Record your assessment of an open review for the operator, who decides on the "
+                 "approval. This tool records an assessment only; it never approves and writes no "
+                 "project file. review: the review id (r-<8 hex>) named in the operator's request; "
+                 "recommendation: approve or revise; assessment: your reasons (at most "
+                 f"{reviews.MAX_ASSESSMENT_CHARS} characters). A later assessment of the same review "
+                 "replaces the earlier one on the card.",
+                 _schema({"review": {"type": "string", "description": "review id r-<8 hex>"},
+                          "recommendation": _choice(list(reviews.RECOMMENDATIONS)),
+                          "assessment": {"type": "string", "maxLength": reviews.MAX_ASSESSMENT_CHARS,
+                                         "description": "the reasons for the recommendation"}},
+                         ["review", "recommendation", "assessment"])),
             # change-22173e83 (FR-01)
             tool("propose_document",
                  "Record a governance document proposal for the operator, who accepts or rejects it in "
@@ -256,6 +276,8 @@ class ToolSet:
                 text = await asyncio.to_thread(self._read_guide, arguments.get("name"))
             elif name == "propose_document":  # change-22173e83
                 text = await asyncio.to_thread(self._propose, arguments)
+            elif name == "assess_approval":  # change-6e97d1c0 (FR-03)
+                text = await asyncio.to_thread(self._assess, arguments)
             else:
                 text = await self.mcp.call_tool(name, arguments)
         except Exception as e:  # noqa: BLE001 - a tool error goes back to the model
@@ -301,3 +323,13 @@ class ToolSet:
             return "Error: propose_document: a proposal is recorded only in a chat reply"
         pid = self.record(proposal)
         return f"Proposal {pid} recorded for the operator's decision."
+
+    def _assess(self, arguments: dict) -> str:
+        """
+        Record an assessment of an open review of the calling session
+        (change-6e97d1c0, FR-03): 'Assessment recorded for review <r-id>; the
+        operator decides.' or 'Error: <reason>'. Nothing is approved.
+        """
+        if self.assess is None:
+            return "Error: assess_approval: an assessment is recorded only in a chat reply"
+        return self.assess(arguments)

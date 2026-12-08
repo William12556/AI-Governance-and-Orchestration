@@ -47,6 +47,12 @@ change-b93e1a9b (work item 2c2):
              given (for 'fields': the non-generated root fields; generated
              ones are kept), so a key removed in the text area is removed
              from the document. Proposals keep the key-by-key merge.
+
+change-6e97d1c0 (work item 2d, FR-04): complete_status_locked() sets the
+status an approval completes (approval_status from -> to) through the same
+revision path (_revise_text, write_atomic, linter, undo). The caller holds
+LOCK (services/approvals.py holds it to the end of approve.py or the undo);
+this module still never writes approvals.yaml.
 """
 
 from __future__ import annotations
@@ -471,6 +477,63 @@ def _apply_locked(root: Path, manifest: Any, proposal: dict, pid: str, today: da
         raise
     return {"path": rel, "uuid": uuid, "written": written,
             "warnings": [ln for ln in mine if ln.startswith("WARN")], "status_reset": reset}
+
+
+# --- status completion of an approval (change-6e97d1c0, FR-04) ---
+
+STATUS_NOTE = "Status set to {to} for approval (operator)"  # its version_history entry
+
+
+def complete_status_locked(project_root: str | Path, manifest: Any, kind: str, uuid: str, *,
+                           today: datetime.date | None = None, python: str | None = None,
+                           timeout: float = LINTER_TIMEOUT) -> tuple[dict, bytes] | None:
+    """
+    Set the status field of the open kind document of uuid from the
+    manifest's approval_status from to its to (change-6e97d1c0, FR-04), with
+    the version_history entry STATUS_NOTE when the document has
+    version_history. Called with LOCK held. Returns ({path, field, value},
+    the document's previous bytes) or None when the kind has no
+    approval_status, there is no open document or its status is not from.
+    A linter ERROR on the document undoes the write and raises WriteError 422.
+    """
+    spec = manifest.documents.get(kind)
+    if spec is None or spec.approval_from is None or spec.approval_to is None:
+        return None
+    target = proposals.active_document(project_root, manifest, kind, uuid)
+    if target is None:
+        return None
+    root = Path(project_root)
+    path = root / target["path"]
+    field = _status_path(manifest, spec)
+    before = path.read_bytes()
+    data = proposals._current(root, target["path"])
+    if _get(data, field) != spec.approval_from:
+        return None
+    day = (today or datetime.date.today()).isoformat()
+
+    def change(block: dict) -> None:
+        _set(block, field, spec.approval_to)
+        history = block.get("version_history")
+        if isinstance(history, list):
+            history.append({"version": _next_version(history), "date": day,
+                            "changes": [STATUS_NOTE.format(to=spec.approval_to)]})
+
+    text = _revise_text(before.decode("utf-8"), change)
+    try:
+        write_atomic(path, text)
+        mine = findings_on(run_linter(root, python, timeout), [target["path"]])
+        errors = [ln for ln in mine if ln.startswith("ERROR")]
+        if errors:
+            raise WriteError(422, f"Linter: {errors[0]}", mine)
+    except BaseException:
+        _undo(root, [(target["path"], before)])
+        raise
+    return {"path": target["path"], "field": field, "value": spec.approval_to}, before
+
+
+def restore(project_root: str | Path, rel: str, before: bytes) -> None:
+    """Write a document's previous bytes back through write_atomic (change-6e97d1c0, FR-04 undo)."""
+    write_atomic(Path(project_root) / rel, before)
 
 
 # --- direct edit (change-b93e1a9b, FR-09) ---
