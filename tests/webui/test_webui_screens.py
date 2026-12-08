@@ -159,7 +159,15 @@ def test_b82_t9_docs_screen():
     assert re.search(r"^export async function render\(api\)", text, re.M)
     assert "api.get('/api/docs/')" in text and "api.get(`/api/docs/view?path=${encodeURIComponent(" in text
     assert "params.path" in text and "api.on('state', refresh)" in text
-    assert "api.post" not in text
+    # prompt-b93e1a9b amendment 1 (d): the screen posts only to /api/proposals/, /api/docs/<uuid>/<kind>
+    # and the chat messages route of the session api.openPlannerSession opens (change-b93e1a9b FR-08, FR-09)
+    posts = re.findall(r"api\.post\(`([^`]*)`", text)
+    assert posts and len(posts) == text.count("api.post(")
+    for target in posts:
+        assert (target.startswith("/api/proposals/${encodeURIComponent(p.id)}/")
+                or target == "/api/docs/${encodeURIComponent(uuid)}/${encodeURIComponent(doc.kind)}"
+                or (target == "/api/chat/sessions/${encodeURIComponent(session.id)}/messages"
+                    and "const session = await api.openPlannerSession(" in text)), target
     assert "'generated'" in text and "'not in template'" in text and "Show closed" in text
     plugin = (PLUGINS / "docs" / "plugin.yaml").read_text()
     assert re.search(r"^id: docs$", plugin, re.M) and re.search(r"^order: 30$", plugin, re.M)
