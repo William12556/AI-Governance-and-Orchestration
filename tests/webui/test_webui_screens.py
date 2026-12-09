@@ -288,3 +288,28 @@ def test_b6e_t11_planner_session_control():
     chat = CHAT_JS.read_text()
     assert "return { openItem };" in chat
     assert "post('/api/chat/sessions', { kind: 'item', uuid })" in chat and "if (show) show();" in chat
+
+
+# --- change-866fc4ca (prompt-866fc4ca T1, T2) ---
+
+def test_866_t1_context_panel_minimum():
+    """change-866fc4ca FR-01: :root defines --ctxmin:260px; in Over/under the chat region's height
+    is the smaller of its share and the space left after --ctxmin, never below 0."""
+    css = (REPO / "ai" / "webui" / "static" / "app.css").read_text()
+    root = re.search(r":root\{([^}]*)\}", css).group(1)
+    assert re.search(r"--ctxmin:260px(;|$)", root)
+    rule = re.search(r"body\.stack aside\{([^}]*)\}", css).group(1)
+    height = re.search(r"(?:^|;)height:([^;]*)", rule).group(1).replace(" ", "")
+    assert height.startswith("max(0px,min(")
+    assert "calc((100vh-var(--hdr))*var(--chf))" in height
+    assert "calc(100vh-var(--hdr)-var(--ctxmin))" in height
+    assert re.search(r"body\.stack aside\.collapsed\{height:auto\}", css)
+
+
+def test_866_t2_app_js_custom_properties_only():
+    """change-866fc4ca FR-01: app.js sets no element style except the --chf custom property, and
+    keeps the stored share within 0.15 to 0.85 (the bound is in CSS only)."""
+    app = APP_JS.read_text()
+    assert re.findall(r"\.style\.\w+\(?'?[-\w]*", app) == [".style.setProperty('--chf"] * 2
+    assert "saved.split >= 0.15 && saved.split <= 0.85" in app
+    assert "Math.max(0.15, Math.min(0.85, below / total))" in app
