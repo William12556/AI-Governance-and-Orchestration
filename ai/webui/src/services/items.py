@@ -14,6 +14,13 @@ an open document of it; the acceptance stage is listed from the engine state
 (a SHIP whose run names the item) while the loop stage is current, without
 a change to stages.py. The engine state is read once per items() call
 (engine_control.engine_state, read-only).
+
+change-81d5b289 (FR-01): approval_stages rule (iii) lists a stage whose open
+document has the status its approval completes (approval_status.from), as
+after a status reset by a group revision. (FR-02): the next action names the
+first stage that needs approval before any other missing entry, and
+'complete the <stage> document' when the stage's document exists. (FR-05):
+each work item carries engine {status, rc} when the current run names it.
 """
 
 from __future__ import annotations
@@ -142,16 +149,26 @@ def _chips(manifest, item) -> list[dict[str, str]]:
             for i, sid in enumerate(ids)]
 
 
-def _next_action(manifest, item) -> dict[str, str]:
-    """Who acts next and what, from the first missing entry of the stage report."""
+def _next_action(manifest, item, approvals: list[str] | None = None) -> dict[str, str]:
+    """
+    Who acts next and what, from the first missing entry of the stage report.
+    change-81d5b289 (FR-02): a stage that needs approval (approvals, from
+    approval_stages) comes first; a missing document entry with an open
+    document of that stage asks to complete it, naming its status.
+    """
     if item.current_stage is None:
         return {"who": "", "what": "Complete"}
+    if approvals:
+        return {"who": "You", "what": f"approve {approvals[0]}"}
     owner = OWNER_LABELS.get(manifest.stage(item.current_stage).owner, "")
     if not item.missing:
         return {"who": owner, "what": item.current_stage}
     entry = item.missing[0]
     stage_id, _, rest = entry.partition(": ")
     if rest.startswith("document "):
+        doc = next((d for d in item.documents if d.stage == stage_id and not d.closed), None)
+        if doc is not None:
+            return {"who": owner, "what": f"complete the {stage_id} document (status {doc.status})"}
         return {"who": owner, "what": f"write the {stage_id} document"}
     # change-1577d969: a stale approval (stages._flag_stale_approvals) needs the
     # operator's re-approval, as a missing approval does.
@@ -186,7 +203,13 @@ def approval_stages(manifest, item, closed: bool = False,
     (ii) a stage after the loop stage on the item's path with an approval
         and no evidence (SE: accept), while the loop stage is current, the
         engine state (engine_control.engine_state) is 'ship' with a run that
-        names the item, and the stage has no committed approval.
+        names the item, and the stage has no committed approval;
+    (iii) change-81d5b289 (FR-01): a stage with evidence and an approval
+        whose document kind (approvals.stage_kind) has approval_status, while
+        an open document of the stage has the status approval_status.from
+        (after a status reset, or an approval recorded by approve.py in a
+        terminal without the status change: Approve sets the status and
+        records a new approval).
     """
     if closed:
         return []
@@ -207,6 +230,17 @@ def approval_stages(manifest, item, closed: bool = False,
             st = manifest.stage(sid)
             if st.approval and not st.evidence and sid not in item.approvals:
                 wanted.add(sid)
+    # change-81d5b289 (FR-01, rule (iii)); a local import: services/approvals.py imports this module
+    from services.approvals import stage_kind
+    for st in manifest.stages:
+        if not st.evidence or not st.approval or st.id in wanted:
+            continue
+        kind = stage_kind(manifest, st.id)
+        spec = manifest.documents.get(kind) if kind else None
+        if spec is None or spec.approval_from is None:
+            continue
+        if any(d.stage == st.id and not d.closed and d.status == spec.approval_from for d in item.documents):
+            wanted.add(st.id)
     return [st.id for st in manifest.stages if st.id in wanted]
 
 
@@ -225,20 +259,24 @@ def _build(project_root: str | Path, manifest, item, commits: dict[str, int], di
     # change-b572aa29: a closed item is never inactive.
     inactive = (not closed and latest is not None and item.current_stage is not None
                 and now - latest > INACTIVE_DAYS * 86400)
+    approvals = approval_stages(manifest, item, closed, engine)  # change-6e97d1c0 (FR-01)
     return {
         "uuid": item.uuid,
         "title": _title(project_root, manifest, item),
         "path": item.path,
         "current_stage": item.current_stage,
         "chips": _chips(manifest, item),
-        "next_action": _next_action(manifest, item),
+        "next_action": _next_action(manifest, item, approvals),  # change-81d5b289 (FR-02)
         "documents": [{"stage": d.stage, "path": d.path, "status": d.status, "closed": d.closed}
                       for d in item.documents],
         "anomalies": list(item.anomalies),
         "closed": closed,
         "last_activity": _iso(latest) if latest is not None else None,
         "inactive": inactive,
-        "approvals": approval_stages(manifest, item, closed, engine),  # change-6e97d1c0 (FR-01)
+        "approvals": approvals,
+        # change-81d5b289 (FR-05): the engine result of a run that names the item
+        "engine": ({"status": engine.get("status"), "rc": engine.get("rc")}
+                   if engine and names_item(engine, item.uuid) else None),
     }
 
 

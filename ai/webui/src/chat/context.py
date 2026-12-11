@@ -54,6 +54,15 @@ reviews.context_line) placed like a decision line at the start of the next
 operator message. A review event adds no line (the operator message that
 requests the assessment names the review); an assessment adds none (the
 model has its tool result).
+
+change-81d5b289: the context block of a work-item session adds the engine
+result of a run that names the item and the stages that need approval
+(FR-05); when that run shipped and a stage without evidence needs approval,
+the state folder's work-summary.txt and awaiting-approval.md, each at most
+EVIDENCE_CHARS characters (FR-06); the approve.py commands of the Missing
+lines are replaced by a pointer to Review and approve (FR-07 (a)). A
+supersede event adds no line, and the review request message (origin
+review) is sent as an operator message.
 """
 
 from __future__ import annotations
@@ -64,6 +73,7 @@ import re
 from pathlib import Path
 from typing import Any, Callable
 
+import paths
 import stages
 from providers import query_omlx_context_window
 from services import items as items_service
@@ -74,6 +84,11 @@ CONTEXT_MD_CHARS = 8000
 DEFAULT_WINDOW = 32768
 LIMIT = 0.8
 SUMMARY_CHARS = 200
+EVIDENCE_CHARS = 8000  # change-81d5b289 (FR-06): per state folder file
+EVIDENCE_FILES = ("work-summary.txt", "awaiting-approval.md")
+APPROVE_POINTER = "(the operator approves with Review and approve in the GUI)"  # change-81d5b289 (FR-07 (a))
+_APPROVE_HINTS = (re.compile(r"review and re-approve \(python ai/engine/src/approve\.py [0-9a-f]{8} \S+\)"),
+                  re.compile(r"\(python ai/engine/src/approve\.py [0-9a-f]{8} \S+\)"))
 MISSING_RESULT = "Error: no result was recorded for this tool call (the reply was interrupted)."
 _SENTENCE = re.compile(r"(?<=[.!?])\s")
 
@@ -125,9 +140,33 @@ def estimate_tool_tokens(tools: list[dict] | None) -> int:
 
 # --- context block ---
 
+def _evidence(project_root: str | Path, manifest: Any, item: dict) -> dict[str, str | None] | None:
+    """
+    {name: text or None (absent)} of the state folder's EVIDENCE_FILES when
+    the item's engine status is ship and its approvals hold a stage without
+    evidence, else None (change-81d5b289, FR-06). Read-only, errors='replace'.
+    """
+    engine = item.get("engine") or {}
+    if engine.get("status") != "ship":
+        return None
+    if not any(not manifest.stage(s).evidence for s in item.get("approvals") or []):
+        return None
+    folder = paths.state_dir(project_root)
+    out: dict[str, str | None] = {}
+    for name in EVIDENCE_FILES:
+        try:
+            out[name] = (folder / name).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            out[name] = None
+    return out
+
+
 def item_status(project_root: str | Path, manifest: Any, uuid: str,
                 hub: Any = None) -> dict[str, Any] | None:
-    """The work item as services/items gives it, plus missing (stage report entries); None if unknown."""
+    """
+    The work item as services/items gives it, plus missing (stage report
+    entries) and evidence (change-81d5b289, FR-06: _evidence); None if unknown.
+    """
     if hub is not None:
         found = items_service.find(items_service.cached_items(project_root, hub, lambda: manifest), uuid)
     else:
@@ -136,7 +175,15 @@ def item_status(project_root: str | Path, manifest: Any, uuid: str,
         return None
     report = stages.scan(str(project_root), manifest)
     work_item = report.work_items.get(uuid)
-    return {**found, "missing": list(work_item.missing) if work_item else []}
+    return {**found, "missing": list(work_item.missing) if work_item else [],
+            "evidence": _evidence(project_root, manifest, found)}
+
+
+def _missing_line(entry: str) -> str:
+    """A Missing line with approve.py commands replaced by APPROVE_POINTER (change-81d5b289, FR-07 (a))."""
+    for pattern in _APPROVE_HINTS:
+        entry = pattern.sub(APPROVE_POINTER, entry)
+    return entry
 
 
 def _next_action_text(next_action: dict | None) -> str:
@@ -165,13 +212,29 @@ def context_block(project_root: str | Path, manifest: Any, item: dict | None) ->
         lines += ["", f"Work item {item['uuid']}{title}",
                   f"Current stage: {item.get('current_stage') or 'complete'}",
                   f"Next action: {_next_action_text(item.get('next_action'))}"]
+        engine = item.get("engine")  # change-81d5b289 (FR-05)
+        if engine:
+            lines.append(f"Engine: {engine.get('status')} (rc {engine.get('rc')}), run of this work item")
+        if item.get("approvals"):
+            lines.append(f"Approvals pending: {', '.join(item['approvals'])}")
         if item.get("missing"):
             lines.append("Missing:")
-            lines += [f"- {m}" for m in item["missing"]]
+            lines += [f"- {_missing_line(m)}" for m in item["missing"]]  # change-81d5b289 (FR-07 (a))
         if item.get("documents"):
             lines.append("Documents:")
             lines += [f"- {d['path']} ({d['stage']}{', closed' if d.get('closed') else ''})"
                       for d in item["documents"]]
+        evidence = item.get("evidence")  # change-81d5b289 (FR-06)
+        if evidence:
+            lines += ["", "Engine run evidence (state folder):"]
+            for name in EVIDENCE_FILES:
+                text = evidence.get(name)
+                if text is None:
+                    lines.append(f"{name}: absent")
+                    continue
+                lines += [f"{name}:", text[:EVIDENCE_CHARS]]
+                if len(text) > EVIDENCE_CHARS:
+                    lines.append(f"[{name} truncated after {EVIDENCE_CHARS} characters]")
     return "\n".join(lines)
 
 

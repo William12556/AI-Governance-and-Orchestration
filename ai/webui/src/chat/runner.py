@@ -48,6 +48,14 @@ work item's planner session and asks the planner for its assessment
 own session (FR-03); approve() runs the card's Approve through
 services/approvals.py and appends the approval event (FR-04, FR-05). The
 view annotates review events with their state, assessment and approval.
+
+change-81d5b289 (FR-04): a review is bound to the content it was opened on
+(reviews.binding_of). An open review whose content changed, or whose stage no
+longer needs approval, is superseded (a supersede event) when its session's
+view is built, when open_review is asked for its stage again (a new review
+is then opened) and inside approve's check (409, approve.py not run).
+(FR-07 (c)): the review request message carries origin 'review' and cannot
+be edited or deleted. (FR-08): the approval event records status_undone.
 """
 
 from __future__ import annotations
@@ -61,6 +69,7 @@ from typing import Any, Callable
 
 import engine_control
 import paths
+import stages
 from manifest import load_manifest, locate_manifest
 from providers import ConfigError, query_omlx_context_window
 from services import approvals as approvals_service
@@ -250,6 +259,7 @@ class ChatService:
         entry = self.entry(session_id)
         if entry is None:
             return None
+        self._supersede_changed(session_id)  # change-81d5b289 (FR-04 (a))
         events, warnings = self.store.visible(session_id)  # change-fba779c0 (FR-02)
         events = proposals.annotate(events)  # change-22173e83 (FR-03)
         events = reviews.annotate(events)  # change-6e97d1c0 (FR-06)
@@ -532,17 +542,23 @@ class ChatService:
             raise RequestError(400, "profile: must be a profile name", "profile")
 
     async def start(self, session_id: str, content: Any, model: str | None = None,
-                    profile: str | None = None) -> str:
-        """Validate, append the user message and start the reply. Returns the reply id."""
+                    profile: str | None = None, origin: str | None = None) -> str:
+        """
+        Validate, append the user message and start the reply. Returns the
+        reply id. origin (change-81d5b289, FR-07 (c)): recorded on the
+        message event when given ('review' for the review request).
+        """
         if not isinstance(content, str) or not content.strip():
             raise RequestError(400, "content: must be a non-empty string", "content")
         self._check_choice(model, profile)
 
         def prepare(provider_name: str, model_name: str, chosen: profiles.Profile) -> None:
-            self.store.append(session_id, {
-                "type": "message", "role": "user", "content": content,
-                "model": {"provider": provider_name, "model": model_name},
-                "profile": chosen.name, "time": _now()})
+            event = {"type": "message", "role": "user", "content": content,
+                     "model": {"provider": provider_name, "model": model_name},
+                     "profile": chosen.name, "time": _now()}
+            if origin:
+                event["origin"] = origin
+            self.store.append(session_id, event)
 
         return await self._begin(session_id, model, profile, prepare)
 
@@ -626,6 +642,12 @@ class ChatService:
         raise RequestError(404, f"event {event_id}: not found", "event")
 
     @staticmethod
+    def _check_not_review_request(event: dict) -> None:
+        """RequestError 400 for the review request message (change-81d5b289, FR-07 (c))."""
+        if event.get("origin") == "review":
+            raise RequestError(400, "a review request cannot be edited or deleted", "event")
+
+    @staticmethod
     def reply_group(events: list[dict], index: int) -> list[str]:
         """
         The ids deleted with events[index] (change-fba779c0, FR-03): a user
@@ -662,6 +684,7 @@ class ChatService:
 
         def work() -> dict | None:
             events, index = self._find(session_id, event_id)
+            self._check_not_review_request(events[index])  # change-81d5b289 (FR-07 (c))
             group = self.reply_group(events, index)
             self.store.delete(session_id, group)
             proposals.supersede_removed(self.store, session_id, group)  # change-b93e1a9b (FR-06)
@@ -682,6 +705,7 @@ class ChatService:
             events, index = self._find(session_id, event_id)
             if not _is_user(events[index]):
                 raise RequestError(400, f"event {event_id}: only an operator message can be edited", "event")
+            self._check_not_review_request(events[index])  # change-81d5b289 (FR-07 (c))
             removed = [e["id"] for e in events[index:]]
             self.store.delete(session_id, removed)
             proposals.supersede_removed(self.store, session_id, removed)  # change-b93e1a9b (FR-06)
@@ -876,6 +900,50 @@ class ChatService:
         """The assess callable of a reply's ToolSet: records an assessment of this session's open review."""
         return lambda arguments: reviews.record_assessment(self.store, session_id, arguments)
 
+    # change-81d5b289 (FR-03, FR-04): review binding and superseding
+
+    def _stale_reason(self, manifest: Any, review: dict, work: dict | None = None,
+                      report: Any = None) -> str | None:
+        """
+        Why an open review no longer stands, or None: reviews.NOT_NEEDED when
+        its work item is gone or its stage is not in the item's approvals,
+        else reviews.changed against the current binding. work: a fresh
+        result of items_service.items (computed when None), never the cache.
+        Blocking.
+        """
+        uuid, stage = review.get("uuid"), review.get("stage")
+        work = work if work is not None else items_service.items(self.project_root, manifest)
+        found = items_service.find(work, uuid) if isinstance(uuid, str) else None
+        if found is None or stage not in found["approvals"]:
+            return reviews.NOT_NEEDED
+        return reviews.changed(review, reviews.binding_of(self.project_root, manifest, found, stage, report))
+
+    def _supersede(self, session_id: str, review_id: str, reason: str) -> None:
+        """Append a supersede event unless the review is no longer open (under the store lock)."""
+        with self.store._lock:
+            events, _ = self.store.visible(session_id)
+            if reviews.state(events, review_id) == reviews.OPEN:
+                reviews.supersede(self.store, session_id, review_id, reason)
+
+    def _supersede_changed(self, session_id: str) -> None:
+        """
+        FR-04 (a): supersede each open review of the session whose content
+        changed or whose stage no longer needs approval. Fresh work items, one
+        scan; nothing is read when the session has no open review. Blocking.
+        """
+        events, _ = self.store.visible(session_id)
+        pending = [r for rid, r in reviews.reviews_by_id(events).items()
+                   if reviews.state(events, rid) == reviews.OPEN]
+        if not pending:
+            return
+        manifest = self.manifest()
+        work = items_service.items(self.project_root, manifest)
+        report = stages.scan(str(self.project_root), manifest)
+        for review in pending:
+            reason = self._stale_reason(manifest, review, work, report)
+            if reason:
+                self._supersede(session_id, review["id"], reason)
+
     @staticmethod
     def _uuid_stage(body: dict) -> tuple[str, str]:
         uuid, stage = body.get("uuid"), body.get("stage")
@@ -894,6 +962,9 @@ class ChatService:
         model is configured and no reply of the session runs, a reply starts
         with the request message. Returns (201 or 200, {session, review,
         reply?, error?}); error says why no reply started.
+        change-81d5b289 (FR-04 (b), FR-07 (c)): an open review whose content
+        changed is superseded and a new review opened (201); the request
+        message carries origin 'review'.
         """
         uuid, stage = self._uuid_stage(body)
 
@@ -909,8 +980,12 @@ class ChatService:
             with self.store._lock:
                 events, _ = self.store.visible(entry["id"])
                 existing = reviews.open_review(events, uuid, stage)
-                if existing is not None:
+            if existing is not None:
+                # change-81d5b289 (FR-04 (b)): a changed open review is superseded and a new one opened
+                reason = self._stale_reason(manifest, existing)
+                if reason is None:
                     return 200, {"session": entry, "review": existing}
+                self._supersede(entry["id"], existing["id"], reason)
             saved = entry.get("model") or self.providers.planner()[0]
             review = reviews.build_review(self.project_root, manifest, found, stage, planner=bool(saved))
             with self.store._lock:  # a second request for the same stage meanwhile
@@ -927,7 +1002,8 @@ class ChatService:
         review = out["review"]
         try:
             out["reply"] = await self.start(out["session"]["id"],
-                                            reviews.request_message(stage, uuid, review["id"]))
+                                            reviews.request_message(stage, uuid, review["id"]),
+                                            origin="review")  # change-81d5b289 (FR-07 (c))
         except RequestError as e:  # the review stays open; the operator can ask in the chat
             out["error"] = e.message
         return status, out
@@ -957,7 +1033,9 @@ class ChatService:
         ERROR on the status change (WriteError) or approve.py failed
         (ApprovalError 422 with its output; the status change undone, the
         approval event failed, the review open). Returns {message,
-        status_set, view}.
+        status_set, view}. change-81d5b289 (FR-04 (c)): 409 when the
+        review's content changed or its stage no longer needs approval; the
+        review is superseded, approve.py is not run and nothing is written.
         """
         uuid, stage = self._uuid_stage(body)
         session_id = self._session_of(body)
@@ -966,11 +1044,19 @@ class ChatService:
         def work() -> dict:
             self._open_review_of(session_id, review_id, uuid, stage)
             manifest = self.manifest()
-            result = approvals_service.approve(
-                self.project_root, manifest, uuid, stage,
-                check=lambda: self._open_review_of(session_id, review_id, uuid, stage))
+
+            def check() -> None:
+                """Inside writer.LOCK: the review is open and its content unchanged (change-81d5b289, FR-04 (c))."""
+                review = self._open_review_of(session_id, review_id, uuid, stage)
+                reason = self._stale_reason(manifest, review)
+                if reason:
+                    self._supersede(session_id, review_id, reason)
+                    raise RequestError(409, f"review {review_id} is superseded: {reason}; "
+                                            f"open a new review with Review and approve", "review")
+
+            result = approvals_service.approve(self.project_root, manifest, uuid, stage, check=check)
             reviews.record_approval(self.store, session_id, review_id, result["state"], result["message"],
-                                    result["status_set"])
+                                    result["status_set"], result["status_undone"])  # change-81d5b289 (FR-08)
             if result["state"] != "approved":
                 raise approvals_service.ApprovalError(
                     422, reviews.first_line(result["message"]) or "approve.py failed", result["message"])

@@ -214,9 +214,10 @@ class ToolSet:
 
         guides = ", ".join(self.guides) or "none"
         return [
-            tool("work_status",
+            tool("work_status",  # change-81d5b289 (FR-05): approvals and engine in the description
                  "Stage report of one work item (uuid) or of all open work items: current stage, "
-                 "next action, stage chips, documents. Computed from the project files.",
+                 "next action, stages that need the operator's approval, the engine result of a run "
+                 "that names the item, stage chips, documents. Computed from the project files.",
                  _schema({"uuid": {"type": "string", "description": "8-hex work item id; omit for all open items"}}, [])),
             tool("read_template",
                  f"The governance template of one document kind. Kinds: {', '.join(self.kinds) or 'none'}.",

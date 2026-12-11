@@ -54,6 +54,12 @@
   the result (message, status set) or the failure is shown on the card. No
   card action while a reply runs; an approved card has no action.
   Assessment and approval events are shown only through their review's card.
+
+  change-81d5b289: the review request message (origin 'review') is labelled
+  'Review request' and offers Copy instead of Edit and Delete (FR-07 (c)); a
+  failed approval says that the status change was undone only when it was
+  (status_undone, FR-08); a superseded review card shows the reason and no
+  Approve (FR-09).
   Copyright (c) 2026 William Watson. MIT License.
 */
 
@@ -390,6 +396,7 @@ export function initChat(api) {
 
   /* change-fba779c0 (FR-07): message actions */
   function isUser(e) { return e.type === 'message' && e.role === 'user'; }
+  function isReviewRequest(e) { return isUser(e) && e.origin === 'review'; }  // change-81d5b289 (FR-07 (c))
 
   async function act(what, fn) {
     composerErr.textContent = '';
@@ -627,8 +634,14 @@ export function initChat(api) {
         card.append(el('pre', 'code', ap.message || 'approved'));
         if (ap.status_set) card.append(el('div', 'small', `Status set: ${ap.status_set.field} = ${ap.status_set.value} in ${ap.status_set.path}`));
       } else {
-        card.append(el('div', 'err small', 'The approval failed; the status change was undone.'), el('pre', 'code', ap.message || ''));
+        // change-81d5b289 (FR-08): the undo is named only when a status write was undone
+        const failed = ap.status_undone ? 'The approval failed; the status change was undone.' : 'The approval failed.';
+        card.append(el('div', 'err small', failed), el('pre', 'code', ap.message || ''));
       }
+    }
+    if (st === 'superseded') {  // change-81d5b289 (FR-09): no Approve; a new review is opened on Work items
+      const reason = (e.superseded && e.superseded.reason) || 'the reviewed content changed';
+      card.append(el('div', 'alert notice small', `Superseded: ${reason}. Use Review and approve on Work items to open a new review.`));
     }
     const note = state.reviewNotes.get(r.id) || {};
     if (note.error) card.append(el('div', 'err small', note.error));
@@ -678,6 +691,7 @@ export function initChat(api) {
       }
       if (e.type !== 'message' || e.role === 'tool') continue;
       const box = el('div', e.role === 'user' ? 'msg user' : 'msg');
+      if (isReviewRequest(e)) box.append(el('div', 'small', 'Review request'));  // change-81d5b289 (FR-07 (c))
       if (e.reasoning) box.append(thinkElement(e.reasoning).d);
       for (const call of e.tool_calls || []) box.append(toolElement(call, results.get(call.id)).d);
       if (e.content) { const t = el('div', 'mtext'); t.append(renderText(e.content)); box.append(t); }
@@ -702,7 +716,8 @@ export function initChat(api) {
       shown.forEach((x, i) => {
         if (isUser(x.e)) {
           closeGroup(false);
-          const buttons = [editAction(x.e), deleteAction(x.e, true)];
+          // change-81d5b289 (FR-07 (c)): the review request cannot be edited or deleted; Copy stays
+          const buttons = isReviewRequest(x.e) ? [copyAction(x.e.content || '')] : [editAction(x.e), deleteAction(x.e, true)];
           if (i === lastUser && i === shown.length - 1) buttons.push(regenerateAction());
           x.node.append(actionRow(...buttons));
         } else group.push(x);

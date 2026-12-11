@@ -15,10 +15,12 @@ validation to the end of approve.py or the undo:
    root (timeout APPROVE_TIMEOUT s). The GUI imports no engine code;
    approve.py alone writes and commits ai/approvals.yaml and restores it
    itself when git fails;
-4. exit 0: {state: approved, message: stdout, status_set}. Exit not 0, a
-   timeout or a failure to start: the status write is undone (previous
-   bytes through write_atomic) and {state: failed, message: stderr or the
-   reason, status_set: None} is returned.
+4. exit 0: {state: approved, message: stdout, status_set, status_undone:
+   False}. Exit not 0, a timeout or a failure to start: the status write is
+   undone (previous bytes through write_atomic) and {state: failed, message:
+   stderr or the reason, status_set: None, status_undone} is returned;
+   status_undone is True only when a status write was restored
+   (change-81d5b289, FR-08; audit-6e97d1c0 F-01).
 
 Nothing here is offered to the planner (CON-08): only the operator's
 POST /api/approvals reaches it.
@@ -78,7 +80,8 @@ def approve(project_root: str | Path, manifest: Any, uuid: str, stage: str, *,
             check: Callable[[], None] | None = None, python: str | None = None,
             timeout: float | None = None, linter_timeout: float = writer.LINTER_TIMEOUT) -> dict[str, Any]:
     """
-    Run one approval (module docstring). Returns {state, message, status_set}.
+    Run one approval (module docstring). Returns {state, message, status_set,
+    status_undone} (change-81d5b289, FR-08).
     Raises ApprovalError (409: the stage no longer needs approval; 404:
     unknown work item) or WriteError (422: linter ERROR on the status
     change), with nothing written.
@@ -103,7 +106,8 @@ def approve(project_root: str | Path, manifest: Any, uuid: str, stage: str, *,
                 writer.restore(root, status_set["path"], before)
             raise
         if ok:
-            return {"state": "approved", "message": text, "status_set": status_set}
+            return {"state": "approved", "message": text, "status_set": status_set, "status_undone": False}
         if status_set is not None:
             writer.restore(root, status_set["path"], before)
-        return {"state": "failed", "message": text, "status_set": None}
+        return {"state": "failed", "message": text, "status_set": None,
+                "status_undone": status_set is not None}  # change-81d5b289 (FR-08)
