@@ -5,7 +5,7 @@ change_info:
   id: "change-22173e83"
   title: "Web GUI 2c1: document proposals, proposal cards, document writes with the linter"
   date: "2026-12-07"
-  status: "proposed"  # awaits operator approval
+  status: "verified"  # operator approval 2026-12-07 (with prompt amendment 1); implemented and merged 2026-12-07 (f41cc08); verified 2026-12-07 (audit-22173e83, F-01 remediated by change-b93e1a9b)
   priority: "medium"
   iteration: 1
   coupled_docs:
@@ -95,6 +95,9 @@ version_history:
   - version: "1.0"
     date: "2026-12-07"
     changes: ["Initial change record"]
+  - version: "1.1"
+    date: "2026-12-11"
+    changes: ["Status verified: audit-22173e83-verification-2026-12-07; F-01 (low, accepts not serialized) remediated by change-b93e1a9b FR-01 (writer lock); operator live check 2026-12-09/10 (report-7d400678). Approver: operator, 2026-12-07 (change, with amendment 1), 2026-12-10 (closure)"]
 
 metadata:
   copyright: "Copyright (c) 2026 William Watson. MIT License."

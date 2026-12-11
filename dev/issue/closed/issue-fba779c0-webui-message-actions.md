@@ -5,7 +5,7 @@ issue_info:
   id: "issue-fba779c0"
   title: "Web GUI work item 2b2b: chat messages cannot be edited, deleted, copied or regenerated; a rebuilt index loses session settings"
   date: "2026-12-07"
-  status: "open"
+  status: "closed"  # change-fba779c0 verified 2026-12-07 (audit-fba779c0)
   severity: "medium"
   type: "requirement_change"
   iteration: 1
@@ -60,6 +60,9 @@ version_history:
   - version: "1.0"
     date: "2026-12-07"
     changes: ["Initial issue"]
+  - version: "1.1"
+    date: "2026-12-11"
+    changes: ["Status closed: change-fba779c0 implemented and merged (6cedea8) and verified (audit-fba779c0-verification-2026-12-07). Approver: operator, 2026-12-10"]
 
 metadata:
   copyright: "Copyright (c) 2026 William Watson. MIT License."

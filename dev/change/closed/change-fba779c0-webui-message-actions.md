@@ -5,7 +5,7 @@ change_info:
   id: "change-fba779c0"
   title: "Web GUI 2b2b: message edit, delete, copy and regenerate; settings events; design v1.7"
   date: "2026-12-07"
-  status: "approved"  # operator approval of the design 2026-12-07
+  status: "verified"  # operator approval of the design 2026-12-07; implemented and merged 2026-12-07 (6cedea8); verified 2026-12-07 (audit-fba779c0, F-01 remediated by change-b93e1a9b)
   priority: "medium"
   iteration: 1
   coupled_docs:
@@ -93,6 +93,9 @@ version_history:
   - version: "1.0"
     date: "2026-12-07"
     changes: ["Initial change record; design approved by the operator on 2026-12-07, before implementation"]
+  - version: "1.1"
+    date: "2026-12-11"
+    changes: ["Status verified: audit-fba779c0-verification-2026-12-07; F-01 (low, regenerate did not record model and profile) remediated by change-b93e1a9b (T7); operator live check 2026-12-09/10 (report-7d400678). Approver: operator, 2026-12-10"]
 
 metadata:
   copyright: "Copyright (c) 2026 William Watson. MIT License."

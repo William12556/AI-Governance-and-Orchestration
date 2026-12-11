@@ -5,7 +5,7 @@ issue_info:
   id: "issue-b6ea5352"
   title: "Web GUI work item 2b2a: no chat settings drawer, project profiles or model load and unload"
   date: "2026-12-07"
-  status: "open"
+  status: "closed"  # change-b6ea5352 verified 2026-12-07 (audit-b6ea5352)
   severity: "medium"
   type: "requirement_change"
   iteration: 1
@@ -75,6 +75,9 @@ version_history:
   - version: "1.0"
     date: "2026-12-07"
     changes: ["Initial issue"]
+  - version: "1.1"
+    date: "2026-12-11"
+    changes: ["Status closed: change-b6ea5352 implemented and merged (8b527ee) and verified (audit-b6ea5352-verification-2026-12-07). Approver: operator, 2026-12-10"]
 
 metadata:
   copyright: "Copyright (c) 2026 William Watson. MIT License."

@@ -5,7 +5,7 @@ issue_info:
   id: "issue-6e97d1c0"
   title: "Web GUI work item 2d: approvals cannot be reviewed or recorded in the GUI"
   date: "2026-12-08"
-  status: "open"
+  status: "closed"  # change-6e97d1c0 verified 2026-12-08 (audit-6e97d1c0)
   severity: "medium"
   type: "requirement_change"
   iteration: 1
@@ -67,6 +67,9 @@ version_history:
   - version: "1.0"
     date: "2026-12-08"
     changes: ["Initial issue"]
+  - version: "1.1"
+    date: "2026-12-11"
+    changes: ["Status closed: change-6e97d1c0 implemented and merged (74bf61b, f2936f8) and verified (audit-6e97d1c0-verification-2026-12-08). Approver: operator, 2026-12-10"]
 
 metadata:
   copyright: "Copyright (c) 2026 William Watson. MIT License."

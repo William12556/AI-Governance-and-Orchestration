@@ -5,7 +5,7 @@ change_info:
   id: "change-6e97d1c0"
   title: "Web GUI 2d: review cards, planner assessment, approvals through approve.py, design v1.9"
   date: "2026-12-08"
-  status: "proposed"  # awaits operator approval
+  status: "verified"  # operator approval 2026-12-08; implemented and merged 2026-12-08 (74bf61b; amendment 1 f2936f8); verified 2026-12-08 (audit-6e97d1c0)
   priority: "medium"
   iteration: 1
   coupled_docs:
@@ -95,6 +95,9 @@ version_history:
   - version: "1.0"
     date: "2026-12-08"
     changes: ["Initial change record"]
+  - version: "1.1"
+    date: "2026-12-11"
+    changes: ["Status verified: audit-6e97d1c0-verification-2026-12-08; F-01 (info) to dev/task.md; operator live check 2026-12-09/10 (report-7d400678), findings M1 to M3 to dev/task.md. Approver: operator, 2026-12-08 (change), 2026-12-10 (closure)"]
 
 metadata:
   copyright: "Copyright (c) 2026 William Watson. MIT License."

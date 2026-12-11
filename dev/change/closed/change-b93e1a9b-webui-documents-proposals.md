@@ -5,7 +5,7 @@ change_info:
   id: "change-b93e1a9b"
   title: "Web GUI 2c2: proposals and edits in the Documents screen, writer lock, 2c fixes, design v1.8"
   date: "2026-12-07"
-  status: "proposed"  # awaits operator approval
+  status: "verified"  # operator approval 2026-12-07; implemented and merged 2026-12-07/08 (756259e, 03b2698); verified 2026-12-08 (audit-b93e1a9b, remediation change-866fc4ca)
   priority: "medium"
   iteration: 1
   coupled_docs:
@@ -95,6 +95,9 @@ version_history:
   - version: "1.0"
     date: "2026-12-07"
     changes: ["Initial change record"]
+  - version: "1.1"
+    date: "2026-12-11"
+    changes: ["Status verified: audit-b93e1a9b-verification-2026-12-08; F-01 (low) and I-01 to dev/task.md; the context panel height found in the operator's Safari check remediated by change-866fc4ca (audit-866fc4ca-verification-2026-12-09); operator live check 2026-12-09/10 (report-7d400678). Approver: operator, 2026-12-07 (change), 2026-12-10 (closure)"]
 
 metadata:
   copyright: "Copyright (c) 2026 William Watson. MIT License."

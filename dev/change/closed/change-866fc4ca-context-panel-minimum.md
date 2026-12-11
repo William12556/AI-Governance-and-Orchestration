@@ -5,7 +5,7 @@ change_info:
   id: "change-866fc4ca"
   title: "Context panel keeps a minimum height in Over/under"
   date: "2026-12-09"
-  status: "approved"  # operator approval 2026-12-09
+  status: "verified"  # operator approval 2026-12-09; implemented and merged 2026-12-09 (cc69ee1); verified 2026-12-09 (audit-866fc4ca)
   priority: "medium"
   iteration: 1
   coupled_docs:
@@ -79,6 +79,9 @@ version_history:
   - version: "1.0"
     date: "2026-12-09"
     changes: ["Initial change record; remediation approved by the operator on 2026-12-09, before implementation"]
+  - version: "1.1"
+    date: "2026-12-11"
+    changes: ["Status verified: audit-866fc4ca-verification-2026-12-09; F-01 (info) to dev/task.md; closes the remediation round of change-b93e1a9b; operator Safari check 2 passed (report-7d400678). Approver: operator, 2026-12-10"]
 
 metadata:
   copyright: "Copyright (c) 2026 William Watson. MIT License."

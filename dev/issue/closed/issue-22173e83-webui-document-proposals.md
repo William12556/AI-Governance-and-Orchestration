@@ -5,7 +5,7 @@ issue_info:
   id: "issue-22173e83"
   title: "Web GUI work item 2c1: the planner cannot propose documents and the GUI cannot write them"
   date: "2026-12-07"
-  status: "open"
+  status: "closed"  # change-22173e83 verified 2026-12-07 (audit-22173e83)
   severity: "medium"
   type: "requirement_change"
   iteration: 1
@@ -68,6 +68,9 @@ version_history:
   - version: "1.0"
     date: "2026-12-07"
     changes: ["Initial issue"]
+  - version: "1.1"
+    date: "2026-12-11"
+    changes: ["Status closed: change-22173e83 implemented and merged (f41cc08) and verified (audit-22173e83-verification-2026-12-07). Approver: operator, 2026-12-10"]
 
 metadata:
   copyright: "Copyright (c) 2026 William Watson. MIT License."

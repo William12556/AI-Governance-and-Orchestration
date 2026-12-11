@@ -5,7 +5,7 @@ issue_info:
   id: "issue-866fc4ca"
   title: "In Over/under with the chat at its highest share, the context panel is too low to select a list row"
   date: "2026-12-09"
-  status: "open"
+  status: "closed"  # change-866fc4ca verified 2026-12-09 (audit-866fc4ca)
   severity: "medium"
   type: "defect"
   iteration: 1
@@ -56,6 +56,9 @@ version_history:
   - version: "1.0"
     date: "2026-12-09"
     changes: ["Initial issue"]
+  - version: "1.1"
+    date: "2026-12-11"
+    changes: ["Status closed: change-866fc4ca implemented and merged (cc69ee1) and verified (audit-866fc4ca-verification-2026-12-09). Approver: operator, 2026-12-10"]
 
 metadata:
   copyright: "Copyright (c) 2026 William Watson. MIT License."

@@ -5,7 +5,7 @@ issue_info:
   id: "issue-b93e1a9b"
   title: "Web GUI work item 2c2: the Documents screen does not show or edit proposals; 2c defects and open points remain"
   date: "2026-12-07"
-  status: "open"
+  status: "closed"  # change-b93e1a9b verified 2026-12-08 (audit-b93e1a9b, remediation change-866fc4ca audit-866fc4ca)
   severity: "medium"
   type: "requirement_change"
   iteration: 1
@@ -68,6 +68,9 @@ version_history:
   - version: "1.0"
     date: "2026-12-07"
     changes: ["Initial issue"]
+  - version: "1.1"
+    date: "2026-12-11"
+    changes: ["Status closed: change-b93e1a9b implemented and merged (756259e, 03b2698) and verified by audit-b93e1a9b-verification-2026-12-08 with its remediation change-866fc4ca (audit-866fc4ca-verification-2026-12-09). Approver: operator, 2026-12-10"]
 
 metadata:
   copyright: "Copyright (c) 2026 William Watson. MIT License."

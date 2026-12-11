@@ -5,7 +5,7 @@ change_info:
   id: "change-b6ea5352"
   title: "Web GUI 2b2a: chat settings drawer, project profiles, model load and unload, 2b1 live-check points"
   date: "2026-12-07"
-  status: "proposed"  # awaits operator approval
+  status: "verified"  # operator approval 2026-12-07; implemented and merged 2026-12-07 (8b527ee); verified 2026-12-07 (audit-b6ea5352)
   priority: "medium"
   iteration: 1
   coupled_docs:
@@ -102,6 +102,9 @@ version_history:
   - version: "1.0"
     date: "2026-12-07"
     changes: ["Initial change record"]
+  - version: "1.1"
+    date: "2026-12-11"
+    changes: ["Status verified: audit-b6ea5352-verification-2026-12-07; F-01 (info) to dev/task.md; operator live check 2026-12-09/10 (report-7d400678). Approver: operator, 2026-12-07 (change), 2026-12-10 (closure)"]
 
 metadata:
   copyright: "Copyright (c) 2026 William Watson. MIT License."
