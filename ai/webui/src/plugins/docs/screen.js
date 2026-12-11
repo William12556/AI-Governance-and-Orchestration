@@ -31,14 +31,29 @@
          selection changes.
   The screen posts only to /api/proposals/, /api/docs/<uuid>/<kind> and the
   chat messages route of the session api.openPlannerSession opens.
+
+  change-94f50b11:
+  FR-01  Accept, Save, Send rejection and Send to planner run through runBusy.
+  FR-02  a state event redraws only when the fetched data differs from the
+         data last drawn, and not while interacting().
+  FR-03  a proposal whose session's reply runs shows a notice instead of
+         Accept, Edit and Reject.
+  FR-04  api.params {proposal: p-id} selects that proposed row.
+  FR-09  Save of Edit directly and of the proposal Edit closes the editor
+         only when the request succeeds; the text areas' text is kept in a
+         drafts map while the editor is open, so an error leaves the editor
+         open with the operator's text and the error below it.
   Text is set with textContent only; no inline script or style (CSP).
   Copyright (c) 2026 William Watson. MIT License.
 */
 
 import { splitPane } from '/static/split.js';
+import { runBusy, interacting, afterInteraction } from '/static/busy.js';  // change-94f50b11
 
 const ROOT_GROUP = 'fields';  // change-b93e1a9b: the root fields as a group (chat/proposals.py)
 const PROPOSAL = 'proposal:';  // selection key prefix of a proposed new document
+// change-94f50b11 (FR-03)
+const RUNNING_NOTICE = 'A reply of the planner is running; the proposal can be decided when it ends.';
 
 function el(tag, className, text) {
   const node = document.createElement(tag);
@@ -57,6 +72,12 @@ function button(text, className, onClick) {
   const b = el('button', className, text);
   b.type = 'button';
   b.addEventListener('click', onClick);
+  return b;
+}
+
+/* change-94f50b11 (FR-01): a button whose action runs through runBusy */
+function busyButton(text, className, fn) {
+  const b = button(text, className, () => runBusy(b, fn));
   return b;
 }
 
@@ -160,7 +181,9 @@ function toYaml(value) {
 export async function render(api) {
   const root = api.element;
   const params = api.params || {};
-  const view = { search: '', kind: 'all', showClosed: false, selected: params.path || null };
+  // change-94f50b11 (FR-04): {proposal: p-id} selects the proposed row
+  const view = { search: '', kind: 'all', showClosed: false,
+    selected: params.path || (params.proposal ? PROPOSAL + params.proposal : null) };
   let data = { documents: [], kinds: [] };
   let proposals = [];  // change-b93e1a9b (FR-08): pending proposals, newest first
   let proposalError = null;
@@ -175,6 +198,8 @@ export async function render(api) {
   const notes = new Map();  // proposal id or group key -> {error} | {written, reset, warnings}
   let screenNote = null;  // the result of the last accept or direct edit
   const open = new Set();  // keys of the edit and ask areas left open across redraws
+  const drafts = new Map();  // change-94f50b11 (FR-09): edit key -> {part name: text} while the editor is open
+  let drawn = null;  // change-94f50b11 (FR-02): JSON text of the data last drawn
 
   /* ---------- controls ---------- */
   const search = el('input');
@@ -373,12 +398,15 @@ export async function render(api) {
      refreshes the rest (api.on('state', refresh)). */
   async function act(key, fn) {
     notes.delete(key);
+    let ok = true;
     try {
       await fn();
     } catch (err) {
+      ok = false;
       notes.set(key, { error: err.message });
     }
     await refreshProposals();
+    return ok;
   }
 
   async function refreshProposals() {
@@ -391,8 +419,42 @@ export async function render(api) {
     }
     if (token !== proposalToken) return;
     if (got) { proposals = got.proposals; proposalError = null; }
+    drawn = null;  // change-94f50b11 (FR-02): the action's own refresh is always drawn
+    redraw();
+  }
+
+  /* change-94f50b11 (FR-02): what a redraw shows, as JSON text */
+  function drawKey() {
+    return JSON.stringify({ data, error, proposals, proposalError, doc, docError, selected: view.selected,
+      screenNote, notes: [...notes] });
+  }
+
+  /* change-94f50b11 (FR-02): only changed data, and not while the operator interacts */
+  function redraw() {
+    if (interacting()) { afterInteraction(redraw); return; }
+    const key = drawKey();
+    if (key === drawn) return;
+    drawn = key;
+    drawKinds();
     drawRows();
     drawDetails();
+    centre();
+  }
+
+  /* change-94f50b11 (FR-09): a text area that keeps the operator's text across redraws */
+  function draftArea(editKey, name, value) {
+    const area = el('textarea', 'yamltext');
+    const kept = drafts.get(editKey);
+    area.value = kept && kept[name] !== undefined ? kept[name] : toYaml(value);
+    area.addEventListener('input', () => {
+      drafts.set(editKey, { ...(drafts.get(editKey) || {}), [name]: area.value });
+    });
+    return area;
+  }
+
+  function closeEditor(editKey) {  // change-94f50b11 (FR-09): Cancel or success
+    open.delete(editKey);
+    drafts.delete(editKey);
   }
 
   function proposalTools(p) {
@@ -400,7 +462,12 @@ export async function render(api) {
     const box = el('div');
     const err = el('div', 'err small');
 
-    const accept = button('Accept', 'b sm p', () => act(key, async () => {
+    if (p.running) {  // change-94f50b11 (FR-03): no decision while the session's reply runs
+      box.append(el('div', 'alert notice small', RUNNING_NOTICE), ...resultNote(key));
+      return box;
+    }
+
+    const accept = busyButton('Accept', 'b sm p', () => act(key, async () => {  // change-94f50b11 (FR-01)
       const out = await api.post(`/api/proposals/${encodeURIComponent(p.id)}/accept`, { session: p.session });
       screenNote = { what: 'Written', path: out.path, reset: out.status_reset, warnings: out.warnings };
       if (view.selected === PROPOSAL + p.id) { view.selected = out.path; doc = null; docError = null; ++viewToken; }
@@ -418,8 +485,8 @@ export async function render(api) {
     const sendReject = button('Send rejection', 'b sm p', () => {
       if (!reason.value.trim()) { err.textContent = 'Give a reason.'; reason.focus(); return; }
       open.delete(`reject:${key}`);
-      act(key, () => api.post(`/api/proposals/${encodeURIComponent(p.id)}/reject`,
-        { session: p.session, reason: reason.value.trim() }));
+      runBusy(sendReject, () => act(key, () => api.post(`/api/proposals/${encodeURIComponent(p.id)}/reject`,
+        { session: p.session, reason: reason.value.trim() })));  // change-94f50b11 (FR-01)
     });
     reason.addEventListener('keydown', ev => {
       if (ev.key === 'Enter' && !ev.isComposing) { ev.preventDefault(); sendReject.click(); }
@@ -438,8 +505,7 @@ export async function render(api) {
       : Object.entries(p.groups || {});
     for (const [name, value] of parts) {
       const label = el('label', 'lbl', name === ROOT_GROUP ? `fields (${rootOf(p.doc)})` : name);
-      const area = el('textarea', 'yamltext');
-      area.value = toYaml(value);
+      const area = draftArea(`edit:${key}`, name, value);  // change-94f50b11 (FR-09)
       area.rows = Math.min(16, Math.max(3, area.value.split('\n').length));
       area.spellcheck = false;
       area.setAttribute('aria-label', `YAML of ${name}`);
@@ -447,22 +513,22 @@ export async function render(api) {
       areas.push([name, area]);
       editor.append(label, area);
     }
-    const save = button('Save', 'b sm p', () => {
+    const save = busyButton('Save', 'b sm p', () => {  // change-94f50b11 (FR-01)
       const body = { session: p.session, format: 'yaml', groups: {} };
       for (const [name, area] of areas) {
         if (p.op === 'create' && name === ROOT_GROUP) body.fields = area.value;
         else body.groups[name] = area.value;
       }
-      open.delete(`edit:${key}`);
-      act(key, async () => {
+      return act(key, async () => {
         const out = await api.post(`/api/proposals/${encodeURIComponent(p.id)}/edit`, body);
+        closeEditor(`edit:${key}`);  // change-94f50b11 (FR-09): only when the request succeeds
         // the edited proposal supersedes this one: a selected proposed document follows it
         if (out.proposal && view.selected === PROPOSAL + p.id) view.selected = PROPOSAL + out.proposal.id;
       });
     });
     const actions = el('div', 'mact');
     actions.append(save, button('Cancel', 'b sm', () => {
-      open.delete(`edit:${key}`); editor.hidden = true; bar.hidden = false;
+      closeEditor(`edit:${key}`); editor.hidden = true; bar.hidden = false;  // change-94f50b11 (FR-09)
     }));
     editor.append(actions);
     editor.hidden = !open.has(`edit:${key}`);
@@ -544,11 +610,11 @@ export async function render(api) {
       if (!note.value.trim()) { err.textContent = 'Give a note.'; note.focus(); return; }
       const content = `Please revise the ${group} group of ${path}: ${note.value.trim()}`;
       open.delete(`ask:${key}`);
-      act(key, async () => {
+      runBusy(sendAsk, () => act(key, async () => {  // change-94f50b11 (FR-01)
         const session = await api.openPlannerSession(uuid);
         await api.post(`/api/chat/sessions/${encodeURIComponent(session.id)}/messages`, { content });
         await api.openPlannerSession(uuid);  // shows the sent message and the running reply
-      });
+      }));
     });
     note.addEventListener('keydown', ev => {
       if (ev.key === 'Enter' && !ev.isComposing) { ev.preventDefault(); sendAsk.click(); }
@@ -560,23 +626,20 @@ export async function render(api) {
     ask.hidden = !open.has(`ask:${key}`);
 
     const editor = el('div', 'yedit');
-    const area = el('textarea', 'yamltext');
-    area.value = toYaml(current);
+    const area = draftArea(`edit:${key}`, group, current);  // change-94f50b11 (FR-09)
     area.rows = Math.min(16, Math.max(3, area.value.split('\n').length));
     area.spellcheck = false;
     area.setAttribute('aria-label', `YAML of ${group}`);
-    const save = button('Save', 'b sm p', () => {
-      open.delete(`edit:${key}`);
-      act(key, async () => {
-        const out = await api.post(`/api/docs/${encodeURIComponent(uuid)}/${encodeURIComponent(doc.kind)}`,
-          { path, group, value: area.value });
-        screenNote = { what: 'Edited directly', path: out.path, reset: out.status_reset, warnings: out.warnings };
-        if (view.selected === out.path && out.view) { doc = out.view; docError = null; ++viewToken; }
-      });
-    });
+    const save = busyButton('Save', 'b sm p', () => act(key, async () => {  // change-94f50b11 (FR-01)
+      const out = await api.post(`/api/docs/${encodeURIComponent(uuid)}/${encodeURIComponent(doc.kind)}`,
+        { path, group, value: area.value });
+      closeEditor(`edit:${key}`);  // change-94f50b11 (FR-09): only when the request succeeds
+      screenNote = { what: 'Edited directly', path: out.path, reset: out.status_reset, warnings: out.warnings };
+      if (view.selected === out.path && out.view) { doc = out.view; docError = null; ++viewToken; }
+    }));
     const actions = el('div', 'mact');
     actions.append(save, button('Cancel', 'b sm', () => {
-      open.delete(`edit:${key}`); editor.hidden = true; bar.hidden = false;
+      closeEditor(`edit:${key}`); editor.hidden = true; bar.hidden = false;  // change-94f50b11 (FR-09)
     }));
     editor.append(el('div', 'small muted', 'The text replaces the whole current value; a key removed here is removed from the document.'), area, actions);
     editor.hidden = !open.has(`edit:${key}`);
@@ -705,13 +768,11 @@ export async function render(api) {
       closed.checked = true;
     }
     first = false;
-    drawKinds();
-    drawRows();
     const key = view.selected;
     await loadView();
-    if (token !== listToken || view.selected !== key) return;
-    drawDetails();
-    centre();
+    if (token !== listToken) return;
+    if (view.selected !== key) { drawKinds(); return; }  // select() draws the rows and details
+    redraw();  // change-94f50b11 (FR-02)
   }
 
   api.on('state', refresh);

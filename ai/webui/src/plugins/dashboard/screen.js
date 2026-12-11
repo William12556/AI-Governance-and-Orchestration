@@ -6,9 +6,15 @@
   session (api.openPlannerSession); a proposal entry opens Documents on its
   target document ({path}) or, without one, Documents. Other entries with a
   work item open it in Work items.
+  change-94f50b11: a review entry opens its session with focus {review}
+  through runBusy (FR-01, FR-04); a proposal entry without a path opens
+  Documents with {proposal} selected (FR-04). A state event redraws only
+  when the data changed, and not while interacting() (FR-02).
   Text is set with textContent only; no inline script or style (CSP).
   Copyright (c) 2026 William Watson. MIT License.
 */
+
+import { runBusy, interacting, afterInteraction } from '/static/busy.js';  // change-94f50b11
 
 function el(tag, className, text) {
   const node = document.createElement(tag);
@@ -64,15 +70,23 @@ function gitCard(git) {
   return card;
 }
 
-/* change-6e97d1c0 (FR-08): what a Waiting for you entry opens, or null */
+/* change-6e97d1c0 (FR-08): what a Waiting for you entry opens, or null.
+   change-94f50b11 (FR-01, FR-04): a review entry opens its card, busy until the session is open;
+   a proposal entry of a new document selects the proposed row in Documents. */
 function entryAction(api, entry, err) {
   if (entry.kind === 'review' && entry.uuid && api.openPlannerSession) {
-    return () => {
+    return link => runBusy(link, async () => {
       err.textContent = '';
-      api.openPlannerSession(entry.uuid).catch(e => { err.textContent = `Planner session: ${e.message}`; });
-    };
+      try {
+        await api.openPlannerSession(entry.uuid, { review: entry.review });
+      } catch (e) {
+        err.textContent = `Planner session: ${e.message}`;
+      }
+    });
   }
-  if (entry.kind === 'proposal') return () => api.open('docs', entry.path ? { path: entry.path } : undefined);
+  if (entry.kind === 'proposal') {
+    return () => api.open('docs', entry.path ? { path: entry.path } : (entry.proposal ? { proposal: entry.proposal } : undefined));
+  }
   if (entry.uuid) return () => api.open('items', { uuid: entry.uuid });
   return null;
 }
@@ -90,7 +104,7 @@ function waitingList(api, waiting) {
     if (action) {
       const link = el('button', 'link', entry.text);
       link.type = 'button';
-      link.addEventListener('click', action);
+      link.addEventListener('click', () => action(link));
       line.append(link, err);
     } else {
       line.textContent = entry.text;
@@ -123,15 +137,32 @@ function noticesCard(notices) {
 
 export async function render(api) {
   const root = api.element;
+  let drawn = null;    // change-94f50b11 (FR-02): JSON text of the data last drawn
+  let latest = null;   // the data fetched last
 
   async function refresh() {
     let data;
     try {
       data = await api.get('/api/dashboard/');
     } catch (err) {
+      drawn = null;
       root.replaceChildren(el('h1', '', 'Dashboard'), el('p', 'err', `Dashboard could not be loaded: ${err.message}`));
       return;
     }
+    latest = data;
+    redraw();
+  }
+
+  /* change-94f50b11 (FR-02): only changed data, and not while the operator interacts */
+  function redraw() {
+    if (interacting()) { afterInteraction(redraw); return; }
+    const text = JSON.stringify(latest);
+    if (text === drawn) return;
+    drawn = text;
+    draw(latest);
+  }
+
+  function draw(data) {
     const cards = el('div', 'grid');
     cards.append(engineCard(data.engine), budgetCard(data.budget), gitCard(data.git));
     const waitingHead = el('h2', '', 'Waiting for you ');

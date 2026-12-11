@@ -8,6 +8,8 @@
   callbacks stay registered whichever screen is active.
   change-b6ea5352 (FR-08): api.openPlannerSession(uuid) opens a work item's
   planner session in the chat region, showing the region if it is hidden.
+  change-94f50b11 (FR-04): api.openPlannerSession(uuid, focus) passes focus
+  {review: r-id} or {proposal: p-id} to the chat, which centres that card.
   No external library, no inline script or style (Content-Security-Policy).
   Copyright (c) 2026 William Watson. MIT License.
 */
@@ -122,7 +124,8 @@ async function select(id, params) {
     post,
     params,  // change-1577d969: set by api.open, undefined from the sidebar
     open(screenId, openParams) { if (mine === generation) select(screenId, openParams); },
-    openPlannerSession(uuid) { return chat ? chat.openItem(uuid) : Promise.reject(new Error('chat not ready')); },  // change-b6ea5352
+    // change-b6ea5352; change-94f50b11 (FR-04): focus {review} or {proposal}
+    openPlannerSession(uuid, focus) { return chat ? chat.openItem(uuid, focus) : Promise.reject(new Error('chat not ready')); },
     on(type, callback) {
       if (mine !== generation) return;
       listen(type);

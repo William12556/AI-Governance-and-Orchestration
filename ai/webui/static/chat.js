@@ -60,16 +60,33 @@
   failed approval says that the status change was undone only when it was
   (status_undone, FR-08); a superseded review card shows the reason and no
   Approve (FR-09).
+
+  change-94f50b11: every action button runs through runBusy (busy.js, FR-01).
+  A view is drawn only when its data (the session view, models, profiles and
+  card notes, compared as JSON text) differs from the data last drawn, and
+  not while interacting(): it is then drawn through afterInteraction (FR-02).
+  openItem(uuid, focus) scrolls the card of focus {review} or {proposal} to
+  the centre; a card action keeps its card in view; the view scrolls to its
+  end only when it was at its end before the redraw, after a sent message,
+  or on the first render of a session without focus (FR-04). A state event
+  naming 'chat' reloads the open session, debounced (FR-05). A change of the
+  model picker is saved to the session (settings route); a session model
+  that is not a usable listed model stays selected, marked unavailable, with
+  Send disabled and a notice; no other model is chosen in its place (FR-07).
+  'Refresh models' lists the models again with refresh=1 (FR-08).
   Copyright (c) 2026 William Watson. MIT License.
 */
 
 import { createSettings } from '/static/chat-settings.js';  // change-b6ea5352
+import { runBusy, interacting, afterInteraction } from '/static/busy.js';  // change-94f50b11 (FR-01, FR-02)
 
 const PREF_KEY = 'aigo.chat';
 const CUSTOM = 'Custom Parameters';   // change-b6ea5352 (FR-03)
 const MIN_RATE_TOKENS = 16;           // change-b6ea5352 (FR-10)
 const RESULT_CHARS = 2000;   // tool result shown in the browser; the model gets up to 20000
 const COPIED_MS = 1500;      // change-fba779c0 (FR-07): how long Copy reads 'Copied'
+const END_SLACK = 24;        // change-94f50b11 (FR-04): px from the end that count as 'at the end'
+const STATE_DEBOUNCE = 300;  // change-94f50b11 (FR-05)
 
 /* ---------- small helpers ---------- */
 function el(tag, className, text) {
@@ -83,6 +100,12 @@ function button(label, className, onClick) {
   const b = el('button', className || 'b sm', label);
   b.type = 'button';
   b.addEventListener('click', onClick);
+  return b;
+}
+
+/* change-94f50b11 (FR-01): a button whose action runs through runBusy */
+function busyButton(label, className, fn) {
+  const b = button(label, className, () => runBusy(b, fn));
   return b;
 }
 
@@ -178,9 +201,14 @@ export function initChat(api) {
   const state = {
     sessions: [], current: 'project', view: null, models: null, profiles: null,
     cardNotes: new Map(),   // change-22173e83: p-id -> {error} or {reset} shown on the card
-    reviewNotes: new Map(), // change-6e97d1c0: r-id -> {busy} or {error} shown on the review card
+    reviewNotes: new Map(), // change-6e97d1c0: r-id -> {error} shown on the review card
     pending: null,   // {reply, box, think, thinkText, tools, toolEls, textEl, text, frame}
     query: '', listTimer: 0, stateTimer: 0,
+    drawn: null,        // change-94f50b11 (FR-02): JSON text of the data last drawn
+    focus: null,        // change-94f50b11 (FR-04): {review} or {proposal} to centre after the next render
+    fresh: false,       // change-94f50b11 (FR-04): the next render is the session's first
+    sent: false,        // change-94f50b11 (FR-04): the operator sent a message
+    unavailable: null,  // change-94f50b11 (FR-07 (b)): {key, reason} of an unusable session model
   };
 
   /* --- skeleton --- */
@@ -212,10 +240,21 @@ export function initChat(api) {
   const profileSel = el('select');
   profileSel.setAttribute('aria-label', 'Profile');
   const ctxUse = el('span', 'ring', '');
-  const send = button('Send', 'b sm p', () => sendMessage());
+  const send = button('Send', 'b sm p', () => sendClicked());
+  // change-94f50b11 (FR-08): the model list again, with the providers built again
+  const refreshModels = busyButton('Refresh models', 'b sm', async () => {
+    try {
+      state.models = await get('/api/chat/models?refresh=1');
+    } catch (err) {
+      showComposerError(`Refresh models: ${err.message}`);
+    }
+    requestDraw();
+    refreshContext();
+  });
+  refreshModels.title = 'List the models of every provider again';
   const composerErr = el('div', 'err small');
   const tool = el('div', 'ctool');
-  tool.append(modelSel, profileSel, ctxUse, send);
+  tool.append(modelSel, refreshModels, profileSel, ctxUse, send);
   const composer = el('div', 'composer');
   composer.append(input, tool, composerErr);
 
@@ -309,6 +348,7 @@ export function initChat(api) {
     const groups = [];
     for (const p of (state.models ? state.models.providers : [])) {
       const g = el('optgroup');
+      g.dataset.provider = p.name;  // change-94f50b11 (FR-07 (b))
       const why = !p.usable ? (p.reason || 'not usable') : p.error;
       g.label = why ? `${p.name} (${why})` : p.name;
       g.disabled = !p.usable;
@@ -327,8 +367,12 @@ export function initChat(api) {
     }
     modelSel.replaceChildren(...groups);
     const options = [...modelSel.querySelectorAll('option')].filter(o => o.value && !o.disabled && !o.parentElement.disabled);
-    const match = options.find(o => o.value === wanted) || options[0];
+    // change-94f50b11 (FR-07 (b)): the session's model, or the planner binding, is never replaced silently
+    state.unavailable = null;
+    const match = options.find(o => o.value === wanted);
     if (match) modelSel.value = match.value;
+    else if (wanted) markUnavailable(wanted, groups);
+    else modelSel.selectedIndex = -1;  // no model to show: the operator chooses one
 
     const profiles = state.profiles ? [...state.profiles.profiles, { name: CUSTOM, kind: 'custom' }] : [];
     profileSel.replaceChildren(...profiles.map(p => {
@@ -340,8 +384,38 @@ export function initChat(api) {
     if (profiles.some(p => p.name === wantedProfile)) profileSel.value = wantedProfile;
   }
 
+  /* change-94f50b11 (FR-07 (b)): the wanted model as a selected option marked unavailable */
+  function markUnavailable(wanted, groups) {
+    const cut = wanted.indexOf('/');
+    const providerName = cut > 0 ? wanted.slice(0, cut) : wanted;
+    const model = cut > 0 ? wanted.slice(cut + 1) : wanted;
+    const p = (state.models ? state.models.providers : []).find(x => x.name === providerName);
+    const reason = (p && (p.reason || p.error)) || 'not listed';
+    let g = groups.find(x => x.dataset.provider === providerName);
+    if (!g) {
+      g = el('optgroup');
+      g.label = providerName;
+      g.dataset.provider = providerName;
+      modelSel.append(g);
+    }
+    const o = el('option', 'unavail', `${model} (unavailable: ${reason})`);
+    o.value = wanted;
+    g.prepend(o);
+    o.selected = true;
+    modelSel.value = wanted;
+    state.unavailable = { key: wanted, reason };
+  }
+
+  /* change-94f50b11 (FR-07 (b)): Send is disabled while a reply runs or the session's model is unavailable */
+  function syncSend() {
+    send.disabled = Boolean(state.view && state.view.reply) || Boolean(state.unavailable);
+  }
+
   function renderNotices() {
     const texts = [];
+    if (state.unavailable) {  // change-94f50b11 (FR-07 (b))
+      texts.push(`The session's model ${state.unavailable.key} is unavailable: ${state.unavailable.reason}. Choose a model or refresh the list.`);
+    }
     if (state.models && state.models.notice) texts.push(state.models.notice);
     if (state.profiles && state.profiles.error) texts.push(state.profiles.error);
     for (const w of (state.view && state.view.warnings) || []) texts.push(w);
@@ -360,7 +434,24 @@ export function initChat(api) {
     }
   }
 
-  modelSel.addEventListener('change', () => { refreshContext(); settings.refresh(); });
+  /* change-94f50b11 (FR-07 (a)): the choice is saved to the session at once (a settings event) */
+  modelSel.addEventListener('change', () => {
+    const key = modelSel.value;
+    const id = state.current;
+    if (!key) return;
+    runBusy(send, async () => {
+      composerErr.textContent = '';
+      try {
+        await post(`/api/chat/sessions/${encodeURIComponent(id)}/settings`, { model: key });
+      } catch (err) {
+        showComposerError(`Model: ${err.message}`);
+        state.drawn = null;  // the picker returns to the session's model
+      }
+      if (id === state.current) await loadSession();
+    }).then(syncSend);
+    refreshContext();
+    settings.refresh();
+  });
 
   /* --- messages --- */
   function statsLine(stats, hasText) {
@@ -411,30 +502,44 @@ export function initChat(api) {
   }
 
   function showView(v) {
-    if (v && v.session && v.session.id === state.current) { state.view = v; renderView(); }
+    if (v && v.session && v.session.id === state.current) { state.view = v; requestDraw(); }
   }
 
-  function deleteAction(e, user) {
-    return button('Delete', 'b sm', () => {
-      const what = user ? 'this message and its reply' : 'this reply';
-      if (!window.confirm(`Delete ${what}?`)) return;
-      act('Delete', async () => {
-        showView(await post(`/api/chat/sessions/${encodeURIComponent(state.current)}/delete`, { event: e.id }));
-      });
+  /* change-94f50b11 (FR-04): after a card action, its card stays in view */
+  function keepInView(kind, id) {
+    afterInteraction(() => {
+      const card = cardOf(kind, id);
+      if (card) card.scrollIntoView({ block: 'nearest' });
     });
   }
 
+  function cardOf(kind, id) {
+    return [...msgs.querySelectorAll('.prop')].find(c => c.dataset[kind] === id) || null;
+  }
+
+  function deleteAction(e, user) {
+    const b = button('Delete', 'b sm', () => {
+      const what = user ? 'this message and its reply' : 'this reply';
+      if (!window.confirm(`Delete ${what}?`)) return;
+      runBusy(b, () => act('Delete', async () => {  // change-94f50b11 (FR-01)
+        showView(await post(`/api/chat/sessions/${encodeURIComponent(state.current)}/delete`, { event: e.id }));
+      }));
+    });
+    return b;
+  }
+
   function editAction(e) {
-    return button('Edit', 'b sm', () => {
+    const b = button('Edit', 'b sm', () => {
       if (input.value.trim() && input.value !== e.content
           && !window.confirm('Replace the text in the input with this message?')) return;
-      act('Edit', async () => {
+      runBusy(b, () => act('Edit', async () => {  // change-94f50b11 (FR-01)
         const out = await post(`/api/chat/sessions/${encodeURIComponent(state.current)}/edit`, { event: e.id });
         input.value = out.content;
         showView(out.view);
         input.focus();
-      });
+      }));
     });
+    return b;
   }
 
   function copyAction(text) {
@@ -451,11 +556,11 @@ export function initChat(api) {
   }
 
   function regenerateAction() {
-    return button('Regenerate', 'b sm', () => {
+    return busyButton('Regenerate', 'b sm', () => {  // change-94f50b11 (FR-01)
       const body = {};
       if (modelKey()) body.model = modelKey();
       if (profileSel.value) body.profile = profileSel.value;
-      act('Regenerate', async () => {
+      return act('Regenerate', async () => {
         await post(`/api/chat/sessions/${encodeURIComponent(state.current)}/regenerate`, body);
         await loadSession();
       });
@@ -497,6 +602,7 @@ export function initChat(api) {
     const d = e.decision || null;
     const st = p.state || 'pending';
     const card = el('div', `msg prop ${st}`);
+    if (p.id) card.dataset.proposal = p.id;  // change-94f50b11 (FR-04): focus and keep in view
     const head = el('div', 'prophead');
     head.append(el('strong', '', `Proposal: ${p.op === 'group' ? 'revise' : 'create'} ${p.doc || ''}`),
       el('span', `chip pstate ${st}`, st));
@@ -529,19 +635,18 @@ export function initChat(api) {
   }
 
   function proposalActions(p, card, err) {
-    const accept = button('Accept', 'b sm p', () => {
-      act('Accept', async () => {
-        state.cardNotes.delete(p.id);
-        try {
-          const out = await post(`/api/proposals/${encodeURIComponent(p.id)}/accept`, { session: state.current });
-          if (out.status_reset) state.cardNotes.set(p.id, { reset: out.status_reset });
-          showView(out.view);
-        } catch (e) {
-          state.cardNotes.set(p.id, { error: e.message });
-          await loadSession();
-        }
-      });
-    });
+    const accept = busyButton('Accept', 'b sm p', () => act('Accept', async () => {  // change-94f50b11 (FR-01)
+      state.cardNotes.delete(p.id);
+      try {
+        const out = await post(`/api/proposals/${encodeURIComponent(p.id)}/accept`, { session: state.current });
+        if (out.status_reset) state.cardNotes.set(p.id, { reset: out.status_reset });
+        showView(out.view);
+      } catch (e) {
+        state.cardNotes.set(p.id, { error: e.message });
+        await loadSession();
+      }
+      keepInView('proposal', p.id);  // change-94f50b11 (FR-04)
+    }));
     const reject = button('Reject', 'b sm', () => {
       row.hidden = true;
       ask.hidden = false;
@@ -557,10 +662,11 @@ export function initChat(api) {
       const body = { session: state.current, reason: reason.value.trim() };
       if (modelKey()) body.model = modelKey();
       if (profileSel.value) body.profile = profileSel.value;
-      act('Reject', async () => {
+      runBusy(sendReject, () => act('Reject', async () => {  // change-94f50b11 (FR-01)
         await post(`/api/proposals/${encodeURIComponent(p.id)}/reject`, body);
         await loadSession();
-      });
+        keepInView('proposal', p.id);  // change-94f50b11 (FR-04)
+      }));
     });
     const cancel = button('Cancel', 'b sm', () => { ask.hidden = true; row.hidden = false; });
     reason.addEventListener('keydown', ev => {
@@ -592,6 +698,7 @@ export function initChat(api) {
     const ap = e.approval || null;
     const st = r.state || 'open';
     const card = el('div', `msg prop review ${st}`);
+    if (r.id) card.dataset.review = r.id;  // change-94f50b11 (FR-04): focus and keep in view
     const head = el('div', 'prophead');
     head.append(el('strong', '', `Review: ${r.stage || ''} of ${r.uuid || ''}`), el('span', `chip pstate ${st}`, st));
     card.append(head, el('div', 'small muted', r.id || ''));
@@ -646,22 +753,18 @@ export function initChat(api) {
     const note = state.reviewNotes.get(r.id) || {};
     if (note.error) card.append(el('div', 'err small', note.error));
     if (st === 'open' && !running) {
-      const approve = button(note.busy ? 'Approving…' : 'Approve', 'b sm p', () => {
-        state.reviewNotes.set(r.id, { busy: true });
-        approve.disabled = true;
-        approve.textContent = 'Approving…';
-        act('Approve', async () => {
-          try {
-            const out = await post('/api/approvals', { uuid: r.uuid, stage: r.stage, session: state.current, review: r.id });
-            state.reviewNotes.delete(r.id);
-            showView(out.view);
-          } catch (err) {
-            state.reviewNotes.set(r.id, { error: `Approve: ${err.message}` });
-            await loadSession();
-          }
-        });
-      });
-      approve.disabled = Boolean(note.busy);
+      // change-94f50b11 (FR-01): disabled and 'Approve…' at once; a second click is ignored
+      const approve = busyButton('Approve', 'b sm p', () => act('Approve', async () => {
+        try {
+          const out = await post('/api/approvals', { uuid: r.uuid, stage: r.stage, session: state.current, review: r.id });
+          state.reviewNotes.delete(r.id);
+          showView(out.view);
+        } catch (err) {
+          state.reviewNotes.set(r.id, { error: `Approve: ${err.message}` });
+          await loadSession();
+        }
+        keepInView('review', r.id);  // change-94f50b11 (FR-04)
+      }));
       card.append(actionRow(approve));
     }
     return card;
@@ -730,6 +833,9 @@ export function initChat(api) {
 
   function scrollEnd() { msgs.scrollTop = msgs.scrollHeight; }
 
+  /* change-94f50b11 (FR-04): the message list is scrolled to its end (within END_SLACK px) */
+  function atEnd() { return msgs.scrollHeight - msgs.scrollTop - msgs.clientHeight <= END_SLACK; }
+
   function pendingFor(reply) {
     if (state.pending && state.pending.reply === reply) return state.pending;
     const box = el('div', 'msg pending');
@@ -747,14 +853,21 @@ export function initChat(api) {
     if (data.kind === 'text') {
       p.text += data.text || '';
       if (!p.frame) {
-        p.frame = requestAnimationFrame(() => { p.frame = 0; p.textEl.replaceChildren(renderText(p.text)); scrollEnd(); });
+        // change-94f50b11 (FR-04): the streaming reply follows the end only when the view was there
+        p.frame = requestAnimationFrame(() => {
+          p.frame = 0;
+          const end = atEnd();
+          p.textEl.replaceChildren(renderText(p.text));
+          if (end) scrollEnd();
+        });
       }
     } else if (data.kind === 'reasoning') {
       if (!p.think) { p.think = thinkElement(''); p.box.prepend(p.think.d); }
       p.think.pre.textContent += data.text || '';
     } else if (data.kind === 'tool_call' && data.tool_call) {
+      const end = atEnd();  // change-94f50b11 (FR-04)
       p.tools.append(toolElement(data.tool_call, undefined).d);
-      scrollEnd();
+      if (end) scrollEnd();
     }
   }
 
@@ -769,8 +882,26 @@ export function initChat(api) {
   }
 
   /* --- session view --- */
+  /* change-94f50b11 (FR-02): what a render shows, as JSON text */
+  function drawKey() {
+    return JSON.stringify({ view: state.view, models: state.models, profiles: state.profiles,
+      cardNotes: [...state.cardNotes], reviewNotes: [...state.reviewNotes] });
+  }
+
+  /* change-94f50b11 (FR-02): render only changed data, and not while the operator interacts */
+  function requestDraw() {
+    if (!state.view) return;
+    if (interacting()) { afterInteraction(requestDraw); return; }
+    const key = drawKey();
+    if (key === state.drawn) return;
+    state.drawn = key;
+    renderView();
+  }
+
   function renderView() {
     const v = state.view;
+    const end = atEnd();  // change-94f50b11 (FR-04): before the redraw
+    const top = msgs.scrollTop;
     title.textContent = v.session.title;
     if (v.status) {
       const na = v.status.next_action || {};
@@ -781,10 +912,18 @@ export function initChat(api) {
     if (v.reply && state.pending && state.pending.reply === v.reply) msgs.append(state.pending.box);
     else if (v.reply) { state.pending = null; pendingFor(v.reply); }
     else state.pending = null;
-    send.disabled = Boolean(v.reply);
     renderPickers();
+    syncSend();  // change-94f50b11 (FR-07 (b)): also disabled for an unavailable model
     renderNotices();
-    scrollEnd();
+    // change-94f50b11 (FR-04): a focus card to the centre; the end only at the end, after a send or first
+    const focus = state.focus;
+    const card = focus ? cardOf(focus.review ? 'review' : 'proposal', focus.review || focus.proposal) : null;
+    if (card) card.scrollIntoView({ block: 'center' });
+    else if (end || state.sent || state.fresh) scrollEnd();
+    else msgs.scrollTop = top;
+    state.focus = null;
+    state.fresh = false;
+    state.sent = false;
   }
 
   async function loadSession() {
@@ -794,49 +933,57 @@ export function initChat(api) {
       if (id !== state.current) return;
       state.view = v;
     } catch (err) {
+      state.drawn = null;  // change-94f50b11 (FR-02): the next view is drawn
       msgs.replaceChildren(el('p', 'err', `Session ${id} could not be loaded: ${err.message}`));
       return;
     }
-    renderView();
+    requestDraw();  // change-94f50b11 (FR-02)
     refreshContext();
   }
 
-  function openSession(id) {
+  function openSession(id, focus) {
     state.current = id;
     state.pending = null;
+    state.drawn = null;  // change-94f50b11 (FR-02, FR-04): the first render of the session
+    state.fresh = true;
+    state.focus = focus || null;
     composerErr.textContent = '';
     renderList();
     loadSession().then(() => settings.refresh());
   }
 
-  /* change-b6ea5352 (FR-08): the Planner session control of Work items */
-  async function openItem(uuid) {
+  /* change-b6ea5352 (FR-08): the Planner session control of Work items;
+     change-94f50b11 (FR-04): focus {review: r-id} or {proposal: p-id} centres that card */
+  async function openItem(uuid, focus) {
     const body = await post('/api/chat/sessions', { kind: 'item', uuid });
     if (show) show();
     await loadList();
-    openSession(body.session.id);
+    openSession(body.session.id, focus);
     return body.session;
   }
 
   /* --- composer --- */
   function showComposerError(text) { composerErr.textContent = text; }
 
+  /* change-94f50b11 (FR-01): Send runs through runBusy; Send stays disabled while the reply runs */
+  function sendClicked() {
+    if (!input.value.trim() || send.disabled) return;
+    runBusy(send, sendMessage).then(syncSend);
+  }
+
   async function sendMessage() {
     const content = input.value;
-    if (!content.trim() || send.disabled) return;
     const body = { content };
     if (modelKey()) body.model = modelKey();
     if (profileSel.value) body.profile = profileSel.value;
-    send.disabled = true;
     composerErr.textContent = '';
     try {
-      const { reply } = await post(`/api/chat/sessions/${encodeURIComponent(state.current)}/messages`, body);
+      await post(`/api/chat/sessions/${encodeURIComponent(state.current)}/messages`, body);
       input.value = '';
+      state.sent = true;  // change-94f50b11 (FR-04): the next render scrolls to the end
       await loadSession();
-      if (state.view && state.view.reply === reply) send.disabled = true;
       loadList();
     } catch (err) {
-      send.disabled = false;
       showComposerError(err.message);
     }
   }
@@ -845,7 +992,7 @@ export function initChat(api) {
     // Enter sends; Shift+Enter keeps the default (a line break); not while composing text (IME)
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
       e.preventDefault();
-      sendMessage();
+      sendClicked();
     }
   });
 
@@ -855,8 +1002,12 @@ export function initChat(api) {
   on('state', data => {
     const areas = (data && data.areas) || [];
     if (areas.includes('chat')) {
+      // change-94f50b11 (FR-05): the open session too (not while a reply streams), drawn under FR-02
       clearTimeout(state.stateTimer);
-      state.stateTimer = setTimeout(loadList, 300);
+      state.stateTimer = setTimeout(() => {
+        loadList();
+        if (!state.pending) loadSession();
+      }, STATE_DEBOUNCE);
     }
     // change-22173e83: also a session linked to a work item whose status was not known yet
     if (areas.includes('workspace') && state.view && (state.view.status || state.view.session.uuid) && !state.pending) loadSession();
@@ -872,5 +1023,5 @@ export function initChat(api) {
     openSession('project');
   }
   start();
-  return { openItem };  // change-b6ea5352 (FR-08)
+  return { openItem };  // change-b6ea5352 (FR-08); change-94f50b11 (FR-04): openItem(uuid, focus)
 }

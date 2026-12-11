@@ -23,11 +23,16 @@
   approval itself is the card's Approve; nothing is approved here.
   Amendment 1: the accept row offers it when the server lists accept in
   the item's approvals (a SHIP whose run names the item).
+  change-94f50b11: Review and approve and Planner session run through
+  runBusy (FR-01); Review and approve opens the session with focus {review}
+  on the opened card (FR-04). A state event redraws only when the data
+  changed, and not while interacting() (FR-02).
   Text is set with textContent only; no inline script or style (CSP).
   Copyright (c) 2026 William Watson. MIT License.
 */
 
 import { splitPane } from '/static/split.js';
+import { runBusy, interacting, afterInteraction } from '/static/busy.js';  // change-94f50b11
 
 function el(tag, className, text) {
   const node = document.createElement(tag);
@@ -75,18 +80,17 @@ function reviewButton(api, item, stage) {
   const b = el('button', 'b sm p', 'Review and approve');
   b.type = 'button';
   b.title = `Open a review card for the ${stage} stage of ${item.uuid} in its planner session`;
-  b.addEventListener('click', async () => {
+  // change-94f50b11 (FR-01): busy at once, one request; (FR-04) the opened card is centred
+  b.addEventListener('click', () => runBusy(b, async () => {
     err.textContent = '';
-    b.disabled = true;
     try {
-      await api.post('/api/reviews', { uuid: item.uuid, stage });
-      if (api.openPlannerSession) await api.openPlannerSession(item.uuid);
+      const out = await api.post('/api/reviews', { uuid: item.uuid, stage });
+      const focus = out && out.review && out.review.id ? { review: out.review.id } : undefined;
+      if (api.openPlannerSession) await api.openPlannerSession(item.uuid, focus);
     } catch (e) {
       err.textContent = `Review and approve: ${e.message}`;
-    } finally {
-      b.disabled = false;
     }
-  });
+  }));
   box.append(b, err);
   return box;
 }
@@ -116,6 +120,8 @@ export async function render(api) {
   let error = null;
   let listToken = 0;  // change-b93e1a9b (FR-11)
   let centred = null;  // change-b93e1a9b (FR-12): the selection last centred
+  let drawn = null;    // change-94f50b11 (FR-02): JSON text of the list response last drawn
+  let latest = null;   // the list response fetched last: {got, failed}
 
   /* ---------- controls ---------- */
   const search = el('input');
@@ -229,10 +235,14 @@ export async function render(api) {
       planner.type = 'button';
       planner.title = `Open the planner chat session of ${item.uuid}`;
       const err = el('span', 'err small');
-      planner.addEventListener('click', () => {
+      planner.addEventListener('click', () => runBusy(planner, async () => {  // change-94f50b11 (FR-01)
         err.textContent = '';
-        api.openPlannerSession(item.uuid).catch(e => { err.textContent = `Planner session: ${e.message}`; });
-      });
+        try {
+          await api.openPlannerSession(item.uuid);
+        } catch (e) {
+          err.textContent = `Planner session: ${e.message}`;
+        }
+      }));
       const side = el('span', 'row');
       side.append(err, planner);
       head.append(side);
@@ -319,6 +329,17 @@ export async function render(api) {
       failed = err.message;
     }
     if (token !== listToken) return;  // a newer list request is under way
+    latest = { got, failed };
+    redraw();
+  }
+
+  /* change-94f50b11 (FR-02): only a changed response, and not while the operator interacts */
+  function redraw() {
+    if (interacting()) { afterInteraction(redraw); return; }
+    const text = JSON.stringify(latest);
+    if (text === drawn) return;
+    drawn = text;
+    const { got, failed } = latest;
     if (failed === null) {
       data = got;
       error = null;
