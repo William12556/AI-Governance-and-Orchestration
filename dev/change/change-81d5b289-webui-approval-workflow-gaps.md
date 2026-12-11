@@ -5,7 +5,7 @@ change_info:
   id: "change-81d5b289"
   title: "Web GUI increment 3, change 1: re-approval after a status reset, superseded reviews, engine evidence for the planner, design v1.10"
   date: "2026-12-11"
-  status: "proposed"
+  status: "approved"  # operator approval 2026-12-11
   priority: "medium"
   iteration: 1
   coupled_docs:
