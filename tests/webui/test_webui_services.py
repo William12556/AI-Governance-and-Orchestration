@@ -140,7 +140,8 @@ def test_t5_document_missing_gives_planner(project):
     fx.write(project, f"ai/workspace/change/change-{A}-alpha.md",
              fx.doc("change_info", title="Alpha change", status="proposed"))
     got = _by_uuid(items_service.items(project, MANIFEST))
-    assert got[A]["next_action"] == {"who": "Planner", "what": "write the change document"}
+    # change-81d5b289 (FR-02): the proposed change needs approval (FR-01 rule (iii)), which comes first
+    assert got[A]["next_action"] == {"who": "You", "what": "approve change"}
 
 
 def test_t5_closed_needs_every_document_closed(project):

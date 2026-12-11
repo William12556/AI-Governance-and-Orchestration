@@ -230,6 +230,8 @@ def _review(svc, sid: str, uuid: str = U, stage: str = "change") -> str:
     svc.store.create(sid)
     review = {"id": reviews.new_review_id(), "uuid": uuid, "stage": stage, "documents": [], "findings": [],
               "engine": None, "planner": True, "state": "open"}
+    # prompt-81d5b289 amendment 1 (f): bound to the current content, so a view does not supersede it
+    review["binding"] = reviews.binding_of(svc.project_root, MANIFEST, {"uuid": uuid}, stage)
     reviews.record_review(svc.store, sid, review)
     return review["id"]
 
@@ -449,7 +451,10 @@ def test_t8_refusals(server, root):
     assert out["unknown review"][0] == 404
     assert out["wrong stage"][0] == 409 and out["wrong uuid"][0] == 409
     assert out["terminal"][0] is True  # approve.py itself, as the operator would run it
-    assert out["no longer"][0] == 409 and "no longer needs approval" in out["no longer"][1]["error"]
+    # prompt-81d5b289 amendment 1 (d), FR-01: the change is still proposed after approve.py in a
+    # terminal, so Approve of the open review sets the status (the 409 path: T2 of change-81d5b289)
+    assert out["no longer"][0] == 200, out["no longer"]
+    assert out["no longer"][1]["status_set"]["value"] == "approved"
     assert out["approved"][0] == 200, out["approved"]
     assert out["closed"][0] == 409 and "approved, not open" in out["closed"][1]["error"]
 
@@ -528,13 +533,14 @@ def test_t10_dashboard_entries(server, root):
     d = status_service.dashboard(root, MANIFEST)
     waiting = d["waiting"]
     kinds = [w["kind"] for w in waiting]
-    # after the approval (A) and ready (B) entries, before the blocked entry
-    assert kinds == ["approval", "ready", "review", "proposal", "proposal", "blocked", "uncommitted"]
-    assert waiting[2] == {"kind": "review", "uuid": U, "text": f"Review open: change of {U} Fix export paging"}
+    # after the approval (A, U) and ready (B) entries, before the blocked entry
+    # (prompt-81d5b289 amendment 1 (e): the approval entry of U from the FR-02 next action)
+    assert kinds == ["approval", "approval", "ready", "review", "proposal", "proposal", "blocked", "uncommitted"]
+    assert waiting[3] == {"kind": "review", "uuid": U, "text": f"Review open: change of {U} Fix export paging"}
     change_path = items_service.item(root, MANIFEST, U)["documents"][0]["path"]
-    assert waiting[3] == {"kind": "proposal", "uuid": U, "path": change_path,
+    assert waiting[4] == {"kind": "proposal", "uuid": U, "path": change_path,
                           "text": f"Proposal pending: change of {U}"}
-    assert waiting[4] == {"kind": "proposal", "uuid": None, "path": None,
+    assert waiting[5] == {"kind": "proposal", "uuid": None, "path": None,
                           "text": "Proposal pending: issue of new work item"}
     reviews.record_approval(svc.store, f"item-{U}", rid, "approved", "ok", None)
     assert "review" not in [w["kind"] for w in status_service.dashboard(root, MANIFEST)["waiting"]]
