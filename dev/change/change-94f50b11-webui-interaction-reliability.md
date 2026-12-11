@@ -5,7 +5,7 @@ change_info:
   id: "change-94f50b11"
   title: "Web GUI increment 3, change 2: busy state, stable redraws, live refresh, card focus, model choice kept, design v1.11"
   date: "2026-12-11"
-  status: "proposed"
+  status: "approved"  # operator approval 2026-12-11
   priority: "medium"
   iteration: 1
   coupled_docs:
