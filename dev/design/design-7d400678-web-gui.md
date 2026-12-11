@@ -3,7 +3,7 @@
 Created: 2026 November 30
 
 **UUID:** `7d400678`
-**Status:** Approved 2026-11-30 (v1.0); amended 2026-12-03 (v1.1 to v1.3) and 2026-12-04 (v1.4 to v1.6) and 2026-12-07 (v1.7 and v1.8) and 2026-12-08 (v1.9).
+**Status:** Approved 2026-11-30 (v1.0); amended 2026-12-03 (v1.1 to v1.3) and 2026-12-04 (v1.4 to v1.6) and 2026-12-07 (v1.7 and v1.8) and 2026-12-08 (v1.9) and 2026-12-11 (v1.10).
 **Requirements:** `dev/requirements/requirements-7d400678-web-gui.md` v1.0 (approved 2026-11-30)
 **Prototype:** `dev/mockups/webui-prototype.html`
 
@@ -184,6 +184,7 @@ Each service is a Python module in `ai/webui/src/services/`, used by one or more
   - A work item's title is the `title` field of its earliest-stage document (`<class>_info.title`), read by `ai/core/src/docs.py`, else the file-name part after the UUID.
   - The details panel lists each stage of the item's path with its evidence document and state, and the item's documents; related documents, audit reports, engine runs and document actions come with increments 2 to 4.
   - An item is closed when all its documents are in `closed/` folders.
+- Amendment v1.10 (operator decisions 2026-12-11, increment 3 change 1): a stage with evidence also needs approval when an open document of it has the status that approval completes (`approval_status.from`), as after a status reset. The next action names the first stage that needs approval before any other missing entry, and "complete the <stage> document" when the stage's document exists. Each work item carries the engine result (`status`, `rc`) when the current run names it.
 
 ### 7.2 Documents and Templates
 
@@ -207,6 +208,8 @@ Sequence for `POST /api/approvals` (FR-07):
 4. On failure in step 3, the status change of step 1 is reverted.
 
 Review cards (v1.9, FR-07-01): Review and approve opens a review event in the work item's planner session with the stage's documents, their commit state and the linter findings, and asks the planner for an assessment, which the recording-only tool `assess_approval` adds. The card's Approve is the only approval path; it runs under the writer lock. Until increment 3 brings commit-first, Approve is allowed with uncommitted documents: the approval records them as they are, and the card says so (operator decision 2026-12-08).
+
+Review binding (v1.10, operator decisions 2026-12-11): a review records the content it was opened on: the blob hashes of the stage's documents (the rule `approve.py` uses) or, for a stage without evidence, the engine result and the blob hashes of `work-summary.txt` and `awaiting-approval.md`. When that content changes, the review is superseded: a `supersede` event records the reason, the card loses Approve, Review and approve opens a new review, and an Approve on the superseded review is refused (409). A review recorded before v1.10 has no binding and counts as superseded. A failed approval reports an undone status change only when one was made.
 
 ### 7.5 Engine Control
 
@@ -271,6 +274,8 @@ Each request to the model is assembled as:
 2. A context block built without a model call: governance model and version, `ai/context.md`, the work item's stage report and next action (for a work-item session), and the open document if any.
 3. The session's messages. When the estimated size reaches the context window limit, the oldest messages are replaced by one summary line each (role, time, first sentence); proposals and decisions are never dropped.
 
+Context block additions (v1.10): for a work-item session, the engine result when the current run names the item and the stages that need approval; when the run shipped and a stage without evidence needs approval, the state folder's `work-summary.txt` and `awaiting-approval.md` (at most 8,000 characters each). The `approve.py` commands in the stage report's missing entries are replaced by a pointer to Review and approve. The review request is marked `origin: review`; it reaches the model as an operator message and cannot be edited or deleted.
+
 Message actions (v1.7, FR-03-06): every message and error event has an id (e-<8 hex>; events written before v1.7 take l<line number>). A delete event hides the events it names from the view, the message count and later requests. The reply group of an operator message is the events after it up to the next operator message. Deleting a planner message deletes its reply group; deleting an operator message deletes it and its reply group; editing deletes it and everything after it and returns its text to the input; regenerating deletes the last reply group and runs a new reply on the same operator message. Copy is done in the browser. No action is offered while a reply runs. Removing a reply group supersedes the pending proposals recorded in it (v1.8). Decisions on proposals reach the model at the start of the next operator message, not as system messages (v1.8).
 
 ### 8.3 Tools
@@ -278,7 +283,7 @@ Message actions (v1.7, FR-03-06): every message and error event has an id (e-<8 
 | Tool | Kind | Purpose |
 |---|---|---|
 | MCP read-only tools | `MCPClient.get_openai_tools(readonly=True)` | Reading project files, search (FR-03-10) |
-| `work_status` | GUI, read-only | Stage report and next actions |
+| `work_status` | GUI, read-only | Stage report, next actions, stages that need approval and the engine result (v1.10) |
 | `read_template`, `read_guide` | GUI, read-only | Templates and guides (FR-17-05) |
 | `propose_document` | GUI, proposal | New document or one group revision (FR-04-04) |
 | `propose_commit_message` | GUI, proposal | FR-12-02 |
@@ -315,7 +320,7 @@ The GUI validates a proposal against the template metadata before showing it; an
 | Path | Format | Git |
 |---|---|---|
 | `ai/chat/profiles.yaml` | `profiles: [{name, prompt, sampling: {…}}]` | Committed |
-| `ai/chat/sessions/<id>.jsonl` | One JSON event per line: `message`, `error`, `delete`, `settings`, `proposal`, `decision`, `review`, `assessment`, `approval`, `card` | Ignored |
+| `ai/chat/sessions/<id>.jsonl` | One JSON event per line: `message`, `error`, `delete`, `settings`, `proposal`, `decision`, `review`, `assessment`, `approval`, `supersede`, `card` | Ignored |
 | `ai/chat/sessions/index.json` | Session id, kind (`project`, `item`, `new`), work item, title, profile, model, last use | Ignored |
 
 - Sessions are append-only: a decision on a proposal is a new event, so a crash never corrupts earlier content (NFR-05).
@@ -587,6 +592,7 @@ Internal documents only:
 | 1.7 | 2026-12-07 | §8.2 message ids, delete events, reply groups, edit and regenerate; §9.1 `error`, `delete` and `settings` events; §14.0 work item 2b2 as 2b2a and 2b2b, reasoning level deferred (operator decisions 2026-12-07) |
 | 1.8 | 2026-12-07 | §7.3 new work items link a new session, never rename it; the project session is not linked; files left for the Git screen; one writer lock; §8.2 message actions supersede proposals; decisions in the next operator message (operator decisions 2026-12-07) |
 | 1.9 | 2026-12-08 | §7.4 approve.py as a subprocess; review cards with the planner assessment (`assess_approval`); approval allowed with uncommitted documents until increment 3; §9.1 `assessment` and `approval` events (operator decisions 2026-12-04 and 2026-12-08) |
+| 1.10 | 2026-12-11 | §7.1 approval after a status reset, next action, engine result per work item; §7.4 review binding and superseded reviews; §8.2 engine result and evidence in the context block, approve.py pointer, review request origin; §8.3 `work_status`; §9.1 `supersede` events (change-81d5b289; operator decisions 2026-12-10 and 2026-12-11) |
 
 ---
 
