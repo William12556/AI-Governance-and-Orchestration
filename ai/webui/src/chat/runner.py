@@ -56,6 +56,11 @@ view is built, when open_review is asked for its stage again (a new review
 is then opened) and inside approve's check (409, approve.py not run).
 (FR-07 (c)): the review request message carries origin 'review' and cannot
 be edited or deleted. (FR-08): the approval event records status_undone.
+
+change-94f50b11: list_proposals() marks each entry running while a reply of
+its session runs (FR-03); settings() accepts model '<provider>/<model>',
+validated against the current model list and recorded as a settings event
+(FR-07 (a)); models(refresh=True) builds the providers again (FR-08).
 """
 
 from __future__ import annotations
@@ -274,7 +279,10 @@ class ChatService:
 
     # --- model, profile, window ---
 
-    async def models(self) -> dict[str, Any]:
+    async def models(self, refresh: bool = False) -> dict[str, Any]:
+        """The model list; refresh (change-94f50b11, FR-08) first calls Providers.invalidate()."""
+        if refresh:
+            self.providers.invalidate()
         return await self.providers.models()
 
     async def window(self, provider_name: str, model: str) -> int:
@@ -361,11 +369,13 @@ class ChatService:
     @staticmethod
     def _validate_settings(body: dict) -> dict:
         changes: dict[str, Any] = {}
-        unknown = sorted(set(body) - {"custom", "max_rounds"})
+        # change-94f50b11 (FR-07 (a)): model is a session setting; settings() validates it
+        unknown = sorted(set(body) - {"custom", "max_rounds", "model"})
         if unknown:
-            raise RequestError(400, f"{unknown[0]}: not a session setting; use custom, max_rounds", unknown[0])
+            raise RequestError(400, f"{unknown[0]}: not a session setting; use custom, max_rounds, model",
+                               unknown[0])
         if not body:
-            raise RequestError(400, "give custom or max_rounds")
+            raise RequestError(400, "give custom, max_rounds or model")
         try:
             if "custom" in body:
                 custom = body["custom"]
@@ -382,6 +392,8 @@ class ChatService:
                         "sampling": profiles.validate_sampling(custom.get("sampling"), "custom.sampling")}
         except profiles.FieldError as e:
             raise RequestError(400, str(e), e.field) from None
+        if "model" in body:  # change-94f50b11 (FR-07 (a)): checked against the model list in settings()
+            changes["model"] = body["model"]
         if "max_rounds" in body:
             value = body["max_rounds"]
             if value is not None and (isinstance(value, bool) or not isinstance(value, int)
@@ -393,15 +405,26 @@ class ChatService:
 
     async def settings(self, session_id: str, body: dict) -> dict:
         """
-        POST /api/chat/sessions/{id}/settings {custom?, max_rounds?}: stored in
-        the index entry; None removes a setting. 404 unknown session, 409 while
-        a reply runs. Returns {session}.
+        POST /api/chat/sessions/{id}/settings {custom?, max_rounds?, model?}:
+        stored in the index entry; None removes custom or max_rounds. 404
+        unknown session, 409 while a reply runs. Returns {session}.
+
+        change-94f50b11 (FR-07 (a)): model '<provider>/<model>' must be a
+        usable model of the current model list (binding.find_model), else 400
+        'model: not a usable listed model'; it is stored as {provider, model}
+        and recorded as a settings event (SessionStore.update).
         """
         entry = await asyncio.to_thread(self.entry, session_id)
         if entry is None:
             raise RequestError(404, f"session {session_id}: not found")
         self._check_idle(session_id)
         changes = self._validate_settings(body)
+        if "model" in changes:
+            key = changes["model"]
+            if not isinstance(key, str) or binding.find_model(await self.models(), key) is None:
+                raise RequestError(400, "model: not a usable listed model", "model")
+            provider_name, model_name = binding.split_model_key(key)  # type: ignore[misc]
+            changes["model"] = {"provider": provider_name, "model": model_name}
 
         def store() -> dict:
             if entry.get("created") is None:  # the project session before its first use
@@ -805,8 +828,10 @@ class ChatService:
         if uuid is not None and not proposals.UUID.match(uuid):
             raise RequestError(400, "uuid: must be 8 lowercase hex characters", "uuid")
         path = query.get("path") or None
-        return {"proposals": proposals.pending_all(self.store, self.project_root, self.manifest(),
-                                                   uuid=uuid, path=path)}
+        listed = proposals.pending_all(self.store, self.project_root, self.manifest(), uuid=uuid, path=path)
+        # change-94f50b11 (FR-03): running while a reply of the proposal's session runs
+        running = set(self.running)
+        return {"proposals": [{**p, "running": p["session"] in running} for p in listed]}
 
     @staticmethod
     def _from_yaml(body: dict) -> dict:

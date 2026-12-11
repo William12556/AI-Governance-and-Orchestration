@@ -12,6 +12,11 @@ change-1577d969: generation counts the state events naming workspace,
 engine or config, so services recompute only after such an event (FR-05).
 An area given a resolver is re-resolved after each poll that reports
 'config', so a changed loop.state_dir is watched without a restart.
+
+change-94f50b11 (FR-06): an area may hold a Path or a list of Paths; each is
+scanned. The area 'git' (the repository's HEAD, index, packed-refs and refs/)
+joins GENERATION_AREAS, so commits and approvals made outside the GUI
+invalidate the cached service results.
 """
 
 from __future__ import annotations
@@ -31,7 +36,9 @@ QUEUE_SIZE = 100
 
 Snapshot = dict[str, dict[str, tuple[int, int]]]
 # change-1577d969: the areas whose state events invalidate service results (FR-05)
-GENERATION_AREAS = frozenset({"workspace", "engine", "config"})
+# change-94f50b11 (FR-06): 'git' added, so commits made outside the GUI recompute the services
+GENERATION_AREAS = frozenset({"workspace", "engine", "config", "git"})
+Area = Path | list[Path]
 
 
 def format_event(event_type: str, data: Any) -> str:
@@ -51,8 +58,21 @@ class Client:
         return self._closed()
 
 
-def _scan_area(path: Path) -> dict[str, tuple[int, int]]:
-    """(mtime_ns, size) of the file, or of every file under the folder; {} if missing."""
+def _scan_area(area: Area) -> dict[str, tuple[int, int]]:
+    """
+    (mtime_ns, size) of the file, or of every file under the folder; {} if
+    missing. change-94f50b11 (FR-06): a list of paths is scanned path by path.
+    """
+    if isinstance(area, (list, tuple)):
+        out: dict[str, tuple[int, int]] = {}
+        for path in area:
+            out.update(_scan_path(Path(path)))
+        return out
+    return _scan_path(Path(area))
+
+
+def _scan_path(path: Path) -> dict[str, tuple[int, int]]:
+    """(mtime_ns, size) of one file, or of every file under one folder; {} if missing."""
     out: dict[str, tuple[int, int]] = {}
     if path.is_file():
         try:
@@ -77,7 +97,7 @@ def _scan_area(path: Path) -> dict[str, tuple[int, int]]:
 class EventHub:
     """SSE clients and the file poll over the watched areas."""
 
-    def __init__(self, areas: dict[str, Path], interval: float = POLL_INTERVAL,
+    def __init__(self, areas: dict[str, Area], interval: float = POLL_INTERVAL,
                  keepalive: float = KEEPALIVE_INTERVAL, queue_size: int = QUEUE_SIZE,
                  resolvers: dict[str, Callable[[], Path]] | None = None) -> None:
         self.areas = dict(areas)

@@ -16,6 +16,9 @@ uuid, path, text: 'Proposal pending: <doc> of <uuid or new work
 item>'}), read from the chat session files. Those entries are not cached
 (a session change is not a workspace, engine or config event); they are
 added to the cached result on each call.
+
+change-94f50b11 (FR-04): review entries also carry review (the r-id) and
+proposal entries proposal (the p-id), so the Dashboard can open the card.
 """
 
 from __future__ import annotations
@@ -72,10 +75,12 @@ def session_entries(project_root: str | Path, manifest, work: dict[str, Any]) ->
     for r in reviews.open_all(store):
         it = items_service.find(work, r["uuid"]) if r.get("uuid") else None
         label = _label(it) if it else str(r.get("uuid") or "")
-        out.append({"kind": "review", "uuid": r["uuid"],
+        # change-94f50b11 (FR-04): review id for the card focus
+        out.append({"kind": "review", "uuid": r["uuid"], "review": r["id"],
                     "text": f"Review open: {r['stage']} of {label}"})
     for p in proposals.pending_all(store, project_root, manifest):
-        out.append({"kind": "proposal", "uuid": p.get("uuid"), "path": p.get("path"),
+        # change-94f50b11 (FR-04): proposal id for the card focus
+        out.append({"kind": "proposal", "uuid": p.get("uuid"), "path": p.get("path"), "proposal": p.get("id"),
                     "text": f"Proposal pending: {p.get('doc')} of {p.get('uuid') or 'new work item'}"})
     return out
 

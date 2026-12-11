@@ -14,7 +14,9 @@ included, and enforces, in order:
    the X-AIGO-Token header and an Origin equal to the GUI's own.
 
 The response hook adds the Content-Security-Policy and nosniff headers to
-every response and strips any Access-Control-* header.
+every response and strips any Access-Control-* header. change-94f50b11
+(FR-08): every response under /api/ also carries Cache-Control: no-store,
+except the event stream, which keeps no-cache.
 """
 
 from __future__ import annotations
@@ -29,6 +31,8 @@ COOKIE_NAME = "aigo_token"
 TOKEN_HEADER = "X-AIGO-Token"
 CSP = "default-src 'self'; frame-ancestors 'none'"
 _SAFE_METHODS = ("GET", "HEAD")
+NO_STORE = "no-store"  # change-94f50b11 (FR-08)
+EVENTS_PATH = "/api/events"  # change-94f50b11 (FR-08): keeps its own no-cache
 
 log = logging.getLogger("aigo.webui")
 
@@ -104,3 +108,6 @@ async def add_security_headers(request: web.Request, response: web.StreamRespons
     # change-12dc7ae4, design §6.0 v1.2: no inline script, no framing, no sniffing
     response.headers["Content-Security-Policy"] = CSP
     response.headers["X-Content-Type-Options"] = "nosniff"
+    # change-94f50b11 (FR-08): API responses are never cached; the event stream keeps no-cache
+    if request.path.startswith("/api/") and request.path != EVENTS_PATH:
+        response.headers["Cache-Control"] = NO_STORE

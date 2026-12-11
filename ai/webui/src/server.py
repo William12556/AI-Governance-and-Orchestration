@@ -34,6 +34,7 @@ import html
 import os
 import secrets
 import socket
+import subprocess
 import sys
 import webbrowser
 from pathlib import Path
@@ -153,6 +154,27 @@ def choose_port(start: int, probe: Callable[[int], bool] = port_free,
     raise StartError(f"no free port from {start} to {last} on {HOST}")
 
 
+# --- git area (change-94f50b11, FR-06) ---
+
+def git_area(root: Path) -> list[Path] | None:
+    """
+    The watched paths of the area 'git' (change-94f50b11, FR-06): HEAD,
+    index, packed-refs and refs/ of the repository's git dir, from
+    'git rev-parse --absolute-git-dir' run once in the project root at
+    start; None when the project is not in git or git cannot run.
+    """
+    try:
+        proc = subprocess.run(["git", "-C", str(root), "rev-parse", "--absolute-git-dir"],
+                              capture_output=True, text=True, errors="replace", timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    out = proc.stdout.strip()
+    if proc.returncode != 0 or not out:
+        return None
+    git_dir = Path(out)
+    return [git_dir / "HEAD", git_dir / "index", git_dir / "packed-refs", git_dir / "refs"]
+
+
 # --- application (FR-03) ---
 
 def _content_type(path: Path) -> str:
@@ -173,13 +195,17 @@ def create_app(project_root: Path, token: str, port: int, *,
     by_id = {p.id: p for p in loaded}
     address = f"http://{HOST}:{port}/"
 
-    hub = events.EventHub({
+    areas: dict = {
         "workspace": root / "ai" / "workspace",
         "tasks": root / "ai" / "task.md",
         "engine": paths.state_dir(root),
         "config": root / "ai" / "config.yaml",
         "chat": root / "ai" / "chat",
-    }, resolvers={"engine": lambda: paths.state_dir(root)})  # change-1577d969: re-resolved on config
+    }
+    git_paths = git_area(root)  # change-94f50b11 (FR-06): once at start; no area outside git
+    if git_paths is not None:
+        areas["git"] = git_paths
+    hub = events.EventHub(areas, resolvers={"engine": lambda: paths.state_dir(root)})  # change-1577d969
     app = web.Application(middlewares=[security.make_middleware(token, port)])
     app.on_response_prepare.append(security.add_security_headers)
     app[HUB_KEY] = hub
@@ -258,14 +284,15 @@ def _add_chat_routes(app: "web.Application", chat: "ChatService") -> None:
         POST /api/chat/sessions                  {kind: item, uuid} or {kind: new}
         GET  /api/chat/sessions/{id}             session, events, warnings, status, reply
         POST /api/chat/sessions/{id}/messages    {content, model?, profile?} -> 202 {reply}
-        GET  /api/chat/models                    providers and their models, planner, notice
+        GET  /api/chat/models[?refresh=1]        providers and their models, planner, notice;
+                                                 refresh=1 builds the providers again (change-94f50b11, FR-08)
         GET  /api/chat/profiles                  profiles, default, error, custom, accepted
         GET  /api/chat/context?session=&model=   {estimate, window}
 
     change-b6ea5352 (work item 2b2a), JSON POSTs under the security middleware:
 
         POST /api/chat/profiles                  {action, name, new_name, prompt, sampling}
-        POST /api/chat/sessions/{id}/settings    {custom?, max_rounds?}
+        POST /api/chat/sessions/{id}/settings    {custom?, max_rounds?, model?} (model: change-94f50b11, FR-07)
         GET  /api/chat/model?model=&session=     model information and oMLX load state
         POST /api/chat/model/load                {model}
         POST /api/chat/model/unload              {model}
@@ -286,7 +313,8 @@ def _add_chat_routes(app: "web.Application", chat: "ChatService") -> None:
     change-b93e1a9b (work item 2c2, design §5.2):
 
         GET  /api/proposals?state=pending[&uuid=][&path=]
-                                                 {proposals} across all sessions, newest first (FR-02)
+                                                 {proposals} across all sessions, newest first (FR-02);
+                                                 each with running (change-94f50b11, FR-03)
         POST /api/proposals/{id}/edit            {session, fields?, groups?} -> {proposal, view} (FR-03)
         POST /api/docs/{uuid}/{kind}             {path, group, value: <YAML text>} -> {path, warnings,
                                                  status_reset, view}; 400 {error, field, problems},
@@ -386,7 +414,8 @@ def _add_chat_routes(app: "web.Application", chat: "ChatService") -> None:
 
     async def models(request: web.Request) -> web.Response:
         async def go():
-            return web.json_response(await service(request).models())
+            # change-94f50b11 (FR-08): refresh=1 calls Providers.invalidate() before listing
+            return web.json_response(await service(request).models(request.query.get("refresh") == "1"))
         return await guarded(go)
 
     async def profiles_(request: web.Request) -> web.Response:
