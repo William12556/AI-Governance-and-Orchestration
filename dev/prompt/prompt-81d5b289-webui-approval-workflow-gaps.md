@@ -23,8 +23,16 @@ context:
     (audit-6e97d1c0 F-01). Record the rules in design-7d400678 v1.10 first.
     Web GUI increment 3, change 1.
   integration: >
-    Base: origin/main at or after the commit that adds issue-81d5b289 and
-    change-81d5b289. Read before editing: ai/webui/src/services/items.py
+    Amendment 1 (2026-12-11): a first session stopped at a test conflict on
+    branch claude/compassionate-thompson-awp23f after committing the design
+    v1.10 text (58a2576) and report v1.0 (e76fc54); the operator has merged
+    both into main. Read report-81d5b289 v1.0 first. Do not re-apply the
+    design text (FR-10 is done). Amendment 1 settles D-01 with option (a):
+    FR-01 stays as written (see its amendment note), the two assertions
+    are permitted to change as stated under constraints, and T2 gains the
+    cases that keep the intent of test_t8_refusals' 'no longer' case.
+    Base: origin/main at or after the commit that adds amendment 1. Read
+    before editing: ai/webui/src/services/items.py
     (approval_stages rules (i) and (ii), _next_action, names_item, _build,
     items), ai/webui/src/chat/reviews.py (build_review, state, open_review,
     open_all, annotate, record_review, record_approval,
@@ -60,7 +68,7 @@ context:
   constraints:
     - "Execution environment: Claude Code cloud (Linux container, repository clone). No network other than package installation."
     - "Files: only those in deliverable.files. Do not change ai/core/ (stages.py included), the engine (orchestrator.py, approve.py), the checkers, governance.md, primer.md, the manifest, the templates, the Documents plugin, Overwatch, READMEs, dev/requirements/ or dev/task.md. In planner-profile.yaml change only the one line named in FR-07 (b). In dev/design/ change only design-7d400678, and only with deliverable.design_text."
-    - "Existing tests: an assertion may change only where FR-01 to FR-08 change the expected value: next_action wording (FR-02), context block lines (FR-05 to FR-07), the added keys engine (work item), binding (review), origin (review request message), status_undone (approval event and approvals.approve() result), and the approval message text of FR-08. Name each changed assertion, its file and line, and its reason in report §2.0. No other existing assertion changes."
+    - "Existing tests: an assertion may change only where FR-01 to FR-08 change the expected value: next_action wording (FR-02), context block lines (FR-05 to FR-07), the added keys engine (work item), binding (review), origin (review request message), status_undone (approval event and approvals.approve() result), and the approval message text of FR-08. Amendment 1 also permits: (d) tests/webui/test_webui_approvals.py test_t8_refusals case 'no longer' (line 452): after approve.py run in a terminal on a change still proposed, Approve of the open review returns 200 and sets the status approved (FR-01); the 409 'no longer needs approval' path is kept by the new T2 case for a prompt; (e) test_webui_approvals.py test_t10_dashboard_entries (line 532): the expected waiting kinds gain the approval entry of U that FR-02 produces; (f) test helpers that record review events directly (for example _review in test_webui_approvals.py) may add a binding from reviews.binding_of so that a view does not supersede them; their assertions stay unchanged. Name each changed assertion, its file and line, and its reason in report §2.0. No other existing assertion changes."
     - "CON-08: the planner never approves; no tool is added or changed except the work_status description. approvals.yaml is written only by approve.py; no approval runs for a superseded review."
     - "CON-09: no project file is written by this change other than through the existing approval and writer paths."
     - "NFR-05: session files append-only; superseding is a new supersede event, never an edit of the review event."
@@ -77,7 +85,7 @@ specification:
   description: "Eight requirements, FR-01 to FR-08 as written in change-81d5b289 rational.requirements, with the precisions below. Where this prompt is more specific, it governs."
   requirements:
     functional:
-      - "FR-01 (M1) approval_stages: add rule (iii): a stage with evidence whose document kind (approvals.stage_kind) has approval_status is listed when an open (not closed) document of that stage has the status approval_status.from. Keep rules (i) and (ii); a closed item lists none; the result stays in manifest stage order without duplicates."
+      - "FR-01 (M1) approval_stages: add rule (iii): a stage with evidence whose document kind (approvals.stage_kind) has approval_status is listed when an open (not closed) document of that stage has the status approval_status.from. Keep rules (i) and (ii); a closed item lists none; the result stays in manifest stage order without duplicates. Amendment 1: this deliberately includes a stage whose committed approval matches its unchanged documents while the status is still approval_status.from (approve.py run in a terminal without the status change): the approval was recorded on the unapproved document, so the GUI offers Approve, which sets the status and records a new approval. approvals.stage_kind may be imported locally in items.py to avoid the import cycle (report v1.0 O-04)."
       - "FR-02 (L-01) _next_action(manifest, item, approvals): no current stage -> {who: '', what: 'Complete'}; approvals not empty -> {who: 'You', what: 'approve <approvals[0]>'}; first missing entry '<stage>: document ...' with an open document of that stage -> {who: <owner label>, what: 'complete the <stage> document (status <status of that document>)'}; the other rules unchanged. _build passes the item's approvals."
       - "FR-03 (M2) reviews.binding_of(project_root, manifest, item, stage) returns, for a stage with evidence, {documents: stages.stage_blobs(project_root, <stages WorkItem of the item>, stage)}; for a stage without evidence, {engine: {status, rc} of engine_control.engine_state(paths.state_dir(project_root)), files: {'work-summary.txt': <blob hash or None>, 'awaiting-approval.md': <blob hash or None>}} using stages.blob_hash on the state folder files. build_review stores it as review.binding. reviews.changed(review, current) returns None when equal, else one line: for documents 'changed: <names>', 'added: <names>', 'removed: <names>' joined by '; ' (names sorted); for engine 'engine state changed' or 'engine evidence changed'; a review without binding returns 'opened before document binding'."
       - "FR-04 (M2) reviews.supersede(store, session_id, review_id, reason) appends {type: supersede, id: e-<8 hex>, review: <r-id>, reason, time}. reviews.state returns 'superseded' when such an event names the review and no approved approval does (approved wins if both exist); open_review and open_all return only open reviews; annotate sets review.state and adds superseded: {reason, time} or None. Checks: (a) runner.view, for every open review in the session, computes binding_of for its uuid and stage (fresh items, not the cache) and supersedes it when changed; (b) open_review supersedes a changed open review of the same stage and continues as for a new review (201, request message and reply as now); (c) approve: the check() passed to approvals.approve() also compares the binding and, when changed, supersedes the review and raises RequestError(409, 'review <r-id> is superseded: <reason>; open a new review with Review and approve'); approve.py is not run and nothing is written. A work item that no longer exists or no longer needs the stage: supersede with reason 'the stage no longer needs approval'."
@@ -110,7 +118,7 @@ design:
 testing:
   unit_tests:
     - { scenario: "T1 (FR-01): git fixture: approve a change through the GUI path, accept a group revision of it (status reset to proposed), then list approvals and approve again with the real approve.py", expected: "change in approvals after the reset; status approved again with a version entry; approvals.yaml has a second change entry; the stage advances" }
-    - { scenario: "T2 (FR-01): closed item with a proposed change; a change document with a status other than proposed and a recorded approval", expected: "no approval listed for either" }
+    - { scenario: "T2 (FR-01): closed item with a proposed change; a change document with a status other than proposed and a recorded approval; amendment 1: a change approved with approve.py in a terminal while still proposed, then Approve of its open review; a prompt approved with approve.py in a terminal, then Approve of its open review", expected: "no approval listed for the first two; the terminal-approved proposed change listed, Approve 200 with the status set to approved and a second approvals.yaml entry; the terminal-approved prompt not listed, Approve 409 'no longer needs approval'" }
     - { scenario: "T3 (FR-02): next_action of an item with a proposed change and no approval; a reset change; no change document; the loop stage with a SHIP naming the item; a complete item", expected: "You: approve change; You: approve change; Planner: write the change document; You: approve accept; Complete" }
     - { scenario: "T4 (FR-03, FR-04): open a review of a proposed change, then change the document; build the view; open_review again; approve the first review", expected: "supersede event with 'changed: <path>'; card state superseded; a new review 201 with a request message; approve of the first review 409, approve.py not called (patched spy), approvals.yaml and the document unchanged" }
     - { scenario: "T5 (FR-03, FR-04): accept review after a SHIP; then rewrite work-summary.txt; separately change run.json so the engine state is ended", expected: "unchanged evidence: review stays open and approvable; changed work-summary.txt: 'engine evidence changed'; changed state: 'engine state changed'" }
@@ -198,7 +206,9 @@ deliverable:
     - { path: "tests/webui/", content: "added cases and helpers; existing assertions unchanged except as constraints permit" }
     - path: "dev/reports/report-81d5b289-webui-approval-workflow-gaps.md"
       content: >
-        New report in the README.md layout (title, Created line, Table of
+        Amendment 1: revise report v1.0 (on main) to v1.1; §5.0 records
+        D-01 and its resolution by amendment 1; §7.0 lists both session
+        branches. Report in the README.md layout (title, Created line, Table of
         Contents, numbered sections, '---' separators, Return to Table of
         Contents links, Version History, copyright line). Sections: 1.0
         Summary; 2.0 Files changed (with every changed existing assertion,
@@ -216,7 +226,7 @@ success_criteria:
   - "git diff against main touches only the files in deliverable.files and the prompt move"
   - "Commits pushed to the session branch, not merged; report §7.0 lists the branch, starting commit and all hashes"
 
-notes: "Web GUI increment 3, change 1 (operator decisions 2026-12-10 option A; 2026-12-11: M1 option a, M2 option a with blob-hash binding, M3 options 1 and 2a). The planner reviews the branch; the operator merges fast-forward only; an independent verification audit follows (P02.10.1); the operator checks live in solax-modbus before closure. Out of scope: the reviewer's SHIP message (option 2b, dev/task.md with O-03) and the deliverable diff (dev/task.md)."
+notes: "Web GUI increment 3, change 1 (operator decisions 2026-12-10 option A; 2026-12-11: M1 option a, M2 option a with blob-hash binding, M3 options 1 and 2a). The planner reviews the branch; the operator merges fast-forward only; an independent verification audit follows (P02.10.1); the operator checks live in solax-modbus before closure. Out of scope: the reviewer's SHIP message (option 2b, dev/task.md with O-03) and the deliverable diff (dev/task.md). Amendment 1 (2026-12-11), after the first session stopped at D-01 (branch claude/compassionate-thompson-awp23f; design v1.10 and report v1.0 merged into main): option (a), FR-01 unchanged with an explanatory note, assertions 452 and 532 permitted to change, review-recording test helpers may add a binding, T2 extended, report v1.1."
 ```
 
 Copyright (c) 2026 William Watson. MIT License.
