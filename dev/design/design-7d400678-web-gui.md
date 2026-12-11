@@ -3,7 +3,7 @@
 Created: 2026 November 30
 
 **UUID:** `7d400678`
-**Status:** Approved 2026-11-30 (v1.0); amended 2026-12-03 (v1.1 to v1.3) and 2026-12-04 (v1.4 to v1.6) and 2026-12-07 (v1.7 and v1.8) and 2026-12-08 (v1.9) and 2026-12-11 (v1.10).
+**Status:** Approved 2026-11-30 (v1.0); amended 2026-12-03 (v1.1 to v1.3) and 2026-12-04 (v1.4 to v1.6) and 2026-12-07 (v1.7 and v1.8) and 2026-12-08 (v1.9) and 2026-12-11 (v1.10 and v1.11).
 **Requirements:** `dev/requirements/requirements-7d400678-web-gui.md` v1.0 (approved 2026-11-30)
 **Prototype:** `dev/mockups/webui-prototype.html`
 
@@ -80,7 +80,7 @@ browser ──HTTP/SSE──> GUI server (one process, asyncio)
 - The engine run is a detached process, started as `engine-mcp` does today, so it outlives the GUI (FR-02-03). The GUI never holds the only reference to a run: on start it reads `run.json` and the state files.
 - All state the GUI shows is derived from project files on each request or file change. The GUI keeps no database; its only own data is `ai/chat/` (NFR-05, NFR-06).
 - One GUI process per project (CON-02). Writes inside one process are serialised by a per-project lock, so two requests cannot interleave on the same file.
-- File watching is a poll of modification times and sizes about once a second; no watcher package is added (v1.2).
+- File watching is a poll of modification times and sizes about once a second; no watcher package is added (v1.2). An area may hold several paths; the area `git` holds the repository's `HEAD`, `index`, `packed-refs` and `refs/`, so commits and approvals made outside the GUI refresh the services (v1.11).
 
 [Return to Table of Contents](#table-of-contents)
 
@@ -135,7 +135,7 @@ browser ──HTTP/SSE──> GUI server (one process, asyncio)
 
 | Event | Sent when |
 |---|---|
-| `state` | A watched file changes (`ai/workspace/`, `ai/task.md`, `ai/state/`, `ai/config.yaml`, `ai/chat/`); carries the areas to refresh |
+| `state` | A watched file changes (`ai/workspace/`, `ai/task.md`, `ai/state/`, `ai/config.yaml`, `ai/chat/`, the repository's `HEAD`, index and refs (v1.11)); carries the areas to refresh |
 | `engine.log` | New lines in the current run's log |
 | `tests.output` | New output of a test run |
 | `chat.delta` | Streamed tokens, reasoning and tool calls of a planner reply |
@@ -166,6 +166,8 @@ Threat: the GUI can write and run commands, so any web page in the operator's br
 A restart of the server invalidates the token; the start command prints a new address.
 
 Additions (v1.2): every page, static file and `GET` endpoint also requires the cookie, so a request without it gets 401; a `POST` without an `Origin` header is refused; responses carry `Content-Security-Policy: default-src 'self'; frame-ancestors 'none'` and `X-Content-Type-Options: nosniff`, so the page has no inline script and cannot be framed.
+
+Addition (v1.11): every response under `/api/` carries `Cache-Control: no-store`; the event stream keeps `no-cache`.
 
 [Return to Table of Contents](#table-of-contents)
 
@@ -275,6 +277,8 @@ Each request to the model is assembled as:
 3. The session's messages. When the estimated size reaches the context window limit, the oldest messages are replaced by one summary line each (role, time, first sentence); proposals and decisions are never dropped.
 
 Context block additions (v1.10): for a work-item session, the engine result when the current run names the item and the stages that need approval; when the run shipped and a stage without evidence needs approval, the state folder's `work-summary.txt` and `awaiting-approval.md` (at most 8,000 characters each). The `approve.py` commands in the stage report's missing entries are replaced by a pointer to Review and approve. The review request is marked `origin: review`; it reaches the model as an operator message and cannot be edited or deleted.
+
+Model choice (v1.11): a change of the model picker is saved to the session at once as a settings event. When the session's model is not usable, it stays selected and is marked unavailable with the reason, Send is disabled, and no other model is chosen without the operator. The model list can be refreshed, which builds the providers again.
 
 Message actions (v1.7, FR-03-06): every message and error event has an id (e-<8 hex>; events written before v1.7 take l<line number>). A delete event hides the events it names from the view, the message count and later requests. The reply group of an operator message is the events after it up to the next operator message. Deleting a planner message deletes its reply group; deleting an operator message deletes it and its reply group; editing deletes it and everything after it and returns its text to the input; regenerating deletes the last reply group and runs a new reply on the same operator message. Copy is done in the browser. No action is offered while a reply runs. Removing a reply group supersedes the pending proposals recorded in it (v1.8). Decisions on proposals reach the model at the start of the next operator message, not as system messages (v1.8).
 
@@ -593,6 +597,7 @@ Internal documents only:
 | 1.8 | 2026-12-07 | §7.3 new work items link a new session, never rename it; the project session is not linked; files left for the Git screen; one writer lock; §8.2 message actions supersede proposals; decisions in the next operator message (operator decisions 2026-12-07) |
 | 1.9 | 2026-12-08 | §7.4 approve.py as a subprocess; review cards with the planner assessment (`assess_approval`); approval allowed with uncommitted documents until increment 3; §9.1 `assessment` and `approval` events (operator decisions 2026-12-04 and 2026-12-08) |
 | 1.10 | 2026-12-11 | §7.1 approval after a status reset, next action, engine result per work item; §7.4 review binding and superseded reviews; §8.2 engine result and evidence in the context block, approve.py pointer, review request origin; §8.3 `work_status`; §9.1 `supersede` events (change-81d5b289; operator decisions 2026-12-10 and 2026-12-11) |
+| 1.11 | 2026-12-11 | §3.2 several paths per watched area and the `git` area; §5.3 `state` events for git changes; §6.0 `Cache-Control: no-store` on API responses; §8.2 model choice saved and never replaced silently, model list refresh (change-94f50b11; operator agreement 2026-12-11) |
 
 ---
 
