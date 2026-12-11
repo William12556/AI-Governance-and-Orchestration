@@ -523,11 +523,12 @@ def test_t10_dashboard_entries(server, root):
     rid = _review(svc, f"item-{U}")
     from chat import proposals
     from proposal_support import args
+    pids = []  # change-94f50b11 (FR-04): the proposal ids the entries carry
     for a in (args("issue", None), {"op": "group", "doc": "change", "uuid": U, "summary": "Revise notes.",
                                     "groups": {"notes": "More."}}):
         proposal, problems = proposals.validate(root, MANIFEST, a)
         assert problems == [], problems
-        proposals.record(svc.store, "project", proposal)
+        pids.append(proposals.record(svc.store, "project", proposal))
     (root / "ai" / "state").mkdir(exist_ok=True)
     (root / "ai" / "state" / "BLOCKED.md").write_text("# BLOCKED\n")
     d = status_service.dashboard(root, MANIFEST)
@@ -536,11 +537,11 @@ def test_t10_dashboard_entries(server, root):
     # after the approval (A, U) and ready (B) entries, before the blocked entry
     # (prompt-81d5b289 amendment 1 (e): the approval entry of U from the FR-02 next action)
     assert kinds == ["approval", "approval", "ready", "review", "proposal", "proposal", "blocked", "uncommitted"]
-    assert waiting[3] == {"kind": "review", "uuid": U, "text": f"Review open: change of {U} Fix export paging"}
+    assert waiting[3] == {"kind": "review", "uuid": U, "review": rid, "text": f"Review open: change of {U} Fix export paging"}
     change_path = items_service.item(root, MANIFEST, U)["documents"][0]["path"]
-    assert waiting[4] == {"kind": "proposal", "uuid": U, "path": change_path,
+    assert waiting[4] == {"kind": "proposal", "uuid": U, "path": change_path, "proposal": pids[1],
                           "text": f"Proposal pending: change of {U}"}
-    assert waiting[5] == {"kind": "proposal", "uuid": None, "path": None,
+    assert waiting[5] == {"kind": "proposal", "uuid": None, "path": None, "proposal": pids[0],
                           "text": "Proposal pending: issue of new work item"}
     reviews.record_approval(svc.store, f"item-{U}", rid, "approved", "ok", None)
     assert "review" not in [w["kind"] for w in status_service.dashboard(root, MANIFEST)["waiting"]]
@@ -552,10 +553,10 @@ def test_t10_cached_dashboard_reads_sessions(server, root):
     manifest_fn = lambda: MANIFEST  # noqa: E731
     first = status_service.cached_dashboard(root, hub, manifest_fn)
     assert "review" not in [w["kind"] for w in first["waiting"]]
-    _review(svc, f"item-{A}", uuid=A)
+    rid_a = _review(svc, f"item-{A}", uuid=A)  # change-94f50b11 (FR-04): the entry's review id
     second = status_service.cached_dashboard(root, hub, manifest_fn)
     assert [w for w in second["waiting"] if w["kind"] == "review"] == [
-        {"kind": "review", "uuid": A, "text": f"Review open: change of {A} Alpha title"}]
+        {"kind": "review", "uuid": A, "review": rid_a, "text": f"Review open: change of {A} Alpha title"}]
 
 
 def test_t10_without_sessions_unchanged(tmp_path):
@@ -608,7 +609,8 @@ def test_t12_static_checks():
                  "post('/api/approvals', { uuid: r.uuid, stage: r.stage, session: state.current, review: r.id })",
                  "open('docs', { path })", "if (e.type === 'review')"):
         assert text in chat, text
-    assert "if (st === 'open' && !running)" in chat and "approve.disabled = true;" in chat
+    # change-94f50b11 (FR-01): Approve is disabled through runBusy (busyButton)
+    assert "if (st === 'open' && !running)" in chat and "const approve = busyButton('Approve'," in chat
     items = ITEMS_JS.read_text()
     assert "change-6e97d1c0" in items and "'Review and approve'" in items
     assert "await api.post('/api/reviews', { uuid: item.uuid, stage });" in items
@@ -616,8 +618,9 @@ def test_t12_static_checks():
     assert "!item.closed && (item.approvals || []).includes(c.stage)" in items
     dash = DASH_JS.read_text()
     assert "change-6e97d1c0" in dash and "entry.kind === 'review'" in dash and "entry.kind === 'proposal'" in dash
-    assert "api.openPlannerSession(entry.uuid)" in dash
-    assert "api.open('docs', entry.path ? { path: entry.path } : undefined)" in dash
+    # change-94f50b11 (FR-04): the review entry passes its review id; a proposal without a path its id
+    assert "api.openPlannerSession(entry.uuid, { review: entry.review })" in dash
+    assert "api.open('docs', entry.path ? { path: entry.path } : (entry.proposal ? { proposal: entry.proposal } : undefined))" in dash
     for text in (chat, items, dash):
         assert "innerHTML" not in text and "outerHTML" not in text and "insertAdjacentHTML" not in text
         assert ".style." not in text and "setAttribute('style'" not in text

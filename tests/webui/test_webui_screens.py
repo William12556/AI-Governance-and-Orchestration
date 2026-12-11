@@ -283,7 +283,8 @@ def test_b6e_t11_planner_session_control():
     items = (PLUGINS / "items" / "screen.js").read_text()
     assert "'Planner session'" in items and "api.openPlannerSession(item.uuid)" in items
     app = APP_JS.read_text()
-    assert re.search(r"openPlannerSession\(uuid\) \{[^}]*chat\.openItem\(uuid\)", app)
+    # change-94f50b11 (FR-04): focus passed through
+    assert re.search(r"openPlannerSession\(uuid, focus\) \{[^}]*chat\.openItem\(uuid, focus\)", app)
     assert "chat = initChat({" in app and "show: showChat" in app
     chat = CHAT_JS.read_text()
     assert "return { openItem };" in chat

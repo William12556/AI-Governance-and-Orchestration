@@ -205,7 +205,7 @@ def test_t2_pending_listing(server, root, monkeypatch):
     assert first["origin"] == "planner" and first["doc"] == "issue" and first["op"] == "group"
     assert first["groups"] == {"fields": {"severity": "high"}} and first["time"].startswith("2026-12-07T10:00:")
     assert set(first) == {"id", "session", "doc", "op", "uuid", "group", "path", "summary", "fields", "groups",
-                          "origin", "time"}
+                          "origin", "time", "running"}  # change-94f50b11 (FR-03): running added
     assert listed[2]["group"] is None and listed[2]["path"] is None and listed[2]["uuid"] is None
     assert [p["id"] for p in out["uuid"][1]["proposals"]] == [p3, p2]
     assert [p["id"] for p in out["path"][1]["proposals"]] == [p3, p2]
