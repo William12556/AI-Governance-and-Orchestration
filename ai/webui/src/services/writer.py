@@ -53,6 +53,10 @@ status an approval completes (approval_status from -> to) through the same
 revision path (_revise_text, write_atomic, linter, undo). The caller holds
 LOCK (services/approvals.py holds it to the end of approve.py or the undo);
 this module still never writes approvals.yaml.
+
+change-9796bd57 (FR-04): slug() keeps, of a slug longer than SLUG_CHARS,
+the whole hyphen-separated words within SLUG_CHARS; a first word longer
+than SLUG_CHARS is cut at SLUG_CHARS. Existing files are not renamed.
 """
 
 from __future__ import annotations
@@ -105,9 +109,19 @@ def created_line(day: datetime.date) -> str:
 
 
 def slug(title: Any, kind: str) -> str:
-    """lowercase a-z0-9 and hyphens, at most SLUG_CHARS characters; the kind when nothing is left."""
+    """
+    lowercase a-z0-9 and hyphens, at most SLUG_CHARS characters; the kind
+    when nothing is left. change-9796bd57 (FR-04): a longer slug is cut
+    after its last whole word within SLUG_CHARS; a first word longer than
+    SLUG_CHARS is cut at SLUG_CHARS.
+    """
     text = re.sub(r"[^a-z0-9]+", "-", str(title or "").lower()).strip("-")
-    text = text[:SLUG_CHARS].strip("-")
+    if len(text) > SLUG_CHARS:
+        cut = text[:SLUG_CHARS]
+        if text[SLUG_CHARS] != "-" and "-" in cut:
+            cut = cut[:cut.rindex("-")]
+        text = cut
+    text = text.strip("-")
     return text or kind
 
 

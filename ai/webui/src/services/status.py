@@ -19,6 +19,10 @@ added to the cached result on each call.
 
 change-94f50b11 (FR-04): review entries also carry review (the r-id) and
 proposal entries proposal (the p-id), so the Dashboard can open the card.
+
+change-9796bd57 (FR-03): git_info adds error to its result when git cannot
+run ('git could not be run') or fails for a reason other than a missing
+repository (git's first error line); a missing repository has no error.
 """
 
 from __future__ import annotations
@@ -40,10 +44,24 @@ _cache = Cache()
 
 
 def git_info(project_root: str | Path) -> dict[str, Any]:
-    """{repository, changed (git status --porcelain entries), unpushed (@{upstream}..HEAD or None)}."""
+    """
+    {repository, changed (git status --porcelain entries), unpushed
+    (@{upstream}..HEAD or None)}. change-9796bd57 (FR-03): without a
+    repository, error is added when git cannot run or fails for a reason
+    other than 'not a git repository'.
+    """
     proc = items_service.run_git(project_root, "rev-parse", "--is-inside-work-tree")
-    if proc is None or proc.returncode != 0 or proc.stdout.strip() != "true":
-        return {"repository": False, "changed": 0, "unpushed": None}
+    none = {"repository": False, "changed": 0, "unpushed": None}
+    if proc is None:
+        return {**none, "error": "git could not be run"}
+    if proc.returncode != 0:
+        stderr = proc.stderr or ""
+        if "not a git repository" in stderr.lower():
+            return none
+        first = next((ln.strip() for ln in stderr.splitlines() if ln.strip()), "")
+        return {**none, "error": first[:200] if first else f"git failed with exit status {proc.returncode}"}
+    if proc.stdout.strip() != "true":
+        return none
     status = items_service.run_git(project_root, "status", "--porcelain")
     changed = len([ln for ln in status.stdout.splitlines() if ln.strip()]) \
         if status is not None and status.returncode == 0 else 0

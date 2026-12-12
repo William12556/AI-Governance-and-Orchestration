@@ -13,6 +13,9 @@
   Text is set with textContent only; no inline script or style (CSP).
   change-347c1afe (FR-02): a queued redraw draws nothing once another screen
   is shown (api.active()).
+  change-9796bd57: the Git card says 'Not a git repository' only without
+  git.error, else 'Git unavailable: <error>' (FR-03); refresh's error branch
+  draws nothing once another screen is shown (FR-09).
   Copyright (c) 2026 William Watson. MIT License.
 */
 
@@ -63,7 +66,8 @@ function gitCard(git) {
   const card = el('div', 'card');
   card.append(el('div', 'lbl', 'Git'));
   if (!git.repository) {
-    card.append(el('div', 'muted', 'Not a git repository'));
+    // change-9796bd57 (FR-03): a git failure other than a missing repository names its error
+    card.append(git.error ? el('div', 'err', `Git unavailable: ${git.error}`) : el('div', 'muted', 'Not a git repository'));
     return card;
   }
   card.append(el('div', 'big', `${git.changed} changed`));
@@ -147,6 +151,7 @@ export async function render(api) {
     try {
       data = await api.get('/api/dashboard/');
     } catch (err) {
+      if (api.active && !api.active()) return;  // change-9796bd57 (FR-09): another screen is shown
       drawn = null;
       root.replaceChildren(el('h1', '', 'Dashboard'), el('p', 'err', `Dashboard could not be loaded: ${err.message}`));
       return;

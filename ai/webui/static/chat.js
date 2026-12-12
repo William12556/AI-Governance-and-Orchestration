@@ -79,6 +79,18 @@
   state.saving holds the key being saved; while it is set, or while Send's
   action runs, the picker is disabled, and Send is disabled while a save
   runs. A failed save shows its error; no change is dropped silently.
+
+  change-9796bd57:
+  FR-08  when the picker had focus at the start of its change, focus returns
+         to it after the save (finally block, after syncSend).
+  FR-09  Regenerate and Send rejection are drawn disabled, with the reason as
+         title, while the session's model is unavailable (state.unavailable);
+         the pickers are drawn before the events, so a view drawn after a
+         usable model is chosen draws them enabled. Send rejection's Enter key
+         does nothing while it is disabled.
+  FR-10  state.modelError holds the session id of a 'Model: ' error of the
+         picker; the first render of that session without a running reply
+         clears that error. Clearing the composer error resets it.
   Copyright (c) 2026 William Watson. MIT License.
 */
 
@@ -215,6 +227,7 @@ export function initChat(api) {
     sent: false,        // change-94f50b11 (FR-04): the operator sent a message
     unavailable: null,  // change-94f50b11 (FR-07 (b)): {key, reason} of an unusable session model
     saving: false,      // change-347c1afe (FR-01): false, or the model key being saved
+    modelError: null,   // change-9796bd57 (FR-10): session id of a shown 'Model: ' error of the picker
   };
 
   /* --- skeleton --- */
@@ -450,22 +463,29 @@ export function initChat(api) {
     const key = modelSel.value;
     const id = state.current;
     if (!key) return;
+    const hadFocus = document.activeElement === modelSel;  // change-9796bd57 (FR-08): before syncSend disables it
     state.saving = key;
     syncSend();
     refreshContext();
     settings.refresh();
     try {
       composerErr.textContent = '';
+      state.modelError = null;  // change-9796bd57 (FR-10)
+      let failed = false;
       try {
         await post(`/api/chat/sessions/${encodeURIComponent(id)}/settings`, { model: key });
       } catch (err) {
         showComposerError(`Model: ${err.message}`);
         state.drawn = null;  // the picker returns to the session's model
+        failed = true;
       }
       if (id === state.current) await loadSession();
+      // change-9796bd57 (FR-10): set after this reload, so the reload's own render keeps the error
+      if (failed) state.modelError = id;
     } finally {
       state.saving = false;
       syncSend();
+      if (hadFocus && !modelSel.disabled) modelSel.focus();  // change-9796bd57 (FR-08)
     }
   });
 
@@ -507,6 +527,7 @@ export function initChat(api) {
 
   async function act(what, fn) {
     composerErr.textContent = '';
+    state.modelError = null;  // change-9796bd57 (FR-10)
     try {
       await fn();
     } catch (err) {
@@ -572,7 +593,7 @@ export function initChat(api) {
   }
 
   function regenerateAction() {
-    return busyButton('Regenerate', 'b sm', () => {  // change-94f50b11 (FR-01)
+    const b = busyButton('Regenerate', 'b sm', () => {  // change-94f50b11 (FR-01)
       const body = {};
       if (modelKey()) body.model = modelKey();
       if (profileSel.value) body.profile = profileSel.value;
@@ -581,6 +602,11 @@ export function initChat(api) {
         await loadSession();
       });
     });
+    if (state.unavailable) {  // change-9796bd57 (FR-09): it would fail with the unavailable model
+      b.disabled = true;
+      b.title = `The session's model is unavailable: ${state.unavailable.reason}`;
+    }
+    return b;
   }
 
   /* change-22173e83 (FR-09): proposal cards */
@@ -684,9 +710,14 @@ export function initChat(api) {
         keepInView('proposal', p.id);  // change-94f50b11 (FR-04)
       }));
     });
+    if (state.unavailable) {  // change-9796bd57 (FR-09): it would fail with the unavailable model
+      sendReject.disabled = true;
+      sendReject.title = `The session's model is unavailable: ${state.unavailable.reason}`;
+    }
     const cancel = button('Cancel', 'b sm', () => { ask.hidden = true; row.hidden = false; });
     reason.addEventListener('keydown', ev => {
-      if (ev.key === 'Enter' && !ev.isComposing) { ev.preventDefault(); sendReject.click(); }
+      // change-9796bd57 (FR-09): nothing while Send rejection is disabled
+      if (ev.key === 'Enter' && !ev.isComposing) { ev.preventDefault(); if (!sendReject.disabled) sendReject.click(); }
     });
     const ask = el('div', 'mact rejrow');
     ask.append(reason, sendReject, cancel);
@@ -923,12 +954,18 @@ export function initChat(api) {
       const na = v.status.next_action || {};
       status.textContent = `· stage ${v.status.current_stage || 'complete'} · next: ${na.who ? na.who + ': ' : ''}${na.what || ''}`;
     } else status.textContent = '';
+    // change-9796bd57 (FR-09): the pickers first, so state.unavailable is current for the actions
+    renderPickers();
     renderEvents(v.events, Boolean(v.reply));
     // a reply still running: keep the element the deltas already fill, else start one
     if (v.reply && state.pending && state.pending.reply === v.reply) msgs.append(state.pending.box);
     else if (v.reply) { state.pending = null; pendingFor(v.reply); }
     else state.pending = null;
-    renderPickers();
+    // change-9796bd57 (FR-10): a picker error outdated once the session's reply has ended
+    if (state.modelError && state.modelError === v.session.id && !v.reply) {
+      if (composerErr.textContent.startsWith('Model: ')) composerErr.textContent = '';
+      state.modelError = null;
+    }
     syncSend();  // change-94f50b11 (FR-07 (b)): also disabled for an unavailable model
     renderNotices();
     // change-94f50b11 (FR-04): a focus card to the centre; the end only at the end, after a send or first
@@ -964,6 +1001,7 @@ export function initChat(api) {
     state.fresh = true;
     state.focus = focus || null;
     composerErr.textContent = '';
+    state.modelError = null;  // change-9796bd57 (FR-10)
     renderList();
     loadSession().then(() => settings.refresh());
   }
@@ -997,6 +1035,7 @@ export function initChat(api) {
     if (modelKey()) body.model = modelKey();
     if (profileSel.value) body.profile = profileSel.value;
     composerErr.textContent = '';
+    state.modelError = null;  // change-9796bd57 (FR-10)
     try {
       await post(`/api/chat/sessions/${encodeURIComponent(state.current)}/messages`, body);
       input.value = '';

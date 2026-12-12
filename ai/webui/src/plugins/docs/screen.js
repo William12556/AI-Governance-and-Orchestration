@@ -46,6 +46,15 @@
   Text is set with textContent only; no inline script or style (CSP).
   change-347c1afe (FR-02): a queued redraw draws nothing once another screen
   is shown (api.active()).
+
+  change-9796bd57:
+  FR-02  proposalTools returns its parts: head (the action row and the
+         rejection reason row, or the running notice) and body (the editor,
+         the error and the result notes). drawProposed puts head in the
+         sticky details heading (.dhead) after the h2 and body in the card;
+         revisionPair keeps both as one block beside the pair.
+  FR-06  the Path cell of a proposed row is '—'; the summary stays in the
+         details and in the search.
   Copyright (c) 2026 William Watson. MIT License.
 */
 
@@ -305,7 +314,7 @@ export async function render(api) {
       cell(p.doc),
       cell(proposedTitle(p) || p.summary || '—', proposedTitle(p) || p.summary ? '' : 'muted'),
       cell(el('span', 'chip s-current', 'Proposed')),
-      cell(p.summary && proposedTitle(p) ? p.summary : '—', 'small muted'),
+      cell('—', 'small muted'),  // change-9796bd57 (FR-06): no summary as a path
     ], 'prow'));
     for (const d of visible()) {
       const status = [d.status, d.closed ? 'closed' : null].filter(s => s !== null && s !== undefined);
@@ -460,14 +469,14 @@ export async function render(api) {
     drafts.delete(editKey);
   }
 
+  /* change-9796bd57 (FR-02): {head, body}; head holds the action and reason rows (or the running
+     notice) for the details heading, body the editor, the error and the result notes */
   function proposalTools(p) {
     const key = p.id;
-    const box = el('div');
     const err = el('div', 'err small');
 
     if (p.running) {  // change-94f50b11 (FR-03): no decision while the session's reply runs
-      box.append(el('div', 'alert notice small', RUNNING_NOTICE), ...resultNote(key));
-      return box;
+      return { head: [el('div', 'alert notice small', RUNNING_NOTICE)], body: resultNote(key) };
     }
 
     const accept = busyButton('Accept', 'b sm p', () => act(key, async () => {  // change-94f50b11 (FR-01)
@@ -537,8 +546,7 @@ export async function render(api) {
     editor.hidden = !open.has(`edit:${key}`);
     bar.hidden = !ask.hidden || !editor.hidden;
 
-    box.append(bar, ask, editor, err, ...resultNote(key));
-    return box;
+    return { head: [bar, ask], body: [editor, err, ...resultNote(key)] };
   }
 
   function proposalMeta(p) {
@@ -552,14 +560,15 @@ export async function render(api) {
     const h2 = el('h2', '', `${p.doc}: `);
     h2.append(p.uuid ? el('span', 'uuid', p.uuid) : el('span', 'muted', 'new work item'),
       document.createTextNode(' '), el('span', 'chip s-current', 'Proposed'));
+    const tools = proposalTools(p);  // change-9796bd57 (FR-02)
     const dhead = el('div', 'dhead');
-    dhead.append(h2);
+    dhead.append(h2, ...tools.head);  // change-9796bd57 (FR-02): the decision stays in view
     const parts = [dhead, ...screenNotes()];
     const card = el('div', 'card proposed');
     if (p.summary) card.append(el('div', '', p.summary));
     card.append(proposalMeta(p));
     card.append(el('div', 'small muted', 'Template defaults and generated fields (id, date, version history) are filled in when it is accepted.'));
-    card.append(proposalTools(p));
+    card.append(...tools.body);
     parts.push(card);
     const fields = Object.entries(p.fields || {}).map(([name, value]) => ({ name, value, generated: false }));
     if (fields.length) {
@@ -588,7 +597,10 @@ export async function render(api) {
     pro.append(el('div', 'lbl', 'Proposed (keys not given stay as they are)'), valueNode(value));
     pair.append(cur, pro);
     if (p.summary) wrap.append(el('div', 'small', p.summary));
-    wrap.append(proposalMeta(p), pair, proposalTools(p));
+    const tools = proposalTools(p);  // change-9796bd57 (FR-02): one block beside the pair, as before
+    const box = el('div');
+    box.append(...tools.head, ...tools.body);
+    wrap.append(proposalMeta(p), pair, box);
     return wrap;
   }
 
