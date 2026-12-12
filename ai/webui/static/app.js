@@ -10,6 +10,9 @@
   planner session in the chat region, showing the region if it is hidden.
   change-94f50b11 (FR-04): api.openPlannerSession(uuid, focus) passes focus
   {review: r-id} or {proposal: p-id} to the chat, which centres that card.
+  change-347c1afe (FR-02): api.active() is true while the screen is the one
+  shown (the generation api.open checks); a queued redraw of an inactive
+  screen draws nothing.
   No external library, no inline script or style (Content-Security-Policy).
   Copyright (c) 2026 William Watson. MIT License.
 */
@@ -124,6 +127,7 @@ async function select(id, params) {
     post,
     params,  // change-1577d969: set by api.open, undefined from the sidebar
     open(screenId, openParams) { if (mine === generation) select(screenId, openParams); },
+    active() { return mine === generation; },  // change-347c1afe (FR-02)
     // change-b6ea5352; change-94f50b11 (FR-04): focus {review} or {proposal}
     openPlannerSession(uuid, focus) { return chat ? chat.openItem(uuid, focus) : Promise.reject(new Error('chat not ready')); },
     on(type, callback) {

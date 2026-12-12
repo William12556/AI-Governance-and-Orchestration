@@ -74,6 +74,11 @@
   that is not a usable listed model stays selected, marked unavailable, with
   Send disabled and a notice; no other model is chosen in its place (FR-07).
   'Refresh models' lists the models again with refresh=1 (FR-08).
+
+  change-347c1afe (FR-01): a picker change is saved without runBusy on Send.
+  state.saving holds the key being saved; while it is set, or while Send's
+  action runs, the picker is disabled, and Send is disabled while a save
+  runs. A failed save shows its error; no change is dropped silently.
   Copyright (c) 2026 William Watson. MIT License.
 */
 
@@ -209,6 +214,7 @@ export function initChat(api) {
     fresh: false,       // change-94f50b11 (FR-04): the next render is the session's first
     sent: false,        // change-94f50b11 (FR-04): the operator sent a message
     unavailable: null,  // change-94f50b11 (FR-07 (b)): {key, reason} of an unusable session model
+    saving: false,      // change-347c1afe (FR-01): false, or the model key being saved
   };
 
   /* --- skeleton --- */
@@ -406,9 +412,13 @@ export function initChat(api) {
     state.unavailable = { key: wanted, reason };
   }
 
-  /* change-94f50b11 (FR-07 (b)): Send is disabled while a reply runs or the session's model is unavailable */
+  /* change-94f50b11 (FR-07 (b)): Send is disabled while a reply runs or the session's model is unavailable;
+     change-347c1afe (FR-01): also while a picker save runs (and while Send's own action runs, so
+     that a busy 'Send…' is never enabled); the picker is disabled during a save or Send's action */
   function syncSend() {
-    send.disabled = Boolean(state.view && state.view.reply) || Boolean(state.unavailable);
+    send.disabled = Boolean(send.dataset.busy) || Boolean(state.view && state.view.reply)
+      || Boolean(state.unavailable) || Boolean(state.saving);
+    modelSel.disabled = Boolean(state.saving) || Boolean(send.dataset.busy);
   }
 
   function renderNotices() {
@@ -434,12 +444,17 @@ export function initChat(api) {
     }
   }
 
-  /* change-94f50b11 (FR-07 (a)): the choice is saved to the session at once (a settings event) */
-  modelSel.addEventListener('change', () => {
+  /* change-94f50b11 (FR-07 (a)): the choice is saved to the session at once (a settings event);
+     change-347c1afe (FR-01): through state.saving, not runBusy on Send, so no change is dropped */
+  modelSel.addEventListener('change', async () => {
     const key = modelSel.value;
     const id = state.current;
     if (!key) return;
-    runBusy(send, async () => {
+    state.saving = key;
+    syncSend();
+    refreshContext();
+    settings.refresh();
+    try {
       composerErr.textContent = '';
       try {
         await post(`/api/chat/sessions/${encodeURIComponent(id)}/settings`, { model: key });
@@ -448,9 +463,10 @@ export function initChat(api) {
         state.drawn = null;  // the picker returns to the session's model
       }
       if (id === state.current) await loadSession();
-    }).then(syncSend);
-    refreshContext();
-    settings.refresh();
+    } finally {
+      state.saving = false;
+      syncSend();
+    }
   });
 
   /* --- messages --- */
@@ -965,10 +981,14 @@ export function initChat(api) {
   /* --- composer --- */
   function showComposerError(text) { composerErr.textContent = text; }
 
-  /* change-94f50b11 (FR-01): Send runs through runBusy; Send stays disabled while the reply runs */
+  /* change-94f50b11 (FR-01): Send runs through runBusy; Send stays disabled while the reply runs;
+     change-347c1afe (FR-01): syncSend once runBusy has marked Send busy (the picker is disabled for
+     the send) and again when it ends */
   function sendClicked() {
     if (!input.value.trim() || send.disabled) return;
-    runBusy(send, sendMessage).then(syncSend);
+    const done = runBusy(send, sendMessage);
+    syncSend();
+    done.then(syncSend);
   }
 
   async function sendMessage() {

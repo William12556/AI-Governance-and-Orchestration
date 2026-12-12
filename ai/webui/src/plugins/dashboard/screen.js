@@ -11,6 +11,8 @@
   Documents with {proposal} selected (FR-04). A state event redraws only
   when the data changed, and not while interacting() (FR-02).
   Text is set with textContent only; no inline script or style (CSP).
+  change-347c1afe (FR-02): a queued redraw draws nothing once another screen
+  is shown (api.active()).
   Copyright (c) 2026 William Watson. MIT License.
 */
 
@@ -155,6 +157,7 @@ export async function render(api) {
 
   /* change-94f50b11 (FR-02): only changed data, and not while the operator interacts */
   function redraw() {
+    if (api.active && !api.active()) return;  // change-347c1afe (FR-02): another screen is shown
     if (interacting()) { afterInteraction(redraw); return; }
     const text = JSON.stringify(latest);
     if (text === drawn) return;
