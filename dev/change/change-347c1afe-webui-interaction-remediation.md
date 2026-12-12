@@ -5,7 +5,7 @@ change_info:
   id: "change-347c1afe"
   title: "Remediation of change-94f50b11: picker save state, active-screen redraws, bounded pointer guard, wiring tests"
   date: "2026-12-12"
-  status: "proposed"
+  status: "approved"  # operator approval 2026-12-12
   priority: "low"
   iteration: 1
   coupled_docs:
