@@ -5,7 +5,7 @@ change_info:
   id: "change-9796bd57"
   title: "Web GUI layout and display: proposal actions in view, git failure message, whole-word slug, scroll and chat bounds, composer residues"
   date: "2026-12-12"
-  status: "proposed"
+  status: "approved"  # operator approval 2026-12-12
   priority: "low"
   iteration: 1
   coupled_docs:
