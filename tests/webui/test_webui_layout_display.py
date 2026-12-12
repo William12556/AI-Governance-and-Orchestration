@@ -41,6 +41,9 @@ def test_c1_slug_whole_words():
     long = writer.slug("Update the configuration section in the readme file", "issue")
     assert long == "update-the-configuration-section-in-the"
     assert len(long) <= 40 and "readm" not in long
+    # a cut inside a word (the 40th character is a letter, the 41st too): back to the last whole word
+    mid = writer.slug("Update configuration section in the readme file", "issue")
+    assert mid == "update-configuration-section-in-the"
     assert writer.slug("x" * 50, "issue") == "x" * 40
     # a shorter title and normalisation are unchanged
     assert writer.slug("Fix: export, paging!", "issue") == "fix-export-paging"
