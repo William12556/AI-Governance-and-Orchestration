@@ -344,7 +344,8 @@ def test_t8_docs_js():
     assert "runBusy(sendReject, " in docs and "runBusy(sendAsk, " in docs
     # FR-03
     assert "'A reply of the planner is running; the proposal can be decided when it ends.'" in docs
-    assert re.search(r"if \(p\.running\) \{[^}]*RUNNING_NOTICE[^}]*return box;", docs)
+    # change-9796bd57 (FR-02): proposalTools returns {head, body}; the notice is its head
+    assert re.search(r"if \(p\.running\) \{[^}]*return \{ head: \[[^\]]*RUNNING_NOTICE[^\]]*\], body:", docs)
     # FR-09: the open key goes only after the request succeeded; drafts kept while open
     assert "open.delete(`edit:" not in docs
     for route in ("/edit`, body);", "{ path, group, value: area.value });"):
@@ -434,8 +435,9 @@ def test_r1_chat_js_bodies():
     send_disabled = _statement(sync, "send.disabled =")
     assert "Boolean(state.saving)" in send_disabled and "Boolean(send.dataset.busy)" in send_disabled
     assert "Boolean(state.unavailable)" in send_disabled and "state.view.reply" in send_disabled
-    picker_disabled = _statement(sync, "modelSel.disabled =")
-    assert "Boolean(state.saving)" in picker_disabled and "Boolean(send.dataset.busy)" in picker_disabled
+    # change-9796bd57 (FR-08): the picker statement verbatim (audit-347c1afe F-02)
+    assert _statement(sync, "modelSel.disabled =") == \
+        "modelSel.disabled = Boolean(state.saving) || Boolean(send.dataset.busy);"
     # (c) audit M17: the handler posts the settings and reloads after it; not through runBusy(send
     handler = _body(chat, "modelSel.addEventListener('change', async () =>")
     assert "runBusy(" not in handler
@@ -447,7 +449,9 @@ def test_r1_chat_js_bodies():
     assert "showComposerError(`Model: ${err.message}`);" in handler and "state.drawn = null;" in handler
     tail = handler[handler.index("} finally {"):]
     assert handler.index("} finally {") > reload
-    assert re.search(r"\} finally \{\s*state\.saving = false;\s*syncSend\(\);\s*\}", tail)
+    # change-9796bd57 (FR-08): after syncSend, focus returns to the picker that had it
+    assert re.search(r"\} finally \{\s*state\.saving = false;\s*syncSend\(\);\s*"
+                     r"if \(hadFocus && !modelSel\.disabled\) modelSel\.focus\(\);(\s*//[^\n]*)?\s*\}", tail)
     # sendClicked: the picker is disabled for the send, and enabled again after it
     clicked = _body(chat, "function sendClicked()")
     assert re.search(r"const done = runBusy\(send, sendMessage\);\s*syncSend\(\);\s*done\.then\(syncSend\);", clicked)

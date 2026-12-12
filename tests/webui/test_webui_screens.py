@@ -301,7 +301,8 @@ def test_866_t1_context_panel_minimum():
     assert re.search(r"--ctxmin:260px(;|$)", root)
     rule = re.search(r"body\.stack aside\{([^}]*)\}", css).group(1)
     height = re.search(r"(?:^|;)height:([^;]*)", rule).group(1).replace(" ", "")
-    assert height.startswith("max(0px,min(")
+    # change-9796bd57 (FR-07): the lower bound is --chmin (the chat head), no longer 0px
+    assert height.startswith("max(var(--chmin),min(")
     assert "calc((100vh-var(--hdr))*var(--chf))" in height
     assert "calc(100vh-var(--hdr)-var(--ctxmin))" in height
     assert re.search(r"body\.stack aside\.collapsed\{height:auto\}", css)
