@@ -3,7 +3,7 @@
 Created: 2026 November 30
 
 **UUID:** `7d400678`
-**Status:** Approved 2026-11-30 (v1.0); amended 2026-12-03 (v1.1 to v1.3) and 2026-12-04 (v1.4 to v1.6) and 2026-12-07 (v1.7 and v1.8) and 2026-12-08 (v1.9) and 2026-12-11 (v1.10 and v1.11).
+**Status:** Approved 2026-11-30 (v1.0); amended 2026-12-03 (v1.1 to v1.3) and 2026-12-04 (v1.4 to v1.6) and 2026-12-07 (v1.7 and v1.8) and 2026-12-08 (v1.9) and 2026-12-11 (v1.10 and v1.11) and 2026-12-12 (v1.12).
 **Requirements:** `dev/requirements/requirements-7d400678-web-gui.md` v1.0 (approved 2026-11-30)
 **Prototype:** `dev/mockups/webui-prototype.html`
 
@@ -193,12 +193,14 @@ Each service is a Python module in `ai/webui/src/services/`, used by one or more
 - Reads documents into the structured form of the template metadata (§10.1): generated fields, fields, groups.
 - Creates documents from a template skeleton: fills the generated fields (identifier, date, iteration, coupled references), the Table of Contents, Version History and copyright, then the accepted field and group values (FR-05-01).
 - Writes atomically (temporary file, then replace) and runs `linter.py` on the written file; an ERROR rolls the write back (FR-04-03).
+- Names a new document `<prefix>-<uuid>-<slug>.md`; the slug is the title in lowercase letters, digits and hyphens, cut after the last whole word within 40 characters (a first word longer than 40 is cut at 40) (v1.12).
 
 ### 7.3 Proposals
 
 - A proposal is created by a planner tool call (§8.4) and stored as an event in the session file (§9.1).
 - Accept: apply to the document (§7.2), leave the changed file for the Git screen of increment 3 (v1.8), reset the stage's approval if the document's content changed (FR-04-05), append an `accepted` event. For a new work item, the first accepted document creates the UUID: the service chooses an unused 8-character UUID (checked against `ai/workspace/`), links a new session to it with a `settings` event (v1.8: sessions are never renamed, NFR-05; the project session and item sessions are not linked) and, from increment 4, links the task-register row (FR-06-01, FR-10-06). All accepts and direct edits run under one writer lock (v1.8).
 - Reject: append a `rejected` event with the reason and return the reason to the planner as the next user message (FR-04-02).
+- Proposal actions (v1.12): the main action of every action row (Accept, Save, Send rejection) is filled in the accent colour. In Documents, Accept, Edit and Reject of a proposed new document sit in the details heading, which stays in view, and an editor's Save and Cancel stay in view at the bottom of the details while the editor is open.
 
 ### 7.4 Approvals
 
@@ -232,6 +234,7 @@ Review binding (v1.10, operator decisions 2026-12-11): a review records the cont
 - Uses the `git` command line in the project root; no git library.
 - Status grouped by UUID taken from paths (`-<uuid>-`) (FR-12-01). Commit of selected paths only (`git commit -- <paths>`), with a `Co-Authored-By: planner (<provider>:<model>)` trailer when the planner drafted the message (FR-12-02).
 - Push; on rejection, `git pull --rebase`; a stopped rebase reports the conflicting files and offers continue or abort (FR-12-05). No branch commands (FR-12-06).
+- The Dashboard's Git card says "Not a git repository" only when git reports that the project is outside a repository; any other failure is shown as "Git unavailable:" with git's first error line (v1.12).
 
 ### 7.8 Tests
 
@@ -598,6 +601,7 @@ Internal documents only:
 | 1.9 | 2026-12-08 | §7.4 approve.py as a subprocess; review cards with the planner assessment (`assess_approval`); approval allowed with uncommitted documents until increment 3; §9.1 `assessment` and `approval` events (operator decisions 2026-12-04 and 2026-12-08) |
 | 1.10 | 2026-12-11 | §7.1 approval after a status reset, next action, engine result per work item; §7.4 review binding and superseded reviews; §8.2 engine result and evidence in the context block, approve.py pointer, review request origin; §8.3 `work_status`; §9.1 `supersede` events (change-81d5b289; operator decisions 2026-12-10 and 2026-12-11) |
 | 1.11 | 2026-12-11 | §3.2 several paths per watched area and the `git` area; §5.3 `state` events for git changes; §6.0 `Cache-Control: no-store` on API responses; §8.2 model choice saved and never replaced silently, model list refresh (change-94f50b11; operator agreement 2026-12-11) |
+| 1.12 | 2026-12-12 | §7.2 whole-word file-name slug; §7.3 proposal actions filled and kept in view; §7.7 git failure message of the Dashboard (change-9796bd57; operator decisions 2026-12-12) |
 
 ---
 
