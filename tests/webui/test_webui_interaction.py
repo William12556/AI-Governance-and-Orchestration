@@ -1,5 +1,9 @@
 """Web GUI interaction reliability (change-94f50b11; prompt-94f50b11 T1 to T10).
 
+change-347c1afe (FR-04; prompt-347c1afe R1 to R3): structural checks that
+extract function bodies (balanced braces) from the front-end files and check
+the calls inside them, not only that a text occurs somewhere.
+
 Server parts: the running flag of proposals (FR-03), the review and proposal
 ids of waiting entries (FR-04), the git area of the event hub (FR-06), the
 model setting of a session (FR-07 (a)), Cache-Control and the model list
@@ -317,12 +321,15 @@ def test_t7_chat_js():
     assert re.search(r"areas\.includes\('chat'\)[\s\S]{0,300}if \(!state\.pending\) loadSession\(\);[\s\S]{0,40}STATE_DEBOUNCE",
                      chat)
     # FR-07: saved at once; never replaced by another option
-    assert "/settings`, { model: key });" in chat and "runBusy(send, async () => {" in chat
+    # change-347c1afe (FR-01): the save runs through state.saving, no longer through runBusy(send, ...)
+    assert "/settings`, { model: key });" in chat and "state.saving = key;" in chat
     assert "options[0]" not in chat
     assert "`${model} (unavailable: ${reason})`" in chat and "'not listed'" in chat
     assert ("`The session's model ${state.unavailable.key} is unavailable: ${state.unavailable.reason}. "
             "Choose a model or refresh the list.`") in chat
-    assert "send.disabled = Boolean(state.view && state.view.reply) || Boolean(state.unavailable);" in chat
+    # change-347c1afe (FR-01): syncSend also disables Send while Send is busy or a save runs
+    assert ("send.disabled = Boolean(send.dataset.busy) || Boolean(state.view && state.view.reply)\n"
+            "      || Boolean(state.unavailable) || Boolean(state.saving);") in chat
     # FR-08
     assert "get('/api/chat/models?refresh=1')" in chat
     _no_unsafe(chat)
@@ -369,6 +376,115 @@ def test_t9_items_dashboard_app():
     assert "openPlannerSession(uuid, focus) { return chat ? chat.openItem(uuid, focus)" in app
     for text in (items, dash, app):
         assert "innerHTML" not in text and "<script" not in text
+
+
+# --- change-347c1afe (FR-04): function bodies of the front-end files ---
+
+def _body(text: str, opening: str) -> str:
+    """The body of the function or handler starting at ``opening`` (change-347c1afe, FR-04).
+
+    ``opening`` occurs once; the body runs from the first ``{`` after it to
+    the brace that balances it. Strings, template literals and comments are
+    skipped, so their braces do not count.
+    """
+    assert text.count(opening) == 1, opening
+    i = text.index("{", text.index(opening) + len(opening))
+    start, depth, n = i, 0, len(text)
+    while i < n:
+        c = text[i]
+        if c in "'\"`":
+            i += 1
+            while i < n and text[i] != c:
+                i += 2 if text[i] == "\\" else 1
+        elif text.startswith("//", i):
+            i = text.index("\n", i)
+        elif text.startswith("/*", i):
+            i = text.index("*/", i) + 1
+        elif c == "{":
+            depth += 1
+        elif c == "}":
+            depth -= 1
+            if depth == 0:
+                return text[start + 1:i]
+        i += 1
+    raise AssertionError(f"unbalanced body after {opening!r}")
+
+
+def _statement(body: str, start: str) -> str:
+    """The statement of ``body`` that begins with ``start``, up to its ``;``."""
+    assert body.count(start) == 1, start
+    i = body.index(start)
+    return body[i:body.index(";", i) + 1]
+
+
+def test_r1_chat_js_bodies():
+    """R1 (FR-04 (a), (c), (d); FR-01): renderPickers, syncSend, the picker handler, sendClicked."""
+    chat = CHAT_JS.read_text()
+    # (a) audit M14: an unmatched wanted model is marked unavailable; no first option chosen
+    pickers = _body(chat, "function renderPickers()")
+    assert re.search(r"const match = options\.find\(o => o\.value === wanted\);\s*"
+                     r"if \(match\) modelSel\.value = match\.value;\s*"
+                     r"else if \(wanted\) markUnavailable\(wanted, groups\);", pickers)
+    assert "options[0]" not in pickers and "selectedIndex = 0" not in pickers
+    mark = _body(chat, "function markUnavailable(wanted, groups)")
+    assert "o.selected = true;" in mark and "modelSel.value = wanted;" in mark
+    assert "state.unavailable = { key: wanted, reason };" in mark
+    # (d) syncSend reads state.saving for Send and disables the picker
+    sync = _body(chat, "function syncSend()")
+    send_disabled = _statement(sync, "send.disabled =")
+    assert "Boolean(state.saving)" in send_disabled and "Boolean(send.dataset.busy)" in send_disabled
+    assert "Boolean(state.unavailable)" in send_disabled and "state.view.reply" in send_disabled
+    picker_disabled = _statement(sync, "modelSel.disabled =")
+    assert "Boolean(state.saving)" in picker_disabled and "Boolean(send.dataset.busy)" in picker_disabled
+    # (c) audit M17: the handler posts the settings and reloads after it; not through runBusy(send
+    handler = _body(chat, "modelSel.addEventListener('change', async () =>")
+    assert "runBusy(" not in handler
+    assert "if (!key) return;" in handler
+    saving = handler.index("state.saving = key;")
+    posted = handler.index("await post(`/api/chat/sessions/${encodeURIComponent(id)}/settings`, { model: key });")
+    reload = handler.index("if (id === state.current) await loadSession();")
+    assert saving < handler.index("syncSend();") < posted < reload
+    assert "showComposerError(`Model: ${err.message}`);" in handler and "state.drawn = null;" in handler
+    tail = handler[handler.index("} finally {"):]
+    assert handler.index("} finally {") > reload
+    assert re.search(r"\} finally \{\s*state\.saving = false;\s*syncSend\(\);\s*\}", tail)
+    # sendClicked: the picker is disabled for the send, and enabled again after it
+    clicked = _body(chat, "function sendClicked()")
+    assert re.search(r"const done = runBusy\(send, sendMessage\);\s*syncSend\(\);\s*done\.then\(syncSend\);", clicked)
+
+
+def test_r2_busy_js_bodies():
+    """R2 (FR-04 (b), (f); FR-03): the pressed state, its ends and PRESS_LIMIT."""
+    busy = BUSY_JS.read_text()
+    assert "const PRESS_LIMIT = 10000;" in busy
+    # (b) audit M15: pointerdown sets the pressed state and starts the limit timer
+    down = _body(busy, "document.addEventListener('pointerdown', () =>")
+    assert "pressed = true;" in down
+    assert "pressTimer = setTimeout(release, PRESS_LIMIT);" in down
+    release = _body(busy, "function release()")
+    assert "clearTimeout(pressTimer);" in release
+    assert release.index("pressed = false;") < release.index("schedule();")
+    # (f) the further ends of a press
+    up = _body(busy, "function releaseIfUp(event)")
+    assert re.search(r"if \(pressed && event\.buttons === 0\) release\(\);", up)
+    for event in ("pointermove", "pointerover"):
+        assert f"document.addEventListener('{event}', releaseIfUp, true);" in busy, event
+    assert "document.addEventListener('contextmenu', release, true);" in busy
+    hidden = _body(busy, "document.addEventListener('visibilitychange', () =>")
+    assert "if (document.visibilityState === 'hidden') release();" in hidden
+    for event in ("pointerup", "pointercancel"):
+        assert f"document.addEventListener('{event}', release, true);" in busy, event
+
+
+def test_r3_screen_active():
+    """R3 (FR-04 (e), (g); FR-02): api.active() and the active check of each queued redraw."""
+    select = _body(APP_JS.read_text(), "async function select(id, params)")
+    assert "active() { return mine === generation; }," in select
+    assert "const mine = ++generation;" in select
+    for path in (DASH_JS, DOCS_JS, ITEMS_JS):
+        redraw = _body(path.read_text(), "function redraw()")
+        check = redraw.index("if (api.active && !api.active()) return;")
+        assert check < redraw.index("if (interacting()) { afterInteraction(redraw); return; }"), path
 
 
 # --- T10 (FR-04 server): no sessions, no change ---
