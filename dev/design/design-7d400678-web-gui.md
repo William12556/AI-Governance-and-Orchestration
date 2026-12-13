@@ -3,7 +3,7 @@
 Created: 2026 November 30
 
 **UUID:** `7d400678`
-**Status:** Approved 2026-11-30 (v1.0); amended 2026-12-03 (v1.1 to v1.3) and 2026-12-04 (v1.4 to v1.6) and 2026-12-07 (v1.7 and v1.8) and 2026-12-08 (v1.9) and 2026-12-11 (v1.10 and v1.11) and 2026-12-12 (v1.12).
+**Status:** Approved 2026-11-30 (v1.0); amended 2026-12-03 (v1.1 to v1.3) and 2026-12-04 (v1.4 to v1.6) and 2026-12-07 (v1.7 and v1.8) and 2026-12-08 (v1.9) and 2026-12-11 (v1.10 and v1.11) and 2026-12-12 (v1.12 and v1.13).
 **Requirements:** `dev/requirements/requirements-7d400678-web-gui.md` v1.0 (approved 2026-11-30)
 **Prototype:** `dev/mockups/webui-prototype.html`
 
@@ -199,8 +199,8 @@ Each service is a Python module in `ai/webui/src/services/`, used by one or more
 
 - A proposal is created by a planner tool call (§8.4) and stored as an event in the session file (§9.1).
 - Accept: apply to the document (§7.2), leave the changed file for the Git screen of increment 3 (v1.8), reset the stage's approval if the document's content changed (FR-04-05), append an `accepted` event. For a new work item, the first accepted document creates the UUID: the service chooses an unused 8-character UUID (checked against `ai/workspace/`), links a new session to it with a `settings` event (v1.8: sessions are never renamed, NFR-05; the project session and item sessions are not linked) and, from increment 4, links the task-register row (FR-06-01, FR-10-06). All accepts and direct edits run under one writer lock (v1.8).
-- Reject: append a `rejected` event with the reason and return the reason to the planner as the next user message (FR-04-02).
-- Proposal actions (v1.12): the main action of every action row (Accept, Save, Send rejection) is filled in the accent colour. In Documents, Accept, Edit and Reject of a proposed new document sit in the details heading, which stays in view, and an editor's Save and Cancel stay in view at the bottom of the details while the editor is open.
+- Reject: append a `rejected` event with the reason and return the reason to the planner as the next user message (FR-04-02). A rejection whose reply cannot start (its model or profile is not usable) is refused before it is recorded (v1.13).
+- Proposal actions (v1.12): the main action of every action row (Accept, Save, Send rejection) is filled in the accent colour. In Documents, Accept, Edit and Reject of a proposed new document sit in the details heading, which stays in view while the details area is at least 160 px high (below that it scrolls with the content, v1.13), and an editor's Save and Cancel stay in view at the bottom of the details while the editor is open.
 
 ### 7.4 Approvals
 
@@ -602,6 +602,7 @@ Internal documents only:
 | 1.10 | 2026-12-11 | §7.1 approval after a status reset, next action, engine result per work item; §7.4 review binding and superseded reviews; §8.2 engine result and evidence in the context block, approve.py pointer, review request origin; §8.3 `work_status`; §9.1 `supersede` events (change-81d5b289; operator decisions 2026-12-10 and 2026-12-11) |
 | 1.11 | 2026-12-11 | §3.2 several paths per watched area and the `git` area; §5.3 `state` events for git changes; §6.0 `Cache-Control: no-store` on API responses; §8.2 model choice saved and never replaced silently, model list refresh (change-94f50b11; operator agreement 2026-12-11) |
 | 1.12 | 2026-12-12 | §7.2 whole-word file-name slug; §7.3 proposal actions filled and kept in view; §7.7 git failure message of the Dashboard (change-9796bd57; operator decisions 2026-12-12) |
+| 1.13 | 2026-12-12 | §7.3 details heading not sticky below 160 px; rejection validated before it is recorded (change-c797fb0f; operator decision 2026-12-12) |
 
 ---
 
