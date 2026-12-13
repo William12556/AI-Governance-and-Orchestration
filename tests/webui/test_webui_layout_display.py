@@ -5,6 +5,11 @@ message of the Dashboard (FR-03). Front-end parts are static checks of
 app.css (FR-01, FR-02, FR-07), the Documents screen (FR-02, FR-06), the
 Dashboard screen (FR-03, FR-09) and chat.js (FR-08 to FR-10), with function
 bodies extracted as in change-347c1afe (FR-04).
+
+change-c797fb0f: C2's run_git stand-ins take env (FR-04); C4 asserts the
+--chmin value (FR-05); C5 checks the error and notes in the head part
+(FR-02); C7 checks the picker error rule (FR-03). New checks D1 to D5 are in
+test_webui_layout_remediation.py.
 """
 
 from __future__ import annotations
@@ -62,7 +67,7 @@ def test_c2_git_info_outside_git(tmp_path):
 
 
 def test_c2_git_info_git_cannot_run(tmp_path, monkeypatch):
-    monkeypatch.setattr(items_service, "run_git", lambda root, *args: None)
+    monkeypatch.setattr(items_service, "run_git", lambda root, *args, env=None: None)
     assert status_service.git_info(_plain(tmp_path)) == {**NONE, "error": "git could not be run"}
 
 
@@ -70,7 +75,7 @@ def test_c2_git_info_other_failure(tmp_path, monkeypatch):
     stderr = ("\nfatal: detected dubious ownership in repository at '/x'\n"
               "To add an exception for this directory, call:\n")
     proc = subprocess.CompletedProcess(["git"], 128, stdout="", stderr=stderr)
-    monkeypatch.setattr(items_service, "run_git", lambda root, *args: proc)
+    monkeypatch.setattr(items_service, "run_git", lambda root, *args, env=None: proc)
     assert status_service.git_info(_plain(tmp_path)) == {
         **NONE, "error": "fatal: detected dubious ownership in repository at '/x'"}
     # no error text: the exit status; a long line: at most 200 characters
@@ -125,8 +130,10 @@ def test_c4_app_css():
     for decl in ("position:sticky", "bottom:0", "background:var(--bg)", "border-top:1px solid var(--border)", "z-index:1"):
         assert decl in sticky, decl
     assert "z-index:2" in _rule(css, ".dhead")
+    # change-c797fb0f (FR-05): the open stacked chat region's lowest height is the aside's top border
+    # (1px), the divider (6px) and .chead with its bottom border (44.4px measured), rounded up
     m = re.search(r"--chmin:(\d+)px", css)
-    assert m and int(m.group(1)) > 0
+    assert m and m.group(1) == "52"
     stack = _rule(css, "body.stack aside")
     assert re.search(r"height:max\(var\(--chmin\),min\(", stack)
     assert "max(0px" not in stack
@@ -140,7 +147,7 @@ def test_c5_docs_js():
     docs = DOCS_JS.read_text()
     assert "change-9796bd57" in docs[:docs.index("*/")]
     tools = _body(docs, "function proposalTools(p)")
-    assert "return { head: [bar, ask], body: [editor, err, ...resultNote(key)] };" in tools
+    assert "return { head: [bar, ask, err, ...resultNote(key)], body: [editor] };" in tools  # change-c797fb0f
     proposed = _body(docs, "function drawProposed(p)")
     assert "const tools = proposalTools(p);" in proposed
     assert "const dhead = el('div', 'dhead');" in proposed
@@ -194,8 +201,10 @@ def test_c7_chat_js():
     assert view.index("renderPickers();") < view.index("renderEvents(v.events, Boolean(v.reply));")
     # FR-10: a 'Model: ' error of the picker cleared once the session's reply has ended
     assert "modelError: null," in chat
-    assert "if (failed) state.modelError = id;" in handler
-    assert handler.index("if (id === state.current) await loadSession();") < handler.index("if (failed) state.modelError = id;")
+    # change-c797fb0f (FR-03): set in the catch, before the reload, only when a reply ran
+    mark = "if (state.view && state.view.reply) state.modelError = id;"
+    assert mark in handler
+    assert handler.index(mark) < handler.index("if (id === state.current) await loadSession();")
     assert re.search(r"if \(state\.modelError && state\.modelError === v\.session\.id && !v\.reply\) \{\s*"
                      r"if \(composerErr\.textContent\.startsWith\('Model: '\)\) composerErr\.textContent = '';\s*"
                      r"state\.modelError = null;\s*\}", view)
