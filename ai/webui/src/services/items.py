@@ -21,6 +21,9 @@ after a status reset by a group revision. (FR-02): the next action names the
 first stage that needs approval before any other missing entry, and
 'complete the <stage> document' when the stage's document exists. (FR-05):
 each work item carries engine {status, rc} when the current run names it.
+
+change-c797fb0f (FR-04): run_git takes an optional environment addition
+(env), merged over os.environ; without it the command runs as before.
 """
 
 from __future__ import annotations
@@ -47,12 +50,18 @@ _cache = Cache()
 
 # --- git (read commands only) ---
 
-def run_git(project_root: str | Path, *args: str) -> subprocess.CompletedProcess | None:
-    """Run a git read command in the project root; None when git cannot run."""
+def run_git(project_root: str | Path, *args: str,
+            env: dict[str, str] | None = None) -> subprocess.CompletedProcess | None:
+    """
+    Run a git read command in the project root; None when git cannot run.
+    change-c797fb0f (FR-04): env, when given, is added to os.environ for this
+    command only (a fixed dict in code, never from the browser).
+    """
     try:
         return subprocess.run(["git", "--no-optional-locks", "-c", "core.quotePath=false",
                                "-C", str(project_root), *args],
-                              capture_output=True, text=True, errors="replace")
+                              capture_output=True, text=True, errors="replace",
+                              env={**os.environ, **env} if env is not None else None)
     except OSError:
         return None
 

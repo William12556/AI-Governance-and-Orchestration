@@ -91,6 +91,10 @@
   FR-10  state.modelError holds the session id of a 'Model: ' error of the
          picker; the first render of that session without a running reply
          clears that error. Clearing the composer error resets it.
+  change-c797fb0f (FR-03): the picker handler sets state.modelError only for a
+  refusal while the session view had a running reply, before the reload; a
+  refusal without a running reply keeps its error until the next action that
+  clears the composer error.
   Copyright (c) 2026 William Watson. MIT License.
 */
 
@@ -471,17 +475,16 @@ export function initChat(api) {
     try {
       composerErr.textContent = '';
       state.modelError = null;  // change-9796bd57 (FR-10)
-      let failed = false;
       try {
         await post(`/api/chat/sessions/${encodeURIComponent(id)}/settings`, { model: key });
       } catch (err) {
         showComposerError(`Model: ${err.message}`);
         state.drawn = null;  // the picker returns to the session's model
-        failed = true;
+        // change-c797fb0f (FR-03): marked for clearing only when a reply ran at the refusal; it is
+        // then cleared by the first render of the session without a running reply
+        if (state.view && state.view.reply) state.modelError = id;
       }
       if (id === state.current) await loadSession();
-      // change-9796bd57 (FR-10): set after this reload, so the reload's own render keeps the error
-      if (failed) state.modelError = id;
     } finally {
       state.saving = false;
       syncSend();

@@ -3,6 +3,7 @@
    system through color-scheme and light-dark() (FR-01-09).
    change-9796bd57: FR-01 primary action buttons filled, FR-02 sticky editor
    actions, FR-07 lower bound of the stacked chat region (--chmin).
+   change-c797fb0f: FR-01 the details heading is not sticky in a split details area lower than 160px.
    Copyright (c) 2026 William Watson. MIT License. */
 :root{color-scheme:light dark;
  --bg:light-dark(#ffffff,#161618);--fg:light-dark(#1d1d1f,#e8e8ea);--muted:light-dark(#6e6e73,#9a9aa0);
@@ -98,7 +99,10 @@ main:has(> .fill){padding-bottom:18px;overflow:hidden}
 .fill.split>.tscroll{flex:var(--split,.45) 1 0;min-height:0}
 /* change-ea3a0388 (FR-02): the details height is fractional and its scroll range is rounded, which
    clipped a fraction of a pixel of the last card's bottom border: 2px of bottom padding keeps it inside */
-.fill.split>.details{flex:calc(1 - var(--split,.45)) 1 0;max-height:none;min-height:0;overflow:auto;padding-bottom:2px}
+/* change-c797fb0f (FR-01): a split details area has a definite height (flex basis 0), so it is a named
+   size container for the heading rule below; a details area that is not split is not (its height
+   follows its content, which size containment would collapse) */
+.fill.split>.details{flex:calc(1 - var(--split,.45)) 1 0;max-height:none;min-height:0;overflow:auto;padding-bottom:2px;container:details / size}
 /* Documents screen (change-b82c3087, FR-05): mappings and lists as indented text; collapsible groups */
 .doctext{font-family:var(--mono);font-size:12.5px;white-space:pre-wrap;overflow-wrap:anywhere;margin:6px 0 0}
 td .doctext{margin:0}
@@ -209,6 +213,12 @@ tr.prow:not(.sel){background:light-dark(#f2f7ff,#18202c)}
  .fill>.splitbar{margin:2px 0}
  .fill>.note{margin-top:0}
  .fill.split>.details{padding-bottom:0}
+}
+/* change-c797fb0f (FR-01): in a split details area lower than 160px the sticky heading could cover
+   the whole area (audit-9796bd57 F-01): there it scrolls with the content; at 160px and above it
+   stays sticky (change-b93e1a9b FR-12) */
+@container details (max-height:159.98px){
+ .dhead{position:static}
 }
 /* Review cards (change-6e97d1c0, FR-06): documents and their commit state, findings, assessment, Approve */
 .msg.prop.review.open{border-left-color:var(--accent)}.msg.prop.review.approved{border-left-color:var(--ok)}

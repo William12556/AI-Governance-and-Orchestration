@@ -55,6 +55,10 @@
          revisionPair keeps both as one block beside the pair.
   FR-06  the Path cell of a proposed row is '—'; the summary stays in the
          details and in the search.
+
+  change-c797fb0f (FR-02): the error element and the result notes of a
+  proposal's actions are in head, below the action and reason rows (or the
+  running notice); body holds the editor only.
   Copyright (c) 2026 William Watson. MIT License.
 */
 
@@ -470,13 +474,15 @@ export async function render(api) {
   }
 
   /* change-9796bd57 (FR-02): {head, body}; head holds the action and reason rows (or the running
-     notice) for the details heading, body the editor, the error and the result notes */
+     notice) for the details heading, body the editor.
+     change-c797fb0f (FR-02): the error and the result notes are in head, below the rows, so an
+     action's message is shown where the action is */
   function proposalTools(p) {
     const key = p.id;
     const err = el('div', 'err small');
 
     if (p.running) {  // change-94f50b11 (FR-03): no decision while the session's reply runs
-      return { head: [el('div', 'alert notice small', RUNNING_NOTICE)], body: resultNote(key) };
+      return { head: [el('div', 'alert notice small', RUNNING_NOTICE), ...resultNote(key)], body: [] };
     }
 
     const accept = busyButton('Accept', 'b sm p', () => act(key, async () => {  // change-94f50b11 (FR-01)
@@ -546,7 +552,7 @@ export async function render(api) {
     editor.hidden = !open.has(`edit:${key}`);
     bar.hidden = !ask.hidden || !editor.hidden;
 
-    return { head: [bar, ask], body: [editor, err, ...resultNote(key)] };
+    return { head: [bar, ask, err, ...resultNote(key)], body: [editor] };  // change-c797fb0f (FR-02)
   }
 
   function proposalMeta(p) {

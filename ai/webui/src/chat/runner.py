@@ -61,6 +61,11 @@ change-94f50b11: list_proposals() marks each entry running while a reply of
 its session runs (FR-03); settings() accepts model '<provider>/<model>',
 validated against the current model list and recorded as a settings event
 (FR-07 (a)); models(refresh=True) builds the providers again (FR-08).
+
+change-c797fb0f (FR-06): reject() resolves and validates the model and
+profile of the reply it will start (_choice, shared with start) before it
+appends the rejected decision; a model or profile that is not usable gives
+start()'s 400 and appends nothing.
 """
 
 from __future__ import annotations
@@ -617,6 +622,18 @@ class ChatService:
 
         return await self._begin(session_id, model, profile, prepare)
 
+    async def _choice(self, model: str | None, profile: str | None,
+                      entry: dict) -> tuple[profiles.Profile, str, str]:
+        """
+        (profile, provider name, model name) of a reply of the session entry:
+        the profile and model chosen, else the session's (change-c797fb0f,
+        FR-06: one resolution and validation for start and reject).
+        RequestError 400 for a profile or model that is not available.
+        """
+        chosen = self._profile(profile, entry)
+        provider_name, model_name = await self._model(model, entry)
+        return chosen, provider_name, model_name
+
     async def _begin(self, session_id: str, model: str | None, profile: str | None,
                      prepare: Callable[[str, str, profiles.Profile], None]) -> str:
         """
@@ -631,8 +648,7 @@ class ChatService:
         reply = secrets.token_hex(4)
         self.running[session_id] = reply  # before any await: one reply per session
         try:
-            chosen = self._profile(profile, entry)
-            provider_name, model_name = await self._model(model, entry)
+            chosen, provider_name, model_name = await self._choice(model, profile, entry)  # change-c797fb0f
             await asyncio.to_thread(prepare, provider_name, model_name, chosen)
         except BaseException:
             self.running.pop(session_id, None)
@@ -902,6 +918,10 @@ class ChatService:
         .../messages does with the operator message 'Proposal <p-id>
         rejected: <reason>'. 400 missing reason, 404 unknown proposal or
         session, 409 not pending or while a reply runs. Returns the reply id.
+        change-c797fb0f (FR-06): after the 404 and 409 checks and before the
+        decision, the reply's model and profile are resolved and validated as
+        start() does; on a failure the same 400 is raised and nothing is
+        appended.
         """
         proposal_id = self._proposal_id(proposal_id)
         session_id = self._session_of(body)
@@ -911,6 +931,12 @@ class ChatService:
         reason = reason.strip()
         model, profile = body.get("model"), body.get("profile")
         self._check_choice(model, profile)
+        # change-c797fb0f (FR-06): 404 and 409 first, as before; then the reply's model and profile
+        await self._act(session_id, lambda: self._pending(session_id, proposal_id))
+        entry = await asyncio.to_thread(self.entry, session_id)
+        if entry is None:
+            raise RequestError(404, f"session {session_id}: not found")
+        await self._choice(model, profile, entry)
 
         def work() -> None:
             self._pending(session_id, proposal_id)

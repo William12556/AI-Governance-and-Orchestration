@@ -23,6 +23,9 @@ proposal entries proposal (the p-id), so the Dashboard can open the card.
 change-9796bd57 (FR-03): git_info adds error to its result when git cannot
 run ('git could not be run') or fails for a reason other than a missing
 repository (git's first error line); a missing repository has no error.
+
+change-c797fb0f (FR-04): the rev-parse call runs with LC_ALL=C and
+LANGUAGE=C, so 'not a git repository' is git's English text in any locale.
 """
 
 from __future__ import annotations
@@ -39,6 +42,7 @@ from services import Cache
 from services import items as items_service
 
 BUDGET_NOTICE_PCT = 80
+GIT_C_LOCALE = {"LC_ALL": "C", "LANGUAGE": "C"}  # change-c797fb0f (FR-04)
 
 _cache = Cache()
 
@@ -48,9 +52,10 @@ def git_info(project_root: str | Path) -> dict[str, Any]:
     {repository, changed (git status --porcelain entries), unpushed
     (@{upstream}..HEAD or None)}. change-9796bd57 (FR-03): without a
     repository, error is added when git cannot run or fails for a reason
-    other than 'not a git repository'.
+    other than 'not a git repository'. change-c797fb0f (FR-04): the
+    rev-parse call runs in the C locale, so that text is git's English one.
     """
-    proc = items_service.run_git(project_root, "rev-parse", "--is-inside-work-tree")
+    proc = items_service.run_git(project_root, "rev-parse", "--is-inside-work-tree", env=GIT_C_LOCALE)
     none = {"repository": False, "changed": 0, "unpushed": None}
     if proc is None:
         return {**none, "error": "git could not be run"}
