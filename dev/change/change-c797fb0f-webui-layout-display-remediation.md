@@ -5,7 +5,7 @@ change_info:
   id: "change-c797fb0f"
   title: "Remediation of change-9796bd57: heading not sticky in a low details area, heading errors in view, picker error kept, git locale, rejection validated before it is recorded"
   date: "2026-12-12"
-  status: "proposed"
+  status: "approved"  # operator approval 2026-12-12
   priority: "medium"
   iteration: 1
   coupled_docs:
