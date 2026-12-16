@@ -79,6 +79,7 @@ The Model tab shows and manages the model selected in the chat picker (`ChatServ
 - For the current roles (Devstral 8Bit) oMLX also limits the window to 262,144, so the values agree today.
 - A configured value can disagree with the provider after any model change. Operator view: the providers should be authoritative.
 - The Mistral Models API returns `max_context_length` for each model (`GET /v1/models/{model_id}`) [1]; the engine reads no live value for kind `openai_compatible` (design-14e05e35 §4.2).
+- Operator check 2026-12-16: `GET /v1/models/mistral-medium-3.5` returned `max_context_length: 262144`, the model card's 256k, not the schema default of 32,768.
 
 ### 3.6 R6: Load and Unload (evidence: code)
 
@@ -148,6 +149,7 @@ Internal documents:
 | Version | Date | Description |
 |---|---|---|
 | 1.0 | 2026-12-16 | Initial review: findings R1 to R7, options, operator decisions of 2026-12-16 |
+| 1.1 | 2026-12-16 | §3.5: Mistral live value checked (262,144 for mistral-medium-3.5) |
 
 ---
 
