@@ -935,6 +935,7 @@ _E3_KEY = "sk-mistral-e3-do-not-leak-7731"
 
 
 def _e3(monkeypatch, outcome, key=_E3_KEY, model="mistral/medium 3.5"):
+    """change-8e6618ed (FR-02): the query opens through build_opener(_NoRedirect); the stub replaces it."""
     seen = {}
 
     def urlopen(req, timeout=None):
@@ -943,7 +944,13 @@ def _e3(monkeypatch, outcome, key=_E3_KEY, model="mistral/medium 3.5"):
             raise outcome
         return _Resp(outcome)
 
-    monkeypatch.setattr(P.urllib.request, "urlopen", urlopen)
+    def build_opener(*handlers):
+        seen["handlers"] = handlers
+        return SimpleNamespace(open=urlopen)
+
+    monkeypatch.setattr(P.urllib.request, "build_opener", build_opener)
+    monkeypatch.setattr(P.urllib.request, "urlopen",
+                        lambda *a, **k: pytest.fail("default opener used (change-8e6618ed FR-02)"))
     prov = P.OpenAICompatProvider(kind="openai_compatible", base_url="https://api.example/v1/",
                                   client=SimpleNamespace(api_key=key), secret=key)
     return prov.live_context_window(model), seen
@@ -977,7 +984,9 @@ def test_e3_failures_are_redacted(monkeypatch, engine_log, error):
     assert value is None
     (warning,) = [r.getMessage() for r in engine_log.records if r.levelname == "WARNING"]
     assert warning.startswith("live context window query failed for mistral/medium 3.5: ")
-    assert _E3_KEY not in warning and P.REDACTED in warning
+    # change-8e6618ed (FR-01): the type name and HTTP status only, no exception text
+    assert warning.endswith(("HTTPError (HTTP 401)", "TimeoutError"))
+    assert _E3_KEY not in warning
 
 
 def test_e3_no_bearer_without_key(monkeypatch):
@@ -993,3 +1002,135 @@ def test_e4_omlx_and_anthropic_unchanged(monkeypatch):
     assert P.OpenAICompatProvider(kind="omlx", base_url="http://x/v1", client=object()).live_context_window("m") == 4096
     assert calls == [("m", "http://x/v1")]
     assert P.AnthropicProvider(client=object()).live_context_window("claude-x") is None
+
+
+# --- change-8e6618ed: remediation of audit-0ba10345 (H1 to H3, H7, H8) --------
+
+import http.server  # noqa: E402
+import threading  # noqa: E402
+import urllib.error  # noqa: E402
+from contextlib import contextmanager  # noqa: E402
+
+
+@pytest.fixture
+def debug_log(caplog, monkeypatch):
+    """Capture every record of the 'engine' logger, DEBUG included (change-8e6618ed)."""
+    caplog.set_level(logging.DEBUG, logger="engine")
+    monkeypatch.setattr(P.log, "propagate", False)
+    monkeypatch.setattr(P.log, "level", logging.DEBUG)
+    P.log.addHandler(caplog.handler)
+    yield caplog
+    P.log.removeHandler(caplog.handler)
+
+
+def _assert_no_leak(records, key, *texts):
+    """No record holds the key, its repr, 'Bearer' or any of texts (change-8e6618ed FR-01)."""
+    assert records
+    for r in records:
+        msg = r.getMessage()
+        for needle in (key, repr(key), repr(key)[1:-1], "Bearer", *texts):
+            assert needle not in msg, (needle, msg)
+
+
+@pytest.mark.parametrize("key", [_E3_KEY + "\r", _E3_KEY + "\n", "sk-in\x00ner-7731", "sk-del\x7f-7731"])
+def test_h1_key_with_control_character_skipped(monkeypatch, debug_log, key):
+    """H1 (FR-01): no request; one fixed WARNING; no key in any record."""
+    value, seen = _e3(monkeypatch, b'{"max_context_length": 4096}', key=key)
+    assert value is None
+    assert seen == {}  # the stubbed opener was not built or called
+    warnings = [r.getMessage() for r in debug_log.records if r.levelname == "WARNING"]
+    assert warnings == ["live context window query skipped for mistral/medium 3.5: "
+                        "the key contains a control character"]
+    _assert_no_leak(debug_log.records, key)
+
+
+@pytest.mark.parametrize("error,name", [
+    (urllib.error.HTTPError("https://api.example/v1/models/m", 401,
+                            f"Unauthorized Bearer {_E3_KEY}", {}, None), "HTTPError (HTTP 401)"),
+    (TimeoutError(f"timed out Bearer {_E3_KEY}"), "TimeoutError"),
+    (urllib.error.URLError(f"refused Bearer {_E3_KEY}"), "URLError"),
+    (b"not json", "JSONDecodeError"),
+    (ValueError(f"Invalid header value b'Bearer {_E3_KEY}'"), "ValueError"),
+])
+def test_h2_failure_logs_type_only(monkeypatch, debug_log, error, name):
+    """H2 (FR-01): WARNING holds the type name (and status); no key, 'Bearer' or exception message."""
+    value, _ = _e3(monkeypatch, error)
+    assert value is None
+    (warning,) = [r.getMessage() for r in debug_log.records if r.levelname == "WARNING"]
+    assert warning == f"live context window query failed for mistral/medium 3.5: {name}"
+    message = str(error) if isinstance(error, Exception) else "Expecting value"
+    _assert_no_leak(debug_log.records, _E3_KEY, message, "Unauthorized", "timed out", "refused")
+
+
+class _Recorder(http.server.BaseHTTPRequestHandler):
+    """Local HTTP handler: records requests; answers per the server's 'answer' attribute."""
+
+    def do_GET(self):  # noqa: N802
+        self.server.requests.append((self.path, self.headers.get("Authorization")))
+        status, headers, body = self.server.answer
+        self.send_response(status)
+        for k, v in headers.items():
+            self.send_header(k, v)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *a):
+        pass
+
+
+@contextmanager
+def _server(answer):
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Recorder)
+    srv.requests, srv.answer = [], answer
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    try:
+        yield srv, f"http://127.0.0.1:{srv.server_address[1]}"
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+@pytest.fixture
+def no_proxy(monkeypatch):
+    """Local servers are reached directly whatever the container's proxy settings."""
+    for var in ("http_proxy", "HTTP_PROXY", "https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv("no_proxy", "*")
+    monkeypatch.setenv("NO_PROXY", "*")
+
+
+@pytest.mark.parametrize("status", [302, 307])
+def test_h3_redirect_refused(debug_log, no_proxy, status):
+    """H3 (FR-02): a 3xx is a failure; the redirect target receives no request."""
+    body = b'{"max_context_length": 4096}'
+    with _server((200, {"Content-Type": "application/json"}, body)) as (second, second_url):
+        with _server((status, {"Location": f"{second_url}/v1/models/m"}, b"")) as (first, first_url):
+            value = P.query_models_api_context_window(f"{first_url}/v1", _E3_KEY, "m")
+    assert value is None
+    assert first.requests == [("/v1/models/m", f"Bearer {_E3_KEY}")]
+    assert second.requests == []
+    (warning,) = [r.getMessage() for r in debug_log.records if r.levelname == "WARNING"]
+    assert warning == f"live context window query failed for m: HTTPError (HTTP {status})"
+    _assert_no_leak(debug_log.records, _E3_KEY)
+
+
+def test_h7_literal_key_bearer_and_no_key_at_debug(debug_log, no_proxy):
+    """H7 (FR-05, audit R4, R6): a literal key has no secret; the bearer is the client key; no record holds it."""
+    key = "sk-literal-h7-do-not-leak-5512"
+    with _server((200, {"Content-Type": "application/json"}, b'{"max_context_length": 65536}')) as (srv, url):
+        prov = P.make_provider("local", {"kind": "openai_compatible", "base_url": f"{url}/v1", "api_key": key})
+        assert prov._secret == ""  # a literal key is not a secret
+        assert prov.live_context_window("m") == 65536
+    assert srv.requests == [("/v1/models/m", f"Bearer {key}")]
+    assert any(r.levelname == "DEBUG" for r in debug_log.records)
+    for r in debug_log.records:
+        assert key not in r.getMessage()
+
+
+def test_h8_legacy_path_label(orch, engine_log, monkeypatch):
+    """H8 (FR-05, audit E2): the legacy path (no live_query) is labelled the oMLX admin query."""
+    monkeypatch.setattr(orch, "_query_omlx_context_window", lambda m, u: 1000)
+    assert orch.resolve_context_window("m", {"omlx": {"base_url": "http://x/v1"}}) == 1000
+    assert ("INFO", "context window: 1000 (tier 1: live oMLX admin query)") in _lines(engine_log)
