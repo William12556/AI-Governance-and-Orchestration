@@ -61,6 +61,7 @@ context:
     - "Git (CLAUDE.md §4.0): work on your session branch from origin/main; record the starting commit; commit and push the branch; do not merge into main, open a pull request, force-push or rewrite history."
     - "Stop condition: on a conflict with existing code or tests not covered by the permissions above, or a needed file outside the scope, record it in report §5.0 and §6.0 and stop."
     - "Stop condition: if the baseline suite has failures, do not fix them; record them and judge the final run against the baseline."
+    - "Addition (planner and operator decision 2026-12-16 on report-0ba10345 §5.0): tests/webui/test_webui_chat_actions.py:335 may expect the merged message 'q1\\n\\nq2', tests/webui/test_webui_documents_proposals.py:338 may expect the merged message 'one\\n\\nProposal p-00000006 rejected: Bad.' while still checking that the decision line appears once, and tests/webui/test_webui_chat_settings.py:455 changes to the new context_window form, with the optional fifth argument 'query' of context.context_window removed."
 
 specification:
   description: "FR-01 to FR-06 as written in change-0ba10345 rational.requirements, with the precisions below, and FR-07 (designs). Where this prompt is more specific, it governs."
