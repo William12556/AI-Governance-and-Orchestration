@@ -5,7 +5,7 @@ change_info:
   id: "change-0ba10345"
   title: "Provider value first in the context-window chain, live window for the Mistral API, consecutive operator messages merged in the chat request"
   date: "2026-12-16"
-  status: "proposed"
+  status: "approved"  # operator approval 2026-12-16
   priority: "medium"
   iteration: 1
   coupled_docs:
@@ -22,8 +22,9 @@ scope:
   summary: >
     The engine and the web GUI resolve a model's context window in one
     order: the provider's live value, then the per-model configuration
-    entry, then the global configuration value, then unknown (engine) or
-    32,768 (GUI) (FR-01, FR-03). Kind openai_compatible gains a live value
+    entry, then the global configuration value, then a conservative
+    default of 32,768 tokens in both (FR-01, FR-03; operator decision
+    2026-12-16). Kind openai_compatible gains a live value
     from GET <base_url>/models/<model> (FR-02). The chat request merges
     consecutive operator messages (FR-04). Designs and operator
     documentation state the new order (FR-05, FR-06).
@@ -40,7 +41,7 @@ scope:
   out_of_scope:
     - "oMLX model_context_length (unvalidated RoPE ceiling; not used)"
     - "A live window for kind anthropic"
-    - "Timeouts and provider state display (review R2), the Model tab (M6), R-06; change D"
+    - "Timeouts and provider state display (review R2), the Model tab (M6), R-06, and a context window set manually in the GUI (operator request 2026-12-16); change D"
     - "Downstream ai/config.yaml values (operator: solax-modbus context.context_window)"
 
 rational:
@@ -53,9 +54,14 @@ rational:
         orchestrator.resolve_context_window uses, in order: tier 1 the role
         provider's live value (live_query) when it returns a positive
         integer; tier 2 context.model_context_windows[model]; tier 3
-        context.context_window when not null; tier 4 None. The log line
-        names the tier and, for tier 1, the provider kind. Without a
+        context.context_window when not null; tier 4 the conservative
+        default DEFAULT_CONTEXT_WINDOW = 32768, one constant in
+        ai/core/src/providers.py, with a WARNING naming the tiers tried
+        (operator decision 2026-12-16: a conservative fallback when no value
+        is found; replaces None, so budget tracking is always on). The log
+        line names the tier and, for tier 1, the provider kind. Without a
         live_query argument the legacy omlx.base_url query is tier 1.
+        oMLX's model_context_length is never used.
     - id: "FR-02"
       finding: "review R5"
       text: >
@@ -73,7 +79,8 @@ rational:
         order, with 32,768 as the last value: the provider's live value for
         any provider kind (through the provider instance's
         live_context_window), then context.model_context_windows, then
-        context.context_window, then the default. window_source is 'oMLX'
+        context.context_window, then DEFAULT_CONTEXT_WINDOW (the GUI's
+        DEFAULT_WINDOW takes the shared constant). window_source is 'oMLX'
         for a live value of kind omlx, 'provider' for another kind,
         'ai/config.yaml' for either configuration value, 'default'
         otherwise. The 60 s window cache stays.
@@ -102,6 +109,7 @@ rational:
   benefits:
     - "One window rule in the engine and the GUI; a provider change is reflected without a configuration edit; sessions with failed replies continue on oMLX"
   risks:
+    - "With the 32,768 default, a run on a model whose window is found nowhere reaches the budget abort (95 %) at about 31,000 tokens; the operator sets the window in oMLX or ai/config.yaml (accepted: conservative by operator decision 2026-12-16)"
     - "A configured global window no longer forces a smaller window when the provider reports one; the operator limits a local model in oMLX instead"
     - "The Mistral Models API documents a default max_context_length of 32,768; a returned default would understate the window (checked live)"
     - "LC3-02 for a model without an oMLX setting still shows the configured value or the default until the operator sets max_context_window in oMLX"
@@ -147,6 +155,9 @@ version_history:
   - version: "1.0"
     date: "2026-12-16"
     changes: ["Initial change record"]
+  - version: "1.1"
+    date: "2026-12-16"
+    changes: ["Operator decisions 2026-12-16: conservative default of 32,768 tokens as the last tier in the engine and the GUI (FR-01, FR-03); oMLX model_context_length not used; a context window set manually in the GUI goes to change D. Status approved (operator, 2026-12-16)"]
 
 metadata:
   copyright: "Copyright (c) 2026 William Watson. MIT License."

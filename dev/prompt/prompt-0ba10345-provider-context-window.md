@@ -52,7 +52,7 @@ context:
   constraints:
     - "Execution environment: Claude Code cloud (Linux container, repository clone). No network other than package installation; no test reaches a real endpoint."
     - "Files: only those in deliverable.files. In dev/design/ change only design-14e05e35 and design-7d400678, and only with deliverable.design_text. No governance, template, checker or README.md (repository root) change."
-    - "Existing tests: an assertion may change only where FR-01 to FR-04 change the value it checks, keeping its intent: the tier-order assertions of resolve_context_window in tests/engine/test_providers.py and tests/engine/test_runtime_hygiene.py (configuration before live becomes live before configuration; global before per-model becomes per-model before global), test_live_context_window_only_for_omlx (openai_compatible now has a live query; stub it), test_t7_window_sources and the window_source assertions of tests/webui/test_webui_chat_settings.py. The helpers 'svc.window_query = lambda m, u: ...' must keep working unchanged (positional arguments). Name each changed assertion, its file and line and its reason in report §2.0. No other existing assertion changes."
+    - "Existing tests: an assertion may change only where FR-01 to FR-04 change the value it checks, keeping its intent: the tier-order assertions of resolve_context_window in tests/engine/test_providers.py and tests/engine/test_runtime_hygiene.py (configuration before live becomes live before configuration; global before per-model becomes per-model before global; an unresolved window 'is None' becomes 32768), test_live_context_window_only_for_omlx (openai_compatible now has a live query; stub it), test_t7_window_sources and the window_source assertions of tests/webui/test_webui_chat_settings.py. The helpers 'svc.window_query = lambda m, u: ...' must keep working unchanged (positional arguments). Name each changed assertion, its file and line and its reason in report §2.0. No other existing assertion changes."
     - "Security: no key in any log line, exception text, response or test output; redact() on every error text of FR-02; no new route; the GUI never sends a key to the browser (NFR-02)."
     - "NFR-05: session files append-only; FR-04 changes the request only."
     - "Docstrings and comments of new or changed code name change-0ba10345 and the FR id; each changed code file's header comment or module docstring names change-0ba10345."
@@ -66,9 +66,9 @@ specification:
   description: "FR-01 to FR-06 as written in change-0ba10345 rational.requirements, with the precisions below, and FR-07 (designs). Where this prompt is more specific, it governs."
   requirements:
     functional:
-      - "FR-01 orchestrator.resolve_context_window(model_name, config, live_query=...): tier 1 live_query(model_name) when live_query is not None and the result is a positive int (bool excluded); tier 2 context.model_context_windows[model_name]; tier 3 context.context_window when not None; tier 4 None with the WARNING line listing the tiers tried. INFO lines: 'context window: N (tier 1: live <source>)' where <source> is 'oMLX admin query' for the legacy path and kind omlx and 'provider Models API' otherwise (pass the kind from the caller or derive it from the bound provider; keep the signature compatible with the existing callers and tests), 'tier 2: config per-model entry for <model>', 'tier 3: config global context_window'. The legacy default (no live_query argument) keeps the omlx.base_url query, now as tier 1. Update the docstring."
+      - "FR-01 orchestrator.resolve_context_window(model_name, config, live_query=...): tier 1 live_query(model_name) when live_query is not None and the result is a positive int (bool excluded); tier 2 context.model_context_windows[model_name]; tier 3 context.context_window when not None; tier 4 providers.DEFAULT_CONTEXT_WINDOW (new constant, 32768) with the WARNING line listing the tiers tried and naming the default (operator decision 2026-12-16; the return type stays int | None for compatibility, but the function no longer returns None). Where the engine handled an unknown window (budget tracking off, the context-budget.md note to set context.context_window), keep the code path but record in report §6.0 that it is no longer reached from main_async. Never use oMLX's model_context_length. INFO lines: 'context window: N (tier 1: live <source>)' where <source> is 'oMLX admin query' for the legacy path and kind omlx and 'provider Models API' otherwise (pass the kind from the caller or derive it from the bound provider; keep the signature compatible with the existing callers and tests), 'tier 2: config per-model entry for <model>', 'tier 3: config global context_window'. The legacy default (no live_query argument) keeps the omlx.base_url query, now as tier 1. Update the docstring."
       - "FR-02 providers.OpenAICompatProvider.live_context_window(model): kind omlx unchanged (query_omlx_context_window). Kind openai_compatible with a base_url: urllib GET '<base_url without trailing slash>/models/<urllib.parse.quote(model, safe=\"\")>' with 'Accept: application/json' and, when the client's api_key is a non-empty string, 'Authorization: Bearer <api_key>'; timeout 10 s; return int(max_context_length) when it is a positive int (bool excluded), else None; any exception: WARNING 'live context window query failed for <model>: <redact(text)>' and None. No other kind changes. A module-level helper (for example query_models_api_context_window(base_url, key, model)) is allowed so tests can stub it."
-      - "FR-03 GUI: context.context_window_source(config, model, kind, live) where live is a zero-argument callable returning int | None, or None; order: live (source 'oMLX' when kind == 'omlx', else 'provider'), model_context_windows (source 'ai/config.yaml'), context.context_window when a positive int (source 'ai/config.yaml'), DEFAULT_WINDOW (source 'default'). context.context_window keeps returning the window only. ChatService.window_query becomes (model, provider_name) -> int | None; its default builds the provider through self.providers.provider(provider_name, config) and calls live_context_window(model); ConfigError and any other exception give None. ChatService.window and model_info call it through asyncio.to_thread (never on the event loop thread). Existing test helpers 'lambda m, u: ...' keep working positionally."
+      - "FR-03 GUI: context.context_window_source(config, model, kind, live) where live is a zero-argument callable returning int | None, or None; order: live (source 'oMLX' when kind == 'omlx', else 'provider'), model_context_windows (source 'ai/config.yaml'), context.context_window when a positive int (source 'ai/config.yaml'), DEFAULT_WINDOW (source 'default'; DEFAULT_WINDOW = providers.DEFAULT_CONTEXT_WINDOW). context.context_window keeps returning the window only. ChatService.window_query becomes (model, provider_name) -> int | None; its default builds the provider through self.providers.provider(provider_name, config) and calls live_context_window(model); ConfigError and any other exception give None. ChatService.window and model_info call it through asyncio.to_thread (never on the event loop thread). Existing test helpers 'lambda m, u: ...' keep working positionally."
       - "FR-04 context.build: after the decision prefixes and _paired, and before the size reduction, adjacent messages with role 'user' in the history are merged into one message (contents joined with '\\n\\n'); a merged message counts as one operator message for last_user (the last operator message and everything after it are never summarised). The summary line of a merged message is the line of its first event. A role 'tool', 'assistant' or 'system' message between two user messages prevents the merge."
       - "FR-05 documentation: ai/engine/config.template.yaml (context block comments), ai/engine/README.md (config example comments and the resolver sentence), ai/engine/doc/guide-engine-operations.md (§3.0 context comments, the 'Context windows are resolved per role; API models need an entry' sentence, §6.5), docs/guide-getting-started.md (§5.1 comment), docs/guide-orchestration.md (context row), ai/profiles/mistral_api.md (the live window replaces 'no live context query exists for API models'; an entry is a fallback), ai/profiles/mlx_devstral_magistral_heterogeneous.md (the window is set in oMLX as max_context_window; a config entry is the fallback). Each with one Version History row naming change-0ba10345."
       - "FR-06 (design) Apply deliverable.design_text exactly, in a separate first commit 'docs(dev): design-14e05e35 v1.35 and design-7d400678 v1.14 (provider context window)'."
@@ -102,7 +102,7 @@ design:
 
 testing:
   unit_tests:
-    - { scenario: "E1 (FR-01): resolve_context_window with live 1000, per-model 40960, global 8192 in each combination", expected: "live 1000 wins whenever positive; without live, per-model before global; none: None; live 0, -1, True or non-int ignored" }
+    - { scenario: "E1 (FR-01): resolve_context_window with live 1000, per-model 40960, global 8192 in each combination", expected: "live 1000 wins whenever positive; without live, per-model before global; none: 32768 (DEFAULT_CONTEXT_WINDOW); live 0, -1, True or non-int ignored" }
     - { scenario: "E2 (FR-01): log lines", expected: "INFO names tier 1 live, tier 2 per-model, tier 3 global; WARNING lists the tiers tried" }
     - { scenario: "E3 (FR-02): openai_compatible live query with the HTTP call stubbed (urlopen patched): 200 with max_context_length 262144; 200 without the field; field 0, '262144', true; 401; timeout; non-JSON", expected: "262144; None for every other case; the request URL is '<base>/models/<quoted>', carries the bearer key only when non-empty; no key in any log record (caplog) or exception" }
     - { scenario: "E4 (FR-02): kind omlx and anthropic", expected: "omlx calls query_omlx_context_window as before; anthropic unchanged" }
@@ -116,7 +116,7 @@ testing:
   validation:
     - "Baseline before any edit: python3 -m pytest tests/engine tests/webui tests/core -q; python3 ai/engine/src/linter.py dev and python3 ai/engine/src/protocol_checker.py dev; record counts."
     - "After the change: the same commands; no new failures; E1 to E8 pass; both checkers 0 errors."
-    - "Mutations (not committed), full offline suite, each in its own worktree: (Q1) configuration before live restored in resolve_context_window: E1 fails. (Q2) global before per-model: E1 fails. (Q3) the bearer header sent with an empty key: E3 fails. (Q4) max_context_length taken without the positive-int check: E3 fails. (Q5) the GUI live value ignored for kind openai_compatible: E5 or E6 fails. (Q6) the merge removed: E7 fails. (Q7) a merge across a tool message: E7 fails. Record results."
+    - "Mutations (not committed), full offline suite, each in its own worktree: (Q1) configuration before live restored in resolve_context_window: E1 fails. (Q2) global before per-model: E1 fails. (Q3) the bearer header sent with an empty key: E3 fails. (Q4) max_context_length taken without the positive-int check: E3 fails. (Q5) the GUI live value ignored for kind openai_compatible: E5 or E6 fails. (Q6) the merge removed: E7 fails. (Q7) a merge across a tool message: E7 fails. (Q8) tier 4 returns None again: E1 fails. Record results."
 
 deliverable:
   format_requirements:
@@ -144,7 +144,9 @@ deliverable:
         `model_context_length` is not used; `openai_compatible`:
         `max_context_length` of the Models API); tier 2 the per-model entry
         `context.model_context_windows`; tier 3 the global
-        `context.context_window`; tier 4 unknown (no budget tracking).'
+        `context.context_window`; tier 4 the conservative default of
+        32,768 tokens (operator decision 2026-12-16), so budget tracking
+        is always on.'
     (c) §4.3 table: replace '| Context window | Configuration tiers 1 and 3. |'
         with '| Context window | No live value; configuration tiers 2 and 3 (§4.2). |'.
     (d) Version History: insert above the 1.34 row the row
@@ -180,14 +182,14 @@ deliverable:
         Contents links, Version History, copyright line). Sections: 1.0
         Summary; 2.0 Files changed (with every changed existing assertion,
         its file, line and reason); 3.0 Test results (baseline and final
-        counts, E1 to E8, Q1 to Q7); 4.0 Governance checks; 5.0
+        counts, E1 to E8, Q1 to Q8); 4.0 Governance checks; 5.0
         Deviations; 6.0 Observations, including what the operator should
         check live in solax-modbus; 7.0 Session branch, starting commit and
         all commit hashes. Version History row 1.0. Complete in one commit:
         no placeholders.
 
 success_criteria:
-  - "FR-01 to FR-06 met; E1 to E8 pass; Q1 to Q7 each fail their test"
+  - "FR-01 to FR-06 met; E1 to E8 pass; Q1 to Q8 each fail their test"
   - "Full suite: no failures beyond the baseline; existing assertions unchanged except as constraints permit; both checkers 0 errors on dev/"
   - "No key in any log, error text or response"
   - "git diff against main touches only the files in deliverable.files and the prompt move"
