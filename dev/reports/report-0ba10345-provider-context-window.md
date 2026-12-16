@@ -2,9 +2,9 @@
 
 Created: 2026 December 16
 
-**Prompt:** `prompt-0ba10345` (iteration 1)
+**Prompt:** `prompt-0ba10345` (iteration 1, with the constraint addition of 2026-12-16)
 **Change:** `change-0ba10345`; issue `issue-0ba10345`
-**Outcome:** stopped under the prompt's stop condition (§5.0). FR-01 to FR-04 are implemented and FR-06 (designs) is applied. FR-05 (documentation), tests E1 to E7, mutations Q1 to Q8 and the prompt move were not done.
+**Outcome:** complete. FR-01 to FR-06 and FR-07 (designs) are met, E1 to E8 pass, Q1 to Q8 each fail their tests, and the prompt is closed.
 
 ---
 
@@ -23,12 +23,13 @@ Created: 2026 December 16
 
 ## 1.0 Summary
 
-- The design edits (a) to (g) are applied exactly, in a separate first commit (prompt FR-06).
-- FR-02: `OpenAICompatProvider.live_context_window` for kind `openai_compatible` calls the new module-level `query_models_api_context_window(base_url, key, model, redact)`. The helper sends `GET <base_url>/models/<quoted model>` with a 10 s timeout and a bearer key only when the key is non-empty. It returns `max_context_length` only when that is a positive int (bool excluded); on any failure it logs a redacted WARNING and returns `None`. Kind `omlx` is unchanged. `DEFAULT_CONTEXT_WINDOW = 32768` is added to `ai/core/src/providers.py`.
-- FR-01: `resolve_context_window` uses the order live value, per-model entry, global `context_window`, then `DEFAULT_CONTEXT_WINDOW`, logging a WARNING that lists the tiers tried. The function never returns `None` now. The tier 1 INFO line names `oMLX admin query` for the legacy path and kind `omlx`, and `provider Models API` otherwise. The kind is passed through an optional keyword `kind` or taken from the provider of a bound `live_query`.
-- FR-03: `context.context_window_source(config, model, kind, live)` follows the FR-01 order with the sources `oMLX`, `provider`, `ai/config.yaml` and `default`, and `DEFAULT_WINDOW` is now the shared constant. `ChatService.window_query` is `(model, provider_name)`. Its default builds the provider through `Providers.provider` and calls `live_context_window`; any exception gives `None`. `window()` and `model_info()` run the query in a worker thread.
-- FR-04: `context.build` merges adjacent role `user` messages after the decision prefixes and `_paired`, and before the size reduction. The merged entry keeps its first event, and `last_user` is computed on the merged history.
-- The work stopped because two existing assertions, which the prompt does not permit to change, contradict FR-04 (§5.0).
+- **Designs:** edits (a) to (g) are applied exactly, in a separate first commit (prompt FR-06).
+- **FR-02:** `OpenAICompatProvider.live_context_window` for kind `openai_compatible` calls the new module-level `query_models_api_context_window(base_url, key, model, redact)`. The helper sends `GET <base_url>/models/<model>` with the model quoted (`safe=''`) and a 10 s timeout, and adds the bearer key only when it is non-empty. It returns `max_context_length` only when that is a positive int (bool excluded); on any failure it logs a redacted WARNING and returns `None`. Kind `omlx` is unchanged. `DEFAULT_CONTEXT_WINDOW = 32768` is added to `ai/core/src/providers.py`.
+- **FR-01:** `resolve_context_window` uses the order live value, per-model entry, global `context_window`, then `DEFAULT_CONTEXT_WINDOW`, logging a WARNING that lists the tiers tried. The function never returns `None` now. The tier 1 INFO line names `oMLX admin query` for the legacy path and kind `omlx`, and `provider Models API` otherwise. The kind is passed through an optional keyword `kind` or taken from the provider of a bound `live_query`.
+- **FR-03:** `context.context_window_source(config, model, kind, live)` follows the FR-01 order with the sources `oMLX`, `provider`, `ai/config.yaml` and `default`. `context.context_window(config, model, kind, live)` returns the window only, and `DEFAULT_WINDOW` is the shared constant. `ChatService.window_query` is `(model, provider_name)`. Its default builds the provider through `Providers.provider` and calls `live_context_window`; any exception gives `None`. `window()` and `model_info()` run the query in a worker thread.
+- **FR-04:** `context.build` merges adjacent role `user` messages after the decision prefixes and `_paired`, and before the size reduction. The merged entry keeps the event of its first message, so its summary line is that event's line. `last_user` is computed on the merged history.
+- **FR-05 (documentation):** seven documents now state the new order (§2.0).
+- **Stop and resumption:** the first run stopped on two assertions that contradicted FR-04. The planner and operator decision of 2026-12-16, recorded as an addition to the prompt's constraints, resolved it (§5.0).
 
 [Return to Table of Contents](#table-of-contents)
 
@@ -41,15 +42,26 @@ Created: 2026 December 16
 | `dev/design/design-14e05e35-engine-generalisation.md` | design_text (a) to (d); v1.35 |
 | `dev/design/design-7d400678-web-gui.md` | design_text (e) to (g); v1.14 |
 | `ai/core/src/providers.py` | FR-02; `DEFAULT_CONTEXT_WINDOW`; `_positive_int`; `query_models_api_context_window`; module docstring |
-| `ai/engine/src/orchestrator.py` | FR-01; `kind` keyword; import of `DEFAULT_CONTEXT_WINDOW`; caller comment; module docstring |
+| `ai/engine/src/orchestrator.py` | FR-01; optional `kind` keyword; import of `DEFAULT_CONTEXT_WINDOW`; caller comment; module docstring |
 | `ai/webui/src/chat/context.py` | FR-03 (`context_window`, `context_window_source`, `_positive`); FR-04 (`_merged`, used in `build`); module docstring |
 | `ai/webui/src/chat/runner.py` | FR-03 (`_live_window`, `_live`, `window`, `model_info`); module docstring |
-| `tests/engine/test_providers.py` | existing assertions, below |
+| `tests/engine/test_providers.py` | E1 to E4 added; existing assertions, below |
 | `tests/engine/test_runtime_hygiene.py` | existing assertions, below |
-| `tests/webui/test_webui_chat_services.py` | existing assertions, below |
+| `tests/webui/test_webui_chat_services.py` | E5 and E7 added; existing assertions, below |
+| `tests/webui/test_webui_chat_settings.py` | E6 added; existing assertion, below |
+| `tests/webui/test_webui_chat_actions.py` | existing assertion, below |
+| `tests/webui/test_webui_documents_proposals.py` | existing assertion, below |
+| `ai/engine/config.template.yaml` | FR-05: provider example comment, API model note, context block comments |
+| `ai/engine/README.md` | FR-05: §6.0 config example comments and resolver sentence; v2.16 |
+| `ai/engine/doc/guide-engine-operations.md` | FR-05: §3.0 context comments and the per-role window sentence; §6.5; v1.37 |
+| `docs/guide-getting-started.md` | FR-05: §5.1 comment; v1.16 |
+| `docs/guide-orchestration.md` | FR-05: §1.0 `context` row; v1.9 |
+| `ai/profiles/mistral_api.md` | FR-05: §6.0 prerequisite (live `max_context_length`; entry as fallback); v1.6 |
+| `ai/profiles/mlx_devstral_magistral_heterogeneous.md` | FR-05: §7.0 context-window sentence (set in oMLX; entry as fallback); v1.7 |
+| `dev/prompt/prompt-0ba10345-provider-context-window.md` | constraint addition (decision of 2026-12-16), then moved to `dev/prompt/closed/` |
 | `dev/reports/report-0ba10345-provider-context-window.md` | this report |
 
-Existing assertions changed (line numbers before the change). All are permitted by the prompt's constraints:
+Existing assertions changed (line numbers before the change):
 
 | File:line | Test | Change and reason |
 |---|---|---|
@@ -64,6 +76,9 @@ Existing assertions changed (line numbers before the change). All are permitted 
 | `tests/engine/test_runtime_hygiene.py:145` | `test_t4_null_model_context_windows_is_empty` | `is None` becomes 32768. |
 | `tests/engine/test_runtime_hygiene.py:166` | `test_t6_valid_model_context_windows_entry_passes` | Live before per-model: the call now uses `live_query=None`, so the entry (tier 2) is checked. |
 | `tests/webui/test_webui_chat_services.py:245-248` | `test_t7_window_sources` | New `live` callable form. Live before configuration, and a live value is accepted for `openai_compatible` (FR-03). |
+| `tests/webui/test_webui_chat_actions.py:335` | `test_t7_build_after_delete_in_tool_round` | q1 and q2 are adjacent after the deletion and are merged (FR-04): `"q1\n\nq2"`. Permitted by the decision of 2026-12-16. |
+| `tests/webui/test_webui_documents_proposals.py:338` | `test_t5_decision_lines` | The two operator messages are merged (FR-04): `"one\n\nProposal p-00000006 rejected: Bad."`. A line is added checking that the decision line appears once. Permitted by the decision of 2026-12-16. |
+| `tests/webui/test_webui_chat_settings.py:455` | `test_t5_key_source_order_and_legacy_roles` | New form `context.context_window({}, "m", "omlx", lambda: 4096)`. Permitted by the decision of 2026-12-16. |
 
 No `window_source` assertion of `tests/webui/test_webui_chat_settings.py` needed a change. The `svc.window_query = lambda m, u: ...` helpers are unchanged.
 
@@ -76,18 +91,34 @@ No `window_source` assertion of `tests/webui/test_webui_chat_settings.py` needed
 | Run | Command | Result |
 |---|---|---|
 | Baseline (`67e4d23`) | `python3 -m pytest tests/engine tests/webui tests/core -q` | 1307 passed, 4 skipped |
-| At stop (`01933f4`) | same | 2 failed, 1305 passed, 4 skipped |
+| First stop (`01933f4`) | same | 2 failed (the FR-04 conflict, §5.0), 1305 passed, 4 skipped |
+| Final (`ef55b24` plus this commit) | same | 1341 passed, 4 skipped |
 
-Failures at the stop, both caused by FR-04 (§5.0):
+| Test | Location | Result |
+|---|---|---|
+| E1 tier order | `test_providers.py::test_e1_tier_order` (13 cases), `test_e1_legacy_query_is_tier_1` | pass |
+| E2 log lines | `test_providers.py::test_e2_log_lines` | pass |
+| E3 Models API query | `test_providers.py::test_e3_models_api_window` (7 cases), `test_e3_failures_are_redacted` (401, timeout), `test_e3_no_bearer_without_key` | pass |
+| E4 omlx and anthropic | `test_providers.py::test_e4_omlx_and_anthropic_unchanged` | pass |
+| E5 GUI order and sources | `test_webui_chat_services.py::test_e5_window_source_order` (omlx, openai_compatible) | pass |
+| E6 model route | `test_webui_chat_settings.py::test_e6_*` (live 131072 `provider`; `window_query` raising; no live value) | pass |
+| E7 request merge | `test_webui_chat_services.py::test_e7_*` (merge, tool and placeholder separation, merged last message and summary line) | pass |
+| E8 full suite | as above | pass: no failure, 34 new tests |
 
-- `tests/webui/test_webui_chat_actions.py::test_t7_build_after_delete_in_tool_round`
-- `tests/webui/test_webui_documents_proposals.py::test_t5_decision_lines`
+Mutations (not committed). Each was run on the full offline suite in its own worktree at `ef55b24`:
 
-| Test | Status |
-|---|---|
-| E1 to E7 | Not written (stopped) |
-| E8 | Not met: 2 failures beyond the baseline |
-| Q1 to Q8 | Not run (stopped) |
+| Mutation | Result | Target tests failing |
+|---|---|---|
+| Q1 configuration before live | killed (9 failed) | E1, E2, D1, D3, `test_context_window_per_role` |
+| Q2 global before per-model | killed (3 failed) | E1 `[None-40960-8192-40960]`, E2, D3 |
+| Q3 bearer header with an empty key | killed (1 failed) | E3 `test_e3_no_bearer_without_key` |
+| Q4 `max_context_length` without the positive-int check | killed (3 failed) | E3 cases `0`, `"262144"`, `true` |
+| Q5 GUI live value ignored for `openai_compatible` | killed (3 failed) | E5 `[openai_compatible-provider]`, E6, `test_t7_window_sources` |
+| Q6 merge removed | killed (4 failed) | E7 (two tests), `test_t7_build_after_delete_in_tool_round`, `test_t5_decision_lines` |
+| Q7 merge across a tool message | killed (4 failed) | E7 `test_e7_tool_message_prevents_merge` and three existing placeholder tests |
+| Q8 tier 4 returns `None` | killed (9 failed) | E1 (three cases), D4, `test_context_window_per_role`, `test_t4_*` |
+
+The first Q6 run was invalid: the mutation edit left a parenthesis unclosed, so collection failed. It was corrected and rerun; the result above is from the rerun.
 
 [Return to Table of Contents](#table-of-contents)
 
@@ -95,7 +126,7 @@ Failures at the stop, both caused by FR-04 (§5.0):
 
 ## 4.0 Governance checks
 
-| Check | Baseline | At stop |
+| Check | Baseline | Final |
 |---|---|---|
 | `python3 ai/engine/src/linter.py dev` | 0 errors, 4 warnings | 0 errors, 4 warnings (the same pre-existing warnings: schema_type of three designs, one anchor in design-eb782f83) |
 | `python3 ai/engine/src/protocol_checker.py dev` | 0 errors, 0 warnings | 0 errors, 0 warnings |
@@ -106,12 +137,8 @@ Failures at the stop, both caused by FR-04 (§5.0):
 
 ## 5.0 Deviations
 
-- **Stop (conflict with existing tests).** FR-04 merges adjacent user messages in the request. Two existing assertions expect such messages to stay separate, and the prompt's constraints do not permit changing either of them:
-  - `tests/webui/test_webui_chat_actions.py:335` (`test_t7_build_after_delete_in_tool_round`). After q1's reply group is deleted, q1 and q2 are adjacent. The assertion expects `["B", "q1", "q2", "a2", "q3", "a3"]`; the request now holds `"q1\n\nq2"`. The test is about tool-call pairing after deletion; its message list is incidental to that intent.
-  - `tests/webui/test_webui_documents_proposals.py:338` (`test_t5_decision_lines`). The sequence user `one`, a rejected decision, then user `Proposal p-00000006 rejected: Bad.` has no reply between the two operator messages. The assertion expects `["one", "Proposal p-00000006 rejected: Bad."]`; the request now holds one merged message. The test is about not repeating a decision line.
-  
-  Under the prompt's stop condition, the work ended here. FR-05 (documentation), E1 to E7, Q1 to Q8, the prompt move to `dev/prompt/closed/` and the final run were not done.
-- **`context.context_window` compatibility form.** `tests/webui/test_webui_chat_settings.py:455` (`test_t5_key_source_order_and_legacy_roles`) calls `context.context_window(config, model, kind, base_url, query)` with five arguments. That line is outside the permitted assertions. So that it passes unchanged, `context_window` takes an optional fifth argument, `query`: when `query` is given, the fourth argument is a base_url and the live value is `query(model, base_url)`. `context_window_source` has only the prompt's signature, `(config, model, kind, live)`.
+- **Stop on an FR-04 test conflict (resolved).** The first run stopped because two existing assertions expected adjacent operator messages to stay separate: `tests/webui/test_webui_chat_actions.py:335` and `tests/webui/test_webui_documents_proposals.py:338`. Neither was among the permitted changes. The planner and operator decision of 2026-12-16 permitted changing them, together with `tests/webui/test_webui_chat_settings.py:455`, and removing the optional fifth argument `query` of `context.context_window`. The decision is recorded as an addition to the prompt's constraints (`0e1b6b2`). The work then resumed and is complete. The temporary compatibility argument was removed in `d248122`.
+- **`ai/engine/config.template.yaml` has no Version History table.** The rule "one Version History row per document" cannot apply to it without changing its layout, which the prompt forbids. The change id `change-0ba10345` is named in the edited comments instead.
 - **Optional `kind` keyword in `resolve_context_window`.** It is added, as the prompt allows ("pass the kind from the caller or derive it from the bound provider"). When it is omitted, the kind is taken from `live_query.__self__.kind`. A plain callable without a kind is logged as `provider Models API`.
 
 [Return to Table of Contents](#table-of-contents)
@@ -120,16 +147,18 @@ Failures at the stop, both caused by FR-04 (§5.0):
 
 ## 6.0 Observations
 
-- To resume, the planner decides whether `test_webui_chat_actions.py:335` and `test_webui_documents_proposals.py:338` may change. Both expected values would become the merged message (`"q1\n\nq2"`; `"one\n\nProposal p-00000006 rejected: Bad."`), or the test inputs would gain a reply between the two operator messages.
-- Remaining work for a next iteration: FR-05 documentation (seven files); tests E1 to E7; mutations Q1 to Q8; final suite and checkers; prompt move.
 - In `main_async`, the branch `context window (<role>): unknown — budget tracking disabled` is still in the code but is no longer reached, because `resolve_context_window` never returns `None`. The same holds for the `context_window is None` note in `write_context_budget` (set `context.context_window`).
-- The tier 1 check now refuses a live value that is not a positive int (`0`, negatives, `True`, strings). Before this change, tier 3 accepted any non-`None` value. `query_omlx_context_window` itself is unchanged and still returns `int(ctx)` for any non-null setting.
-- `query_models_api_context_window` redacts the key it was given and then applies the provider's `redact()`. The key itself is read from `client.api_key`, the same value `_omlx_key` reads in the GUI.
-- The GUI's 60 s window cache is unchanged. A provider's live value is cached per `(provider, model)` like the configured value.
-- Operator live check after propagation to solax-modbus, as the prompt's notes describe:
-  - Engine start lines show tier 1 for the Devstral 8Bit roles (262,144).
-  - The Model tab shows `oMLX` for Devstral 8Bit. For Devstral 6Bit it shows the configured value or `default` until `max_context_window` is set in oMLX. For mistral-medium-3.5 it shows `provider` with the model card's window; check that the Models API does not return its documented default of 32,768.
+- The tier 1 check refuses a live value that is not a positive int (`0`, negatives, `True`, strings, floats). Before this change, tier 3 accepted any non-`None` value. `query_omlx_context_window` itself is unchanged and still returns `int(ctx)` for any non-null setting.
+- `query_models_api_context_window` replaces the key it was given and then applies the provider's `redact()`. The key is read from `client.api_key`, the value the GUI's `_omlx_key` also reads.
+- In the GUI, the 60 s window cache is unchanged. A provider's live value is cached per `(provider, model)` like a configured value.
+- `guide-engine-operations.md` §6.5 previously said Devstral reports `max_context_window: 393216`. The planner's facts in the prompt place 393,216 in `model_context_length`, so the sentence now names that field as unvalidated and unused.
+- Q7 also killed three existing placeholder tests (change-6f872f37). Their placeholder tool results separate operator messages in the same way as stored results do.
+- For the operator, a live check in solax-modbus after propagation:
+  - Engine start lines show tier 1 (`live oMLX admin query`) with 262,144 for the Devstral 8Bit roles.
+  - The Model tab shows `oMLX` for Devstral 8Bit. For Devstral 6Bit it shows the configured value or `default` until `max_context_window` is set in oMLX.
+  - For mistral-medium-3.5 the Model tab shows `provider` with the model card's window. Check that the Models API does not return its documented default of 32,768.
   - A session with two operator messages in a row continues on oMLX.
+  - Set `context.context_window` to null there, per the change's deployment notes. A non-null global no longer overrides a live value.
 
 [Return to Table of Contents](#table-of-contents)
 
@@ -147,7 +176,12 @@ Failures at the stop, both caused by FR-04 (§5.0):
 | `0238bb5` | fix(engine): provider value first in the context-window chain |
 | `e9b3a1e` | fix(webui): window from the provider first; merge adjacent operator messages |
 | `01933f4` | test(engine,webui): tier-order assertions for change-0ba10345 |
-| (this commit) | docs(dev): report-0ba10345 (stopped on a test conflict) |
+| `8dbdcbf` | docs(dev): report-0ba10345 (stopped on a test conflict) |
+| `0e1b6b2` | docs(dev): prompt-0ba10345 constraint addition (FR-04 test conflict) |
+| `d248122` | fix(webui): remove the compatibility argument of context.context_window |
+| `40891a5` | test(engine,webui): E1 to E7 for change-0ba10345; FR-04 merged-message assertions |
+| `ef55b24` | docs: context-window order with the provider's live value first |
+| (this commit) | docs(dev): report-0ba10345 v1.1; close prompt-0ba10345 |
 
 [Return to Table of Contents](#table-of-contents)
 
@@ -158,6 +192,7 @@ Failures at the stop, both caused by FR-04 (§5.0):
 | Version | Date | Description |
 |---|---|---|
 | 1.0 | 2026-12-16 | Initial report: stopped under the prompt's stop condition at the FR-04 test conflict |
+| 1.1 | 2026-12-16 | Resumed after the planner and operator decision of 2026-12-16: three further assertions (§2.0), FR-05 documentation, E1 to E8, Q1 to Q8, final suite and checks; §5.0 resolved; prompt closed |
 
 ---
 
