@@ -10,9 +10,11 @@ A request is assembled, without a model call (NFR-06), as:
    missing entries and document paths from services/items;
 3. the session's messages.
 
-Size: tokens are estimated as characters / 4. The window is
-context.model_context_windows[<model>] from ai/config.yaml, else the live
-oMLX query for an omlx provider, else DEFAULT_WINDOW. When the estimate
+Size: tokens are estimated as characters / 4. The window is the provider's
+live value (oMLX settings.max_context_window, the Models API's
+max_context_length), else context.model_context_windows[<model>], else
+context.context_window from ai/config.yaml, else DEFAULT_WINDOW
+(change-0ba10345, FR-03). When the estimate
 exceeds LIMIT of the window, the oldest messages are replaced, oldest first,
 by one line each ('<role> <time>: <first sentence>') in one system message;
 the last user message and everything after it are never replaced. An
@@ -63,6 +65,13 @@ EVIDENCE_CHARS characters (FR-06); the approve.py commands of the Missing
 lines are replaced by a pointer to Review and approve (FR-07 (a)). A
 supersede event adds no line, and the review request message (origin
 review) is sent as an operator message.
+
+change-0ba10345: the window order is the engine's (FR-03): live value of any
+provider kind, per-model entry, global context.context_window,
+DEFAULT_WINDOW (providers.DEFAULT_CONTEXT_WINDOW). build() merges adjacent
+operator messages of the request into one, contents joined by a blank line
+(FR-04; chat templates that require alternating roles); the session file is
+unchanged.
 """
 
 from __future__ import annotations
@@ -75,13 +84,13 @@ from typing import Any, Callable
 
 import paths
 import stages
-from providers import query_omlx_context_window
+from providers import DEFAULT_CONTEXT_WINDOW
 from services import items as items_service
 
 from chat import proposals, reviews
 
 CONTEXT_MD_CHARS = 8000
-DEFAULT_WINDOW = 32768
+DEFAULT_WINDOW = DEFAULT_CONTEXT_WINDOW  # change-0ba10345 (FR-03): the shared constant
 LIMIT = 0.8
 SUMMARY_CHARS = 200
 EVIDENCE_CHARS = 8000  # change-81d5b289 (FR-06): per state folder file
@@ -95,29 +104,52 @@ _SENTENCE = re.compile(r"(?<=[.!?])\s")
 
 # --- window ---
 
-def context_window(config: dict, model: str, kind: str | None, base_url: str | None,
-                   query: Callable[[str, str], int | None] = query_omlx_context_window) -> int:
-    """The context window of model: configured entry, live oMLX query, else DEFAULT_WINDOW."""
-    return context_window_source(config, model, kind, base_url, query)[0]
+def _positive(value: Any) -> int | None:
+    """value when it is a positive int (bool excluded), else None."""
+    if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+        return value
+    return None
 
 
-def context_window_source(config: dict, model: str, kind: str | None, base_url: str | None,
-                          query: Callable[[str, str], int | None] = query_omlx_context_window
-                          ) -> tuple[int, str]:
+def context_window(config: dict, model: str, kind: str | None,
+                   live: Callable[[], int | None] | str | None = None,
+                   query: Callable[[str, str], int | None] | None = None) -> int:
     """
-    (window, source) of model, source 'ai/config.yaml', 'oMLX' or 'default'
-    (change-b6ea5352, FR-04); context_window returns the window.
+    The context window of model in the context_window_source order
+    (change-0ba10345, FR-03); returns the window only.
+
+    query: compatibility form (config, model, kind, base_url, query) of
+    change-b6ea5352: live is then a base_url and the live value is
+    query(model, base_url) when base_url is set.
     """
-    windows = ((config.get("context") or {}) if isinstance(config.get("context"), dict) else {}
-               ).get("model_context_windows")
+    if query is not None:
+        base_url = live
+        live = (lambda: query(model, base_url)) if base_url else None  # type: ignore[arg-type]
+    return context_window_source(config, model, kind, live)[0]  # type: ignore[arg-type]
+
+
+def context_window_source(config: dict, model: str, kind: str | None,
+                          live: Callable[[], int | None] | None) -> tuple[int, str]:
+    """
+    (window, source) of model (change-b6ea5352, FR-04; order change-0ba10345,
+    FR-03): live() when it returns a positive int, source 'oMLX' for kind
+    omlx and 'provider' otherwise; context.model_context_windows[model],
+    source 'ai/config.yaml'; context.context_window when a positive int,
+    source 'ai/config.yaml'; DEFAULT_WINDOW, source 'default'.
+    """
+    if live is not None:
+        value = _positive(live())
+        if value is not None:
+            return value, "oMLX" if kind == "omlx" else "provider"
+    ctx = config.get("context") if isinstance(config.get("context"), dict) else {}
+    windows = ctx.get("model_context_windows")
     if isinstance(windows, dict):
-        value = windows.get(model)
-        if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+        value = _positive(windows.get(model))
+        if value is not None:
             return value, "ai/config.yaml"
-    if kind == "omlx" and base_url:
-        live = query(model, base_url)
-        if isinstance(live, int) and live > 0:
-            return live, "oMLX"
+    value = _positive(ctx.get("context_window"))
+    if value is not None:
+        return value, "ai/config.yaml"
     return DEFAULT_WINDOW, "default"
 
 
@@ -360,6 +392,25 @@ def _paired(history: list[tuple[dict, dict]]) -> list[tuple[dict, dict]]:
     return out
 
 
+def _merged(history: list[tuple[dict, dict]]) -> list[tuple[dict, dict]]:
+    """
+    history with adjacent role user messages merged into one, contents joined
+    by a blank line (change-0ba10345, FR-04; live check LC3-01). The merged
+    entry keeps the event of its first message, so its summary line is that
+    event's line. A tool, assistant or system message between two user
+    messages prevents the merge. The session file is not changed.
+    """
+    out: list[tuple[dict, dict]] = []
+    for event, message in history:
+        if (message.get("role") == "user" and out and out[-1][1].get("role") == "user"):
+            first_event, first = out[-1]
+            out[-1] = (first_event, {**first, "content": (first.get("content") or "") + "\n\n"
+                                     + (message.get("content") or "")})
+            continue
+        out.append((event, message))
+    return out
+
+
 def build(system_prompt: str | None, block: str, events: list[dict], window: int,
           tools: list[dict] | None = None) -> dict[str, Any]:
     """
@@ -380,7 +431,7 @@ def build(system_prompt: str | None, block: str, events: list[dict], window: int
             m = {**m, "content": "\n".join(prefixes[i]) + "\n\n" + (m.get("content") or "")}
         return m
 
-    history = _paired([(e, m) for i, e in enumerate(events) if (m := message(i, e)) is not None])
+    history = _merged(_paired([(e, m) for i, e in enumerate(events) if (m := message(i, e)) is not None]))
     last_user = max((i for i, (e, _) in enumerate(history) if e.get("role") == "user"), default=-1)
 
     def assemble(cut: int) -> list[dict]:

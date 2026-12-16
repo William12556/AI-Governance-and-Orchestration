@@ -66,6 +66,11 @@ change-c797fb0f (FR-06): reject() resolves and validates the model and
 profile of the reply it will start (_choice, shared with start) before it
 appends the rejected decision; a model or profile that is not usable gives
 start()'s 400 and appends nothing.
+
+change-0ba10345 (FR-03): window_query is (model, provider_name) -> int | None;
+its default asks the provider instance (Providers.provider) for its
+live_context_window, of any kind. window() and model_info() call it in a
+worker thread; an exception gives no live value.
 """
 
 from __future__ import annotations
@@ -81,7 +86,7 @@ import engine_control
 import paths
 import stages
 from manifest import load_manifest, locate_manifest
-from providers import ConfigError, query_omlx_context_window
+from providers import ConfigError
 from services import approvals as approvals_service
 from services import items as items_service
 from services import writer
@@ -125,7 +130,8 @@ class ChatService:
         self.store = sessions.SessionStore(self.project_root)
         self.providers = binding.Providers(self.project_root)
         self.mcp = tools.MCPTools(self.project_root)
-        self.window_query: Callable[[str, str], int | None] = query_omlx_context_window
+        # change-0ba10345 (FR-03): (model, provider_name) -> live window or None
+        self.window_query: Callable[[str, str], int | None] = self._live_window
         self.running: dict[str, str] = {}      # session id -> reply id
         self._tasks: set[asyncio.Task] = set()
         self._windows: dict[tuple[str, str], tuple[float, int]] = {}
@@ -290,6 +296,27 @@ class ChatService:
             self.providers.invalidate()
         return await self.providers.models()
 
+    def _live_window(self, model: str, provider_name: str) -> int | None:
+        """
+        Default window_query (change-0ba10345, FR-03): the live_context_window
+        of the provider instance built by Providers.provider; None for a
+        ConfigError or any other exception. Blocking: called in a worker thread.
+        """
+        try:
+            provider = self.providers.provider(provider_name, self.providers.config())
+            return provider.live_context_window(model)
+        except Exception:  # ConfigError included: no live value
+            return None
+
+    def _live(self, model: str, provider_name: str) -> Callable[[], int | None]:
+        """Zero-argument live query for context.context_window_source; None on any exception."""
+        def live() -> int | None:
+            try:
+                return self.window_query(model, provider_name)
+            except Exception:
+                return None
+        return live
+
     async def window(self, provider_name: str, model: str) -> int:
         """The context window of a model (context.context_window), cached for WINDOW_TTL seconds."""
         key = (provider_name, model)
@@ -298,8 +325,9 @@ class ChatService:
             return cached[1]
         config = self.providers.config()
         pcfg = binding.providers_config(config).get(provider_name) or {}
+        # change-0ba10345 (FR-03): the live value of any provider kind, off the loop
         value = await asyncio.to_thread(context.context_window, config, model, pcfg.get("kind"),
-                                        pcfg.get("base_url"), self.window_query)
+                                        self._live(model, provider_name))
         self._windows[key] = (time.monotonic(), value)
         return value
 
@@ -491,7 +519,7 @@ class ChatService:
         pcfg = self._provider_config(config, provider_name)
         kind = pcfg.get("kind")
         window, source = await asyncio.to_thread(context.context_window_source, config, model, kind,
-                                                 pcfg.get("base_url"), self.window_query)
+                                                 self._live(model, provider_name))
         use = None
         if entry is not None:
             use = await self.context_use(session_id, binding.model_key(provider_name, model))
