@@ -17,6 +17,10 @@ build_role_bindings() resolves the worker and reviewer roles from the
 change-e534ddb0 (design-7d400678 §8.1): OpenAICompatProvider.stream() yields
 StreamEvent objects for the web GUI's planner chat; complete() is unchanged
 and remains the engine's only call. AnthropicProvider.stream() raises.
+
+change-0ba10345 (FR-01, FR-02): DEFAULT_CONTEXT_WINDOW is the last tier of the
+context-window chain of the engine and the web GUI; kind openai_compatible
+gains a live context window from GET <base_url>/models/<model>.
 """
 
 from __future__ import annotations
@@ -58,6 +62,10 @@ DEFAULT_REQUEST_TIMEOUT_SECONDS = 300.0
 # bound for request_timeout_seconds and loop.mcp_timeout_seconds.
 MAX_TIMEOUT_SECONDS = 86400
 _KEYCHAIN_TIMEOUT = 10  # seconds; a locked Keychain or unanswered dialog blocks
+# change-0ba10345 (FR-01, FR-03; operator decision 2026-12-16): conservative
+# context window, in tokens, when no tier of the chain gives one.
+DEFAULT_CONTEXT_WINDOW = 32768
+_LIVE_QUERY_TIMEOUT = 10  # seconds; live context-window queries (change-0ba10345 FR-02)
 
 _THINK_RE = re.compile(r"<think>.*?</think>", re.DOTALL)
 _COHERE_THINK_RE = re.compile(r"<\|START_THINKING\|>.*?<\|END_THINKING\|>", re.DOTALL)
@@ -161,6 +169,46 @@ def query_omlx_context_window(model_name: str, base_url: str) -> int | None:
         return None
     except Exception as exc:
         log.warning("oMLX admin query failed for '%s': %s", model_name, exc)
+        return None
+
+
+def _positive_int(value: Any) -> int | None:
+    """value when it is a positive int (bool excluded), else None (change-0ba10345 FR-02)."""
+    if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+        return value
+    return None
+
+
+def query_models_api_context_window(base_url: str, key: str, model: str,
+                                    redact: Callable[[str], str] | None = None) -> int | None:
+    """
+    Live context window of an OpenAI-compatible endpoint (change-0ba10345 FR-02).
+
+    GET '<base_url>/models/<model>' (model quoted with safe='') with
+    'Accept: application/json' and, when key is a non-empty string,
+    'Authorization: Bearer <key>'; bounded at 10 s. Returns
+    max_context_length when it is a positive int (bool excluded), else None.
+    Never raises: a failure is logged at WARNING with its text redacted (key
+    replaced, then redact() applied) and gives None.
+    """
+    try:
+        url = f"{base_url.rstrip('/')}/models/{urllib.parse.quote(model, safe='')}"
+        headers = {"Accept": "application/json"}
+        if isinstance(key, str) and key:
+            headers["Authorization"] = f"Bearer {key}"
+        log.debug("querying Models API: %s", url)
+        req = urllib.request.Request(url, headers=headers, method="GET")
+        with urllib.request.urlopen(req, timeout=_LIVE_QUERY_TIMEOUT) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        value = data.get("max_context_length") if isinstance(data, dict) else None
+        return _positive_int(value)
+    except Exception as exc:
+        text = str(exc)
+        if isinstance(key, str) and key:
+            text = text.replace(key, REDACTED)
+        if redact is not None:
+            text = redact(text)
+        log.warning("live context window query failed for %s: %s", model, text)
         return None
 
 
@@ -361,9 +409,21 @@ class OpenAICompatProvider:
             raise ProviderError(f"model '{model}' is not available at {self.base_url}")
 
     def live_context_window(self, model: str) -> int | None:
-        """Tier 3 of context resolution: live query for kind 'omlx' only."""
-        if self.kind == "omlx" and self.base_url:
+        """
+        Tier 1 of the context-window chain (change-0ba10345 FR-01, FR-02).
+
+        Kind 'omlx': settings.max_context_window of the oMLX admin API. Kind
+        'openai_compatible': max_context_length of the Models API, with the
+        client's key as bearer when it is a non-empty string. Never raises.
+        """
+        if not self.base_url:
+            return None
+        if self.kind == "omlx":
             return query_omlx_context_window(model, self.base_url)
+        if self.kind == "openai_compatible":
+            key = getattr(self.client, "api_key", "")
+            return query_models_api_context_window(
+                self.base_url, key if isinstance(key, str) else "", model, redact=self.redact)
         return None
 
 
