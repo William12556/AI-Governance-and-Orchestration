@@ -126,9 +126,9 @@ context:
   # Per-model context windows (tier 2: used when the provider gives no live value)
   model_context_windows:
     "North-Mini-Code-1.0-6bit": 262144
-    "mistralai_Devstral-Small-2-24B-Instruct-2512-MLX-8Bit": 262144   # vendor-validated; overrides unvalidated live 393216 RoPE ceiling
-    "Magistral-Small-2509-MLX-8bit": 40960   # vendor-recommended effective window; overrides 131072 native max (accuracy degrades past 40k)
-    "Magistral-Small-2509-MLX-6bit": 40960   # retained: 6-bit remains a valid reviewer selection
+    "mistralai_Devstral-Small-2-24B-Instruct-2512-MLX-8Bit": 262144   # vendor-validated fallback; oMLX max_context_window applies first (model_context_length 393216 is unvalidated and not used)
+    "Magistral-Small-2509-MLX-8bit": 131072  # fallback; set max_context_window in oMLX (native maximum 131072)
+    "Magistral-Small-2509-MLX-6bit": 131072  # fallback; set max_context_window in oMLX (native maximum 131072); retained: 6-bit remains a valid reviewer selection
 
 # Web GUI, started with ai/webui/start (change-12dc7ae4, design-7d400678 §9.2; planner: change-e534ddb0).
 # webui:
