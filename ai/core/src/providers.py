@@ -21,6 +21,10 @@ and remains the engine's only call. AnthropicProvider.stream() raises.
 change-0ba10345 (FR-01, FR-02): DEFAULT_CONTEXT_WINDOW is the last tier of the
 context-window chain of the engine and the web GUI; kind openai_compatible
 gains a live context window from GET <base_url>/models/<model>.
+
+change-8e6618ed (FR-01, FR-02): the Models API query skips a key with a
+control character, logs failures by exception type and HTTP status only, and
+refuses redirects.
 """
 
 from __future__ import annotations
@@ -36,6 +40,7 @@ import string
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
@@ -179,6 +184,24 @@ def _positive_int(value: Any) -> int | None:
     return None
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """
+    Redirect handler that refuses every redirect (change-8e6618ed FR-02).
+
+    redirect_request returns None, so a 3xx answer raises HTTPError and the
+    bearer key is sent only to the configured base_url.
+    """
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: D401
+        """No redirected request (change-8e6618ed FR-02)."""
+        return None
+
+
+def _has_control_character(key: str) -> bool:
+    """True when key holds a character below U+0020 or U+007F (change-8e6618ed FR-01)."""
+    return any(ord(c) < 0x20 or ord(c) == 0x7f for c in key)
+
+
 def query_models_api_context_window(base_url: str, key: str, model: str,
                                     redact: Callable[[str], str] | None = None) -> int | None:
     """
@@ -188,9 +211,20 @@ def query_models_api_context_window(base_url: str, key: str, model: str,
     'Accept: application/json' and, when key is a non-empty string,
     'Authorization: Bearer <key>'; bounded at 10 s. Returns
     max_context_length when it is a positive int (bool excluded), else None.
-    Never raises: a failure is logged at WARNING with its text redacted (key
-    replaced, then redact() applied) and gives None.
+    Never raises.
+
+    change-8e6618ed FR-01: a key with a control character (below U+0020 or
+    U+007F) skips the query with a fixed WARNING; a failure is logged at
+    WARNING with the exception type name and, for an HTTPError, its status,
+    never the exception text or a header. redact is retained for the
+    interface and is not used in the log path.
+    change-8e6618ed FR-02: the request uses an opener that refuses
+    redirects; a 3xx answer is a failure.
     """
+    if isinstance(key, str) and key and _has_control_character(key):
+        log.warning("live context window query skipped for %s: "
+                    "the key contains a control character", model)
+        return None
     try:
         url = f"{base_url.rstrip('/')}/models/{urllib.parse.quote(model, safe='')}"
         headers = {"Accept": "application/json"}
@@ -198,17 +232,15 @@ def query_models_api_context_window(base_url: str, key: str, model: str,
             headers["Authorization"] = f"Bearer {key}"
         log.debug("querying Models API: %s", url)
         req = urllib.request.Request(url, headers=headers, method="GET")
-        with urllib.request.urlopen(req, timeout=_LIVE_QUERY_TIMEOUT) as resp:
+        opener = urllib.request.build_opener(_NoRedirect)
+        with opener.open(req, timeout=_LIVE_QUERY_TIMEOUT) as resp:
             data = json.loads(resp.read().decode("utf-8"))
         value = data.get("max_context_length") if isinstance(data, dict) else None
         return _positive_int(value)
     except Exception as exc:
-        text = str(exc)
-        if isinstance(key, str) and key:
-            text = text.replace(key, REDACTED)
-        if redact is not None:
-            text = redact(text)
-        log.warning("live context window query failed for %s: %s", model, text)
+        status = f" (HTTP {exc.code})" if isinstance(exc, urllib.error.HTTPError) else ""
+        log.warning("live context window query failed for %s: %s%s",
+                    model, type(exc).__name__, status)
         return None
 
 
