@@ -5,7 +5,7 @@ issue_info:
   id: "issue-c797fb0f"
   title: "Remediation of change-9796bd57: sticky heading covers the details, heading errors out of view, picker error cleared early, git locale, rejection recorded before a failing reply"
   date: "2026-12-12"
-  status: "open"
+  status: "closed"  # change-c797fb0f verified (audit-c797fb0f); live check 2026-12-16
   severity: "medium"
   type: "defect"
   iteration: 1
@@ -87,6 +87,9 @@ version_history:
   - version: "1.0"
     date: "2026-12-12"
     changes: ["Initial issue"]
+  - version: "1.1"
+    date: "2026-12-16"
+    changes: ["Status closed: change-c797fb0f merged (4da1ea0), verified (audit-c797fb0f-verification-2026-12-13) and passed the operator live check (report-7d400678-live-check-increment-3; F-01 accepted at C14). Approver: operator, 2026-12-16"]
 
 metadata:
   copyright: "Copyright (c) 2026 William Watson. MIT License."

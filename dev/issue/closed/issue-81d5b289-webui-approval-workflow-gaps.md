@@ -5,7 +5,7 @@ issue_info:
   id: "issue-81d5b289"
   title: "Web GUI increment 3, change 1: approval workflow gaps (M1, M2, M3)"
   date: "2026-12-11"
-  status: "open"
+  status: "closed"  # change-81d5b289 verified (audit-81d5b289); live check 2026-12-16
   severity: "medium"
   type: "defect"
   iteration: 1
@@ -137,6 +137,9 @@ version_history:
   - version: "1.0"
     date: "2026-12-11"
     changes: ["Initial issue"]
+  - version: "1.1"
+    date: "2026-12-16"
+    changes: ["Status closed: change-81d5b289 implemented and merged (a4a7dc0), verified (audit-81d5b289-verification-2026-12-11) and passed the operator live check (report-7d400678-live-check-increment-3). Approver: operator, 2026-12-16"]
 
 metadata:
   copyright: "Copyright (c) 2026 William Watson. MIT License."

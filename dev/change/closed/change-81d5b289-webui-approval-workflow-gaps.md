@@ -5,7 +5,7 @@ change_info:
   id: "change-81d5b289"
   title: "Web GUI increment 3, change 1: re-approval after a status reset, superseded reviews, engine evidence for the planner, design v1.10"
   date: "2026-12-11"
-  status: "approved"  # operator approval 2026-12-11
+  status: "verified"  # operator approval 2026-12-11; merged a4a7dc0; verified (audit-81d5b289); live check 2026-12-16
   priority: "medium"
   iteration: 1
   coupled_docs:
@@ -220,6 +220,9 @@ version_history:
   - version: "1.0"
     date: "2026-12-11"
     changes: ["Initial change record"]
+  - version: "1.1"
+    date: "2026-12-16"
+    changes: ["Status verified: audit-81d5b289-verification-2026-12-11 (F-01, F-02 to dev/task.md); operator live check passed (report-7d400678-live-check-increment-3, A1 to A8; A3 skipped). Approver: operator, 2026-12-16"]
 
 metadata:
   copyright: "Copyright (c) 2026 William Watson. MIT License."

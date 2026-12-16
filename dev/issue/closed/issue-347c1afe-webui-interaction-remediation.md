@@ -5,7 +5,7 @@ issue_info:
   id: "issue-347c1afe"
   title: "Remediation of change-94f50b11: lost picker change, stale Dashboard redraw, unbounded pointer guard"
   date: "2026-12-12"
-  status: "open"
+  status: "closed"  # change-347c1afe verified (audit-347c1afe); live check 2026-12-16
   severity: "low"
   type: "defect"
   iteration: 1
@@ -78,6 +78,9 @@ version_history:
   - version: "1.0"
     date: "2026-12-12"
     changes: ["Initial issue"]
+  - version: "1.1"
+    date: "2026-12-16"
+    changes: ["Status closed: change-347c1afe merged (071bc0c), verified (audit-347c1afe-verification-2026-12-12; F-01, F-02 taken up by change-9796bd57) and passed the operator live check (report-7d400678-live-check-increment-3). Approver: operator, 2026-12-16"]
 
 metadata:
   copyright: "Copyright (c) 2026 William Watson. MIT License."

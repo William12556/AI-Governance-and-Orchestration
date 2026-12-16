@@ -5,7 +5,7 @@ change_info:
   id: "change-94f50b11"
   title: "Web GUI increment 3, change 2: busy state, stable redraws, live refresh, card focus, model choice kept, design v1.11"
   date: "2026-12-11"
-  status: "approved"  # operator approval 2026-12-11
+  status: "verified"  # operator approval 2026-12-11; merged 93615ed; verified (audit-94f50b11) with remediation change-347c1afe; live check 2026-12-16
   priority: "medium"
   iteration: 1
   coupled_docs:
@@ -177,6 +177,9 @@ version_history:
   - version: "1.0"
     date: "2026-12-11"
     changes: ["Initial change record"]
+  - version: "1.1"
+    date: "2026-12-16"
+    changes: ["Status verified: audit-94f50b11-verification-2026-12-12; its F-01 to F-03 and O-07 remediated by change-347c1afe (audit-347c1afe); operator live check passed (report-7d400678-live-check-increment-3, B1 to B12). Approver: operator, 2026-12-16"]
 
 metadata:
   copyright: "Copyright (c) 2026 William Watson. MIT License."

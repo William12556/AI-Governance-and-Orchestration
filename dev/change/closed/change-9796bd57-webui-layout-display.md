@@ -5,7 +5,7 @@ change_info:
   id: "change-9796bd57"
   title: "Web GUI layout and display: proposal actions in view, git failure message, whole-word slug, scroll and chat bounds, composer residues"
   date: "2026-12-12"
-  status: "approved"  # operator approval 2026-12-12
+  status: "verified"  # operator approval 2026-12-12; merged 6088b71; verified (audit-9796bd57) with remediation change-c797fb0f; live check 2026-12-16
   priority: "low"
   iteration: 1
   coupled_docs:
@@ -178,6 +178,9 @@ version_history:
   - version: "1.0"
     date: "2026-12-12"
     changes: ["Initial change record"]
+  - version: "1.1"
+    date: "2026-12-16"
+    changes: ["Status verified: audit-9796bd57-verification-2026-12-12; its F-01 to F-05 and O-05 remediated by change-c797fb0f (audit-c797fb0f); operator live check passed (report-7d400678-live-check-increment-3, C1 to C14; C12 covered by audit). Approver: operator, 2026-12-16"]
 
 metadata:
   copyright: "Copyright (c) 2026 William Watson. MIT License."

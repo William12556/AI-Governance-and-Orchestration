@@ -5,7 +5,7 @@ issue_info:
   id: "issue-94f50b11"
   title: "Web GUI increment 3, change 2: interaction reliability (M4, L-02 to L-06, L-10, L-11)"
   date: "2026-12-11"
-  status: "open"
+  status: "closed"  # change-94f50b11 and remediation change-347c1afe verified; live check 2026-12-16
   severity: "medium"
   type: "defect"
   iteration: 1
@@ -104,6 +104,9 @@ version_history:
   - version: "1.0"
     date: "2026-12-11"
     changes: ["Initial issue"]
+  - version: "1.1"
+    date: "2026-12-16"
+    changes: ["Status closed: change-94f50b11 merged (93615ed) and verified (audit-94f50b11-verification-2026-12-12), remediated by change-347c1afe (071bc0c, audit-347c1afe-verification-2026-12-12); operator live check passed (report-7d400678-live-check-increment-3). Approver: operator, 2026-12-16"]
 
 metadata:
   copyright: "Copyright (c) 2026 William Watson. MIT License."

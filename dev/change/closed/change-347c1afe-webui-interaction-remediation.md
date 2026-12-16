@@ -5,7 +5,7 @@ change_info:
   id: "change-347c1afe"
   title: "Remediation of change-94f50b11: picker save state, active-screen redraws, bounded pointer guard, wiring tests"
   date: "2026-12-12"
-  status: "approved"  # operator approval 2026-12-12
+  status: "verified"  # operator approval 2026-12-12; merged 071bc0c; verified (audit-347c1afe); live check 2026-12-16
   priority: "low"
   iteration: 1
   coupled_docs:
@@ -120,6 +120,9 @@ version_history:
   - version: "1.0"
     date: "2026-12-12"
     changes: ["Initial change record"]
+  - version: "1.1"
+    date: "2026-12-16"
+    changes: ["Status verified: audit-347c1afe-verification-2026-12-12 (F-01, F-02 and O-05 implemented by change-9796bd57); closes the remediation round of change-94f50b11; operator live check passed (report-7d400678-live-check-increment-3). Approver: operator, 2026-12-16"]
 
 metadata:
   copyright: "Copyright (c) 2026 William Watson. MIT License."

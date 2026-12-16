@@ -5,7 +5,7 @@ issue_info:
   id: "issue-9796bd57"
   title: "Web GUI layout and display: proposal actions, git message, file-name slug, scroll and chat bounds, composer residues"
   date: "2026-12-12"
-  status: "open"
+  status: "closed"  # change-9796bd57 and remediation change-c797fb0f verified; live check 2026-12-16
   severity: "low"
   type: "defect"
   iteration: 1
@@ -99,6 +99,9 @@ version_history:
   - version: "1.0"
     date: "2026-12-12"
     changes: ["Initial issue"]
+  - version: "1.1"
+    date: "2026-12-16"
+    changes: ["Status closed: change-9796bd57 merged (6088b71) and verified (audit-9796bd57-verification-2026-12-12), remediated by change-c797fb0f (4da1ea0, audit-c797fb0f-verification-2026-12-13); operator live check passed (report-7d400678-live-check-increment-3). Approver: operator, 2026-12-16"]
 
 metadata:
   copyright: "Copyright (c) 2026 William Watson. MIT License."

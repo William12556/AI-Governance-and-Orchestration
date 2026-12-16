@@ -5,7 +5,7 @@ change_info:
   id: "change-c797fb0f"
   title: "Remediation of change-9796bd57: heading not sticky in a low details area, heading errors in view, picker error kept, git locale, rejection validated before it is recorded"
   date: "2026-12-12"
-  status: "approved"  # operator approval 2026-12-12
+  status: "verified"  # operator approval 2026-12-12; merged 4da1ea0; verified (audit-c797fb0f); live check 2026-12-16
   priority: "medium"
   iteration: 1
   coupled_docs:
@@ -139,6 +139,9 @@ version_history:
   - version: "1.0"
     date: "2026-12-12"
     changes: ["Initial change record"]
+  - version: "1.1"
+    date: "2026-12-16"
+    changes: ["Status verified: audit-c797fb0f-verification-2026-12-13 (F-01 accepted at the live check; F-02, F-03 to dev/task.md); closes the remediation round of change-9796bd57; operator live check passed (report-7d400678-live-check-increment-3). Approver: operator, 2026-12-16"]
 
 metadata:
   copyright: "Copyright (c) 2026 William Watson. MIT License."
