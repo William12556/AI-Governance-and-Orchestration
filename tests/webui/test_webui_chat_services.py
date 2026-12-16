@@ -553,6 +553,61 @@ def test_e7_merged_message_is_last_user_and_one_summary_line():
     built = context.build(None, "B", events, 1000)
     assert built["summarised"] == 2
     assert built["messages"][-1] == {"role": "user", "content": f"Last A. {long}\n\nLast B."}
+    # change-8e6618ed (FR-03): one summary line per message of the merged entry
     assert built["messages"][1]["content"].splitlines()[1:] == [
         "user 2026-12-16T10:00:00+00:00: Old one.",
+        "user 2026-12-16T10:01:00+00:00: Old two.",
         "assistant 2026-12-16T10:02:00+00:00: Old answer."]
+
+
+# --- change-8e6618ed: remediation of audit-0ba10345 (H4 to H6) ---
+
+def _accepted(pid, n, path):
+    return {"type": "decision", "proposal": pid, "state": "accepted", "path": path,
+            "time": f"2026-12-16T10:0{n}:00+00:00"}
+
+
+def test_h4_merged_entry_one_summary_line_per_message():
+    """H4 (FR-03): A's and B's lines in order, then the answer's; the last operator message stays."""
+    long = "x" * 2000
+    events = [_m("user", "Alpha first. more", 0), _accepted("p-00000001", 1, "a.md"),
+              _m("user", "Beta second. more", 2), _m("assistant", "Ans. " + long, 3),
+              _m("user", "Last. " + long, 4)]
+    built = context.build(None, "B", events, 1000)
+    assert built["summarised"] == 2
+    assert built["messages"][1]["content"].splitlines()[1:] == [
+        "user 2026-12-16T10:00:00+00:00: Alpha first.",
+        "user 2026-12-16T10:02:00+00:00: Beta second.",
+        "assistant 2026-12-16T10:03:00+00:00: Ans."]
+    assert built["messages"][-1] == {"role": "user", "content": "Last. " + long}
+
+
+def test_h4_three_merged_messages_three_summary_lines():
+    """Edge case (FR-03): a merged entry of three operator messages gives three summary lines."""
+    long = "x" * 4000
+    events = [_m("user", "One.", 0), _m("user", "Two.", 1), _m("user", "Three.", 2),
+              _m("assistant", "Ans. " + long, 3), _m("user", "Last.", 4)]
+    built = context.build(None, "B", events, 1000)
+    assert built["messages"][1]["content"].splitlines()[1:] == [
+        "user 2026-12-16T10:00:00+00:00: One.",
+        "user 2026-12-16T10:01:00+00:00: Two.",
+        "user 2026-12-16T10:02:00+00:00: Three.",
+        "assistant 2026-12-16T10:03:00+00:00: Ans."]
+    assert built["messages"][-1] == {"role": "user", "content": "Last."}
+
+
+def test_h5_merged_last_operator_message_not_summarised():
+    """H5 (FR-05, audit M1): the request ends with the merged operator message, not summarised."""
+    long = "y" * 4000
+    events = [_m("user", "Q.", 0), _m("assistant", "A.", 1), _m("user", long, 2), _m("user", "d", 3)]
+    built = context.build(None, "B", events, 1000)
+    assert built["summarised"] == 2
+    assert built["messages"][-1] == {"role": "user", "content": long + "\n\nd"}
+
+
+def test_h6_decision_prefix_of_merged_second_message():
+    """H6 (FR-05, audit M3): 'A', blank line, the decision line, blank line, 'B'."""
+    events = [_m("user", "A", 0), _accepted("p-00000002", 1, "b.md"), _m("user", "B", 2)]
+    messages = context.build(None, "B", events, 100000)["messages"]
+    assert messages[-1] == {"role": "user", "content": "A\n\nProposal p-00000002 accepted: b.md\n\nB"}
+
