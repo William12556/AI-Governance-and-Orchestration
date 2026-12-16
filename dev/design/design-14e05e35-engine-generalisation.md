@@ -151,7 +151,7 @@ class Provider(Protocol):
     def redact(self, text: str) -> str: ...
 ```
 
-The interface is stated as built in `providers.py` (change-541f5c58; audit-caab2052 L-19). `await_ready` polls every `interval` seconds, reports progress through `echo`, returns when the provider is ready, raises `TimeoutError` when the endpoint is not reachable within `timeout`, and raises `ProviderError` when the endpoint answers but the model is not available (for `omlx` an unlisted model is accepted). `live_context_window` is the provider's live query for tier 3 of the context-window chain (§3.0); it returns `None` where the provider has none. `redact` replaces the provider's key in error text (change-5e8aea4f). `Completion` also carries `reasoning_content: str | None`.
+The interface is stated as built in `providers.py` (change-541f5c58; audit-caab2052 L-19). `await_ready` polls every `interval` seconds, reports progress through `echo`, returns when the provider is ready, raises `TimeoutError` when the endpoint is not reachable within `timeout`, and raises `ProviderError` when the endpoint answers but the model is not available (for `omlx` an unlisted model is accepted). `live_context_window` is the provider's live query for tier 1 of the context-window chain (§4.2; change-0ba10345); it returns `None` where the provider has none. `redact` replaces the provider's key in error text (change-5e8aea4f). `Completion` also carries `reasoning_content: str | None`.
 
 The engine's message history stays in the current OpenAI chat format. Each provider converts at its boundary, so the loop does not branch on provider (NFR-03).
 
@@ -161,7 +161,8 @@ The engine's message history stays in the current OpenAI chat format. Each provi
 - Moves the plain-text tool-call fallback (`parser.parse_tool_calls`) out of `run_phase` into the provider.
 - Generates missing tool call IDs with one helper: 9 characters from `[A-Za-z0-9]` (FR-04-09).
 - A response without `choices` raises `ProviderError` inside the existing bounded retry, so it is retried and ends BLOCKED instead of crashing (closes backlog §3.0-5; amended in change-53c6f252).
-- `kind: omlx` keeps the live context-window query and readiness polling (FR-AEL-008, FR-AEL-009). For `openai_compatible`, readiness is a successful `models.list()` containing the model; the context window comes from configuration tiers 1 and 2 (global override, then per-model entry); the live query is tier 3 and applies to kind `omlx` only (change-86c958dd).
+- `kind: omlx` keeps the live context-window query and readiness polling (FR-AEL-008, FR-AEL-009). For `openai_compatible`, readiness is a successful `models.list()` containing the model; its live context window is the `max_context_length` of `GET <base_url>/models/<model>` (change-0ba10345).
+- Context-window chain for every role (change-0ba10345; operator decision 2026-12-16: the provider is authoritative): tier 1 the provider's live value (`omlx`: `settings.max_context_window` of the oMLX admin API, set by the operator in oMLX; oMLX's `model_context_length` is not used; `openai_compatible`: `max_context_length` of the Models API); tier 2 the per-model entry `context.model_context_windows`; tier 3 the global `context.context_window`; tier 4 the conservative default of 32,768 tokens (operator decision 2026-12-16), so budget tracking is always on.
 
 ### 4.3 AnthropicProvider (kind `anthropic`)
 
@@ -173,7 +174,7 @@ The engine's message history stays in the current OpenAI chat format. Each provi
 | Tool results | Consecutive `tool` messages merge into one `user` message of `tool_result` blocks. |
 | Caching | `cache_control: {type: "ephemeral"}` on the last system block and the last tool definition, so the static prefix is cached (FR-04-04). |
 | Readiness | `models.retrieve(model)` succeeds. With an optional `base_url` (an Anthropic-compatible local endpoint such as oMLX), the model list must answer and an unlisted model is accepted (change-43091424). |
-| Context window | Configuration tiers 1 and 3. |
+| Context window | No live value; configuration tiers 2 and 3 (§4.2). |
 
 Worker and reviewer phases keep separate message histories, so tool call IDs never cross providers.
 
@@ -463,6 +464,7 @@ Each step has one change record and one prompt (abbreviated records, as for Phas
 
 | Version | Date | Description |
 |---|---|---|
+| 1.35 | 2026-12-16 | §4.1 to §4.3: provider value first in the context-window chain; live window for `openai_compatible` (change-0ba10345; operator decision 2026-12-16) |
 | 1.34 | 2026-11-18 | §11.0: null `context:` and `execution:` blocks, other non-mappings refused, unconvertible YAML scalars; exclusive temporary files for atomic writes (change-f68d51c2) |
 | 1.33 | 2026-11-14 | Layout conformance with README.md v4.5: Table of Contents formatted as a bulleted list (dev/task.md work item 7a) |
 | 1.32 | 2026-11-14 | §4.1: provider interface as built: `live_context_window`, `await_ready(..., interval, echo) -> None` raising `TimeoutError` or `ProviderError`, `redact`, `Completion.reasoning_content` (change-541f5c58; audit-caab2052 L-19) |
