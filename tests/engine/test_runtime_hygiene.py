@@ -142,7 +142,7 @@ def test_t4_null_model_context_windows_is_empty(engine, project, context):
     _passes(engine, project, config)
     cfg = {"context": context} if context is not None else {}
     assert engine.resolve_context_window("devstral", cfg, live_query=lambda m: 1000) == 1000
-    assert engine.resolve_context_window("devstral", cfg, live_query=None) is None
+    assert engine.resolve_context_window("devstral", cfg, live_query=None) == 32768  # change-0ba10345 (FR-01)
 
 
 @pytest.mark.parametrize("value", [None, 0, -1, True, False, "262144", 1.5, [1]])
@@ -162,8 +162,9 @@ def test_t6_valid_model_context_windows_entry_passes(engine, project):
     context = {"model_context_windows": {"devstral": 262144, "other": 1}}
     config = _write(project, _config(context))
     _passes(engine, project, config)
+    # change-0ba10345 (FR-01): the entry is tier 2, used when no live value exists
     assert engine.resolve_context_window("devstral", {"context": context},
-                                         live_query=lambda m: 1000) == 262144
+                                         live_query=None) == 262144
 
 
 # --- D (audit-caab2052 L-13): MCP tool catalogue ------------------------------------------------

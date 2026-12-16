@@ -242,10 +242,12 @@ def test_t7_context_for_item_session(tmp_path):
 
 def test_t7_window_sources():
     config = {"context": {"model_context_windows": {"m": 4096}}}
-    assert context.context_window(config, "m", "omlx", "u", lambda m, u: 99) == 4096
-    assert context.context_window({}, "m", "omlx", "u", lambda m, u: 8192) == 8192
-    assert context.context_window({}, "m", "openai_compatible", "u", lambda m, u: 8192) == 32768
-    assert context.context_window({}, "m", "omlx", "u", lambda m, u: None) == 32768
+    # change-0ba10345 (FR-03): the live value of any kind first, then configuration, then the default
+    assert context.context_window(config, "m", "omlx", lambda: 99) == 99
+    assert context.context_window(config, "m", "omlx", lambda: None) == 4096
+    assert context.context_window({}, "m", "omlx", lambda: 8192) == 8192
+    assert context.context_window({}, "m", "openai_compatible", lambda: 8192) == 8192
+    assert context.context_window({}, "m", "omlx", lambda: None) == 32768
 
 
 def test_t7_tool_results_replaced_with_their_call():

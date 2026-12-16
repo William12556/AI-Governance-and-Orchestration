@@ -120,7 +120,9 @@ def test_readiness_openai_compatible_requires_listed_model():
 def test_live_context_window_only_for_omlx(monkeypatch):
     monkeypatch.setattr(P, "query_omlx_context_window", lambda m, u: 4096)
     assert P.OpenAICompatProvider(kind="omlx", base_url="u", client=object()).live_context_window("m") == 4096
-    assert P.OpenAICompatProvider(kind="openai_compatible", base_url="u", client=object()).live_context_window("m") is None
+    # change-0ba10345 (FR-02): openai_compatible has a live query (Models API), stubbed here
+    monkeypatch.setattr(P, "query_models_api_context_window", lambda u, k, m, redact=None: 8192)
+    assert P.OpenAICompatProvider(kind="openai_compatible", base_url="u", client=object()).live_context_window("m") == 8192
 
 
 # --- Anthropic conversion -------------------------------------------------------
@@ -292,9 +294,9 @@ def test_context_window_per_role(orch):
     config = {"context": {"model_context_windows": {"devstral": 262144, "magistral": 40960}}}
     assert orch.resolve_context_window("devstral", config, live_query=None) == 262144
     assert orch.resolve_context_window("magistral", config, live_query=None) == 40960
-    # change-86c958dd (operator decision 2026-11-05): the per-model entry is used before the live query
-    assert orch.resolve_context_window("magistral", config, live_query=lambda m: 1000) == 40960
-    assert orch.resolve_context_window("x", {}, live_query=None) is None
+    # change-0ba10345 (FR-01; operator decision 2026-12-16): the live value is used before the per-model entry
+    assert orch.resolve_context_window("magistral", config, live_query=lambda m: 1000) == 1000
+    assert orch.resolve_context_window("x", {}, live_query=None) == 32768
 
 
 # --- change-86c958dd (prompt-86c958dd D1 to D4): context-window tier order ----------------------
@@ -308,33 +310,38 @@ _CW_CONFIG = {"context": {"model_context_windows": {"magistral": 40960}}}
 
 
 def test_d1_per_model_entry_before_live_query(orch, engine_log):
-    assert orch.resolve_context_window("magistral", _CW_CONFIG, live_query=lambda m: 1000) == 40960
-    assert ("INFO", "context window: 40960 (tier 2: config per-model override for 'magistral')") \
+    # change-0ba10345 (FR-01): the per-model entry is tier 2, used when the live query gives nothing
+    assert orch.resolve_context_window("magistral", _CW_CONFIG, live_query=lambda m: None) == 40960
+    assert ("INFO", "context window: 40960 (tier 2: config per-model entry for magistral)") \
         in _lines(engine_log)
 
 
 def test_d2_live_query_without_entry(orch, engine_log):
     assert orch.resolve_context_window("devstral", _CW_CONFIG, live_query=lambda m: 1000) == 1000
-    assert ("INFO", "context window: 1000 (tier 3: live oMLX admin query)") in _lines(engine_log)
+    assert ("INFO", "context window: 1000 (tier 1: live provider Models API)") in _lines(engine_log)
 
 
 def test_d3_global_override_wins(orch, engine_log):
+    # change-0ba10345 (FR-01): live, then per-model, then global
     config = {"context": {"context_window": 8192, "model_context_windows": {"magistral": 40960}}}
-    assert orch.resolve_context_window("magistral", config, live_query=lambda m: 1000) == 8192
+    assert orch.resolve_context_window("magistral", config, live_query=lambda m: 1000) == 1000
+    assert orch.resolve_context_window("magistral", config, live_query=None) == 40960
+    assert orch.resolve_context_window("devstral", config, live_query=None) == 8192
 
 
 def test_d4_unresolved_lists_tiers_2_and_3(orch, engine_log):
-    assert orch.resolve_context_window("devstral", _CW_CONFIG, live_query=lambda m: None) is None
+    # change-0ba10345 (FR-01): tier 4 is the default 32768; tiers 1 to 3 listed in order
+    assert orch.resolve_context_window("devstral", _CW_CONFIG, live_query=lambda m: None) == 32768
     (warning,) = [msg for lvl, msg in _lines(engine_log) if lvl == "WARNING"]
-    assert "tier 2 (per-model override): no entry for 'devstral'" in warning
-    assert "tier 3 (live oMLX query): null or failed" in warning
-    assert warning.index("tier 2") < warning.index("tier 3")
+    assert "tier 2 (per-model entry): no entry for 'devstral'" in warning
+    assert "tier 1 (live provider Models API): null or failed" in warning
+    assert warning.index("tier 1") < warning.index("tier 2")
 
 
 def test_d4_unresolved_without_live_query(orch, engine_log):
-    assert orch.resolve_context_window("devstral", _CW_CONFIG, live_query=None) is None
+    assert orch.resolve_context_window("devstral", _CW_CONFIG, live_query=None) == 32768
     (warning,) = [msg for lvl, msg in _lines(engine_log) if lvl == "WARNING"]
-    assert "tier 3 (live query): not available for this provider" in warning
+    assert "tier 1 (live query): not available for this provider" in warning
 
 
 # --- change-86c958dd (prompt-86c958dd A3; live check P-01): HTTP 404 is not retried -------------
