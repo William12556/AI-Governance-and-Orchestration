@@ -95,6 +95,10 @@
   refusal while the session view had a running reply, before the reload; a
   refusal without a running reply keeps its error until the next action that
   clears the composer error.
+  change-b5ecda1f: FR-08 each option of the model picker carries its full
+  model id as its title (app.css lets the picker take the width of its
+  longest option); FR-06 a state event naming 'config' re-renders an open
+  Model tab of the settings drawer (configChanged).
   Copyright (c) 2026 William Watson. MIT License.
 */
 
@@ -378,6 +382,7 @@ export function initChat(api) {
       for (const m of p.models) {
         const o = el('option', '', m);
         o.value = `${p.name}/${m}`;
+        o.title = m;  // change-b5ecda1f (FR-08): the full model id
         g.append(o);
       }
       if (!p.models.length) {
@@ -423,6 +428,7 @@ export function initChat(api) {
     }
     const o = el('option', 'unavail', `${model} (unavailable: ${reason})`);
     o.value = wanted;
+    o.title = model;  // change-b5ecda1f (FR-08)
     g.prepend(o);
     o.selected = true;
     modelSel.value = wanted;
@@ -1071,6 +1077,7 @@ export function initChat(api) {
         if (!state.pending) loadSession();
       }, STATE_DEBOUNCE);
     }
+    if (areas.includes('config')) settings.configChanged();  // change-b5ecda1f (FR-06)
     // change-22173e83: also a session linked to a work item whose status was not known yet
     if (areas.includes('workspace') && state.view && (state.view.status || state.view.session.uuid) && !state.pending) loadSession();
   });

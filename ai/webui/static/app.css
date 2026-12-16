@@ -4,6 +4,8 @@
    change-9796bd57: FR-01 primary action buttons filled, FR-02 sticky editor
    actions, FR-07 lower bound of the stacked chat region (--chmin).
    change-c797fb0f: FR-01 the details heading is not sticky in a split details area lower than 160px.
+   change-b5ecda1f: FR-08 the chat's model picker takes the width of its longest option within the
+   composer row; FR-06 the Model tab's sections.
    Copyright (c) 2026 William Watson. MIT License. */
 :root{color-scheme:light dark;
  --bg:light-dark(#ffffff,#161618);--fg:light-dark(#1d1d1f,#e8e8ea);--muted:light-dark(#6e6e73,#9a9aa0);
@@ -139,7 +141,7 @@ details.tool{font-family:var(--mono);border-left:2px solid var(--border);padding
 .composer{border-top:1px solid var(--border);padding:8px 12px 10px;display:flex;flex-direction:column;gap:6px;flex:none}
 .composer textarea{font:inherit;color:var(--fg);background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:6px 8px;resize:vertical;min-height:44px}
 .composer textarea:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
-.ctool{display:flex;gap:6px;align-items:center;flex-wrap:wrap}.ctool select{font-size:12.5px;padding:3px 6px;max-width:240px}
+.ctool{display:flex;gap:6px;align-items:center;flex-wrap:wrap}.ctool select{font-size:12.5px;padding:3px 6px;min-width:0;max-width:100%}
 .ring{font-size:11.5px;color:var(--muted);margin-left:auto}
 button.p{background:var(--accent);color:var(--accent-fg);border-color:var(--accent)}
 button.b:disabled{opacity:.5;cursor:default}
@@ -162,6 +164,12 @@ aside.collapsed .chead .csettings{display:none}
 .cdl{display:grid;grid-template-columns:max-content 1fr;gap:4px 12px;margin:0 0 10px}
 .cdl dt{color:var(--muted);font-size:12px}.cdl dd{margin:0;overflow-wrap:anywhere}
 .cdbody table{margin:6px 0 10px}.cdbody td{vertical-align:top}
+/* Model tab sections (change-b5ecda1f, FR-06) */
+.csec{display:flex;flex-direction:column;gap:6px;padding:8px 0 10px;border-top:1px solid var(--border)}
+.csec:first-child{border-top:0;padding-top:0}
+.csec h4{margin:0;font-size:13px}
+.csec .cdl{margin:0}
+.csec select{max-width:100%;min-width:0}
 /* Message actions (change-fba779c0, FR-07) */
 .mact{display:flex;gap:4px;margin-top:6px;flex-wrap:wrap}
 .mact button.b{background:transparent;color:inherit;border-color:transparent;opacity:.75}

@@ -10,9 +10,19 @@
            the sampling fields the session's provider accepts (empty means
            unset), Add, Rename, Delete (confirmed) and Save; Custom Parameters
            stored for the session. Save is enabled only with an unsaved edit.
-  Model    provider, kind, endpoint, key source, model, context window and its
-           source, context use, engine roles; for oMLX the load state with
-           Load or Unload.
+  Model    change-b5ecda1f (FR-06, FR-07): three sections, Planner (this
+           session), Worker (engine) and Reviewer (engine). Planner: the chat
+           picker's model and 'Use as default for new sessions' (POST
+           /api/chat/planner-default). Worker and Reviewer: the role's model
+           from GET /api/chat/roles, a picker of the usable listed models and
+           Save (POST /api/chat/roles), disabled with a note while an engine
+           run is in progress. Each section: provider, kind, endpoint, key
+           source, model, context window and its source, context use, engine
+           roles; for oMLX the load state with Load or Unload; the context
+           window fallback with Save and Clear (POST /api/chat/context-window);
+           the provider's state with the time of its check and Refresh. A
+           state event of area config re-renders an open Model tab
+           (configChanged).
   Chat     the tools offered to the planner and the session's tool round limit.
 
   ctx: {get, post, host, session(), modelKey(), currentProfile(), profiles(),
@@ -22,7 +32,11 @@
   Copyright (c) 2026 William Watson. MIT License.
 */
 
+import { runBusy, afterInteraction } from '/static/busy.js';  // change-b5ecda1f (FR-06)
+
 const CUSTOM = 'Custom Parameters';
+// change-b5ecda1f (FR-06): the Model tab's sections
+const SECTIONS = [['planner', 'Planner (this session)'], ['worker', 'Worker (engine)'], ['reviewer', 'Reviewer (engine)']];
 const FIELDS = {  // sampling inputs: min, max, step (change-b6ea5352, FR-01 ranges)
   temperature: { min: 0, max: 2, step: 0.01 },
   top_p: { min: 0, max: 1, step: 0.01 },
@@ -238,20 +252,118 @@ export function createSettings(ctx) {
     }
   }
 
-  /* ---------- Model tab ---------- */
+  /* ---------- Model tab (change-b5ecda1f, FR-06, FR-07) ---------- */
   function modelTab() {
     const out = el('div');
-    const err = el('div', 'err small');
-    const info = el('dl', 'cdl');
-    const actions = el('div', 'row');
-    out.append(info, actions, err);
-    const key = ctx.modelKey();
-    if (!key) { info.append(el('dd', 'muted', 'No model selected.')); return out; }
     const mine = ++view.seq;
+    const live = () => mine === view.seq && view.tab === 'model' && !drawer.hidden;
+    const hosts = {};
+    for (const [id, title] of SECTIONS) {
+      const sec = el('section', 'csec');
+      sec.dataset.section = id;
+      const content = el('div');
+      content.append(el('div', 'muted small', 'Loading…'));
+      sec.append(el('h4', '', title), content);
+      out.append(sec);
+      hosts[id] = content;
+    }
+    Promise.allSettled([get('/api/chat/roles'), get('/api/chat/models')]).then(([r, m]) => {
+      if (!live()) return;
+      const roles = r.status === 'fulfilled' ? r.value : null;
+      const rolesError = r.status === 'rejected' ? r.reason.message : null;
+      const listing = m.status === 'fulfilled' ? m.value : { providers: [] };
+      const listError = m.status === 'rejected' ? `Models could not be loaded: ${m.reason.message}` : null;
+      plannerSection(hosts.planner, roles, listing, listError, live);
+      for (const role of ['worker', 'reviewer']) roleSection(hosts[role], role, roles, rolesError, listing, listError, live);
+    });
+    return out;
+  }
+
+  /* change-b5ecda1f (FR-06): Planner, the session's model (the chat picker's) */
+  function plannerSection(host, roles, listing, listError, live) {
+    const key = ctx.modelKey();
+    const parts = sectionParts(host);
+    if (!key) { parts.info.append(el('dd', 'muted', 'No model selected.')); return; }
+    const makeDefault = button('Use as default for new sessions', 'b sm', () => runBusy(makeDefault, async () => {
+      const ok = await act(() => post('/api/chat/planner-default', { model: key }), parts.err);
+      if (ok) render();
+    }));
+    makeDefault.disabled = !roles || roles.planner_default === key;
+    parts.top.append(makeDefault);
     const q = `model=${encodeURIComponent(key)}&session=${encodeURIComponent(ctx.sessionId())}`;
+    details(parts, key, `/api/chat/model?${q}`, listing, listError, live);
+  }
+
+  /* change-b5ecda1f (FR-06): Worker and Reviewer, the engine roles of ai/config.yaml */
+  function roleSection(host, role, roles, rolesError, listing, listError, live) {
+    const parts = sectionParts(host);
+    if (!roles) { parts.err.textContent = rolesError || 'Roles could not be loaded.'; return; }
+    const bound = roles.roles[role];
+    const key = bound ? `${bound.provider}/${bound.model}` : null;
+    const pick = modelPicker(listing, key);
+    pick.setAttribute('aria-label', `${role} model`);
+    const save = button('Save', 'b sm p', () => runBusy(save, async () => {
+      const ok = await act(() => post('/api/chat/roles', { role, model: pick.value }), parts.err);
+      if (ok) render();
+    }));
+    const sync = () => { save.disabled = roles.engine_running || !pick.value || pick.value === key; };
+    pick.disabled = roles.engine_running;
+    pick.addEventListener('change', sync);
+    sync();
+    parts.top.append(pick, save);
+    if (roles.engine_running) parts.notes.append(el('div', 'alert notice small', 'An engine run is in progress; roles cannot be changed.'));
+    if (roles.source === 'legacy') parts.notes.append(el('div', 'muted small', 'Saving writes a roles: block to ai/config.yaml.'));
+    if (!key) { parts.info.append(el('dd', 'muted', 'No model bound (ai/config.yaml roles).')); return; }
+    details(parts, key, `/api/chat/model?model=${encodeURIComponent(key)}`, listing, listError, live);
+  }
+
+  function sectionParts(host) {
+    const parts = {
+      top: el('div', 'row'), notes: el('div'), info: el('dl', 'cdl'), actions: el('div', 'row'),
+      window: el('div', 'row'), provider: el('div', 'row'), err: el('div', 'err small'),
+    };
+    host.replaceChildren(parts.top, parts.notes, parts.info, parts.actions, parts.window, parts.provider, parts.err);
+    return parts;
+  }
+
+  /* change-b5ecda1f (FR-06): the usable listed models grouped by provider, as the chat picker */
+  function modelPicker(listing, key) {
+    const pick = el('select');
+    const groups = [];
+    for (const p of listing.providers || []) {
+      const g = el('optgroup');
+      const why = !p.usable ? (p.reason || 'not usable') : p.error;
+      g.label = why ? `${p.name} (${why})` : p.name;
+      g.disabled = !p.usable;
+      for (const m of p.models) {
+        const o = el('option', '', m);
+        o.value = `${p.name}/${m}`;
+        o.title = m;
+        g.append(o);
+      }
+      if (g.children.length) groups.push(g);
+    }
+    pick.replaceChildren(...groups);
+    const usable = [...pick.querySelectorAll('option')].some(o => o.value === key && !o.parentElement.disabled);
+    if (key && !usable) {
+      const o = el('option', 'unavail', `${key} (not listed)`);
+      o.value = key;
+      o.title = key;
+      pick.prepend(o);
+    }
+    if (key) pick.value = key;
+    else pick.selectedIndex = -1;
+    return pick;
+  }
+
+  /* change-b5ecda1f (FR-06): model details, oMLX load controls and the context window fallback */
+  function details(parts, key, url, listing, listError, live) {
+    const { info, actions, err } = parts;
+    const name = key.split('/')[0];
+    providerLine(parts.provider, name, listing, listError, err);
     info.append(el('dd', 'muted small', 'Loading…'));
-    get(`/api/chat/model?${q}`).then(m => { if (mine === view.seq) show(m); })
-      .catch(e => { if (mine === view.seq) { info.replaceChildren(); err.textContent = e.message; } });
+    get(url).then(m => { if (live()) show(m); })
+      .catch(e => { if (live()) { info.replaceChildren(); err.textContent = e.message; } });
 
     function row(term, value) { info.append(el('dt', '', term), el('dd', '', value ?? '—')); }
 
@@ -264,6 +376,7 @@ export function createSettings(ctx) {
       row('Context window', `${Number(m.window).toLocaleString('en')} tokens (${m.window_source})`);
       if (m.context) row('Context use', `${m.context.estimate.toLocaleString('en')} / ${m.context.window.toLocaleString('en')} tokens`);
       row('Engine roles', m.roles.length ? m.roles.join(', ') : 'none (ai/config.yaml roles)');
+      windowField(parts.window, key, m.window_entry, err);
       actions.replaceChildren();
       if (!m.load) return;
       row('Load state', m.load.state);
@@ -296,7 +409,51 @@ export function createSettings(ctx) {
         loadBtns.forEach(b => { b.disabled = false; });
       }
     }
-    return out;
+  }
+
+  /* change-b5ecda1f (FR-05, FR-06): context.model_context_windows[<model>], Save and Clear */
+  function windowField(host, key, entry, err) {
+    const input = el('input');
+    input.type = 'number';
+    input.min = '1';
+    input.step = '1';
+    input.placeholder = 'not set';
+    input.value = entry != null ? String(entry) : '';
+    input.setAttribute('aria-label', 'Context window (fallback)');
+    const save = button('Save', 'b sm', () => runBusy(save, async () => {
+      const ok = await act(() => post('/api/chat/context-window', { model: key, window: Number(input.value) }), err);
+      if (ok) render();
+    }));
+    const clear = button('Clear', 'b sm', () => runBusy(clear, async () => {
+      const ok = await act(() => post('/api/chat/context-window', { model: key, window: null }), err);
+      if (ok) render();
+    }));
+    const sync = () => {
+      const n = Number(input.value);
+      save.disabled = !(input.value.trim() && Number.isInteger(n) && n > 0) || n === entry;
+    };
+    clear.disabled = entry == null;
+    input.addEventListener('input', sync);
+    sync();
+    host.replaceChildren(field('Context window (fallback)', input), save, clear);
+  }
+
+  /* change-b5ecda1f (FR-07): the provider's state from the model list, with Refresh */
+  function providerLine(host, name, listing, listError, err) {
+    const p = (listing.providers || []).find(x => x.name === name);
+    const at = p && p.checked ? `, checked ${p.checked.slice(11, 19)}` : '';
+    let text;
+    if (listError) text = `Provider ${name}: ${listError}`;
+    else if (!p) text = `Provider ${name}: not listed`;
+    else if (!p.usable) text = `Provider ${name}: ${p.reason || 'not usable'}${at}`;
+    else if (p.error) text = `Provider ${name}: ${p.error}${at}`;
+    else text = `Provider ${name}: reachable${at}`;
+    const refresh = button('Refresh', 'b sm', () => runBusy(refresh, async () => {
+      const ok = await act(() => get('/api/chat/models?refresh=1'), err);
+      if (ok) render();
+    }));
+    refresh.title = 'List the models of every provider again';
+    host.replaceChildren(el('span', p && !p.error && p.usable && !listError ? 'small' : 'small err', text), refresh);
   }
 
   /* ---------- Chat tab ---------- */
@@ -376,5 +533,16 @@ export function createSettings(ctx) {
 
   function refresh() { if (!drawer.hidden) render(); }
 
-  return { open, close, refresh, toggle: () => (drawer.hidden ? open() : close()), isOpen: () => !drawer.hidden };
+  /* change-b5ecda1f (FR-06): a state event of area config re-renders an open Model tab, after the
+     interaction and not while a field of the drawer has focus */
+  function configChanged() {
+    if (drawer.hidden || view.tab !== 'model') return;
+    afterInteraction(() => {
+      const active = document.activeElement;
+      if (active && body.contains(active) && /^(INPUT|SELECT|TEXTAREA)$/.test(active.tagName)) return;
+      if (!drawer.hidden && view.tab === 'model') render();
+    });
+  }
+
+  return { open, close, refresh, configChanged, toggle: () => (drawer.hidden ? open() : close()), isOpen: () => !drawer.hidden };
 }

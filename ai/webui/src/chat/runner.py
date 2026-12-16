@@ -71,6 +71,14 @@ change-0ba10345 (FR-03): window_query is (model, provider_name) -> int | None;
 its default asks the provider instance (Providers.provider) for its
 live_context_window, of any kind. window() and model_info() call it in a
 worker thread; an exception gives no live value.
+
+change-b5ecda1f: roles() gives the engine roles, their source, the default
+planner and whether an engine run is in progress (FR-03); set_role() writes
+one engine role, refused while an engine run is in progress (FR-03);
+set_planner_default() writes webui.planner (FR-04); set_context_window()
+writes or removes a context.model_context_windows entry (FR-05). The writes
+go through services/config_writer.py. model_info() adds window_entry, the
+configured fallback of the model (FR-06).
 """
 
 from __future__ import annotations
@@ -86,8 +94,9 @@ import engine_control
 import paths
 import stages
 from manifest import load_manifest, locate_manifest
-from providers import ConfigError
+from providers import ROLES, ConfigError
 from services import approvals as approvals_service
+from services import config_writer  # change-b5ecda1f (FR-03 to FR-05)
 from services import items as items_service
 from services import writer
 
@@ -527,7 +536,110 @@ class ChatService:
         return {"provider": provider_name, "kind": kind, "endpoint": binding.endpoint(pcfg.get("base_url")),
                 "key_source": binding.key_source(config, provider_name), "model": model,
                 "window": window, "window_source": source, "context": use,
+                "window_entry": self._window_entry(config, model),  # change-b5ecda1f (FR-06)
                 "roles": binding.roles_of(config, provider_name, model), "load": load}
+
+    # --- model settings in ai/config.yaml (change-b5ecda1f, FR-03 to FR-05) ---
+
+    @staticmethod
+    def _window_entry(config: dict, model: str) -> int | None:
+        """context.model_context_windows[model] when it is set, else None (change-b5ecda1f, FR-06)."""
+        ctx = config.get("context") if isinstance(config.get("context"), dict) else {}
+        windows = ctx.get("model_context_windows")
+        value = windows.get(model) if isinstance(windows, dict) else None
+        return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+    def engine_running(self) -> bool:
+        """True while an engine run is in progress (change-b5ecda1f, FR-03). Blocking."""
+        return engine_control.engine_state(paths.state_dir(self.project_root)).get("status") == "running"
+
+    def roles(self) -> dict[str, Any]:
+        """
+        GET /api/chat/roles (change-b5ecda1f, FR-03): {roles: {worker, reviewer:
+        {provider, model} | None}, source: 'roles' | 'legacy' | 'none',
+        planner_default: '<provider>/<model>' | None, engine_running}. Blocking.
+        """
+        config = self.providers.config()
+        bound = binding.engine_roles(config)
+        if config.get("roles") is not None:
+            source = "roles"
+        elif isinstance(config.get("omlx"), dict):
+            source = "legacy"
+        else:
+            source = "none"
+        planner, _ = self.providers.planner()
+        return {"roles": {r: ({"provider": bound[r][0], "model": bound[r][1]} if r in bound else None)
+                          for r in ROLES},
+                "source": source,
+                "planner_default": binding.model_key(planner["provider"], planner["model"]) if planner else None,
+                "engine_running": self.engine_running()}
+
+    async def _listed(self, key: Any) -> tuple[str, str]:
+        """(provider, model) of key when it is a usable listed model; 400 otherwise (FR-03, FR-04)."""
+        if not isinstance(key, str) or binding.split_model_key(key) is None:
+            raise RequestError(400, "model: must be '<provider>/<model>'", "model")
+        if binding.find_model(await self.models(), key) is None:
+            raise RequestError(400, f"model '{key}' is not a usable listed model", "model")
+        return binding.split_model_key(key)  # type: ignore[return-value]
+
+    async def _write(self, change: dict, check: Callable[[], None] | None = None,
+                     field: str = "model") -> None:
+        """config_writer.apply in a worker thread; a ConfigWriteError becomes a RequestError."""
+        try:
+            await asyncio.to_thread(config_writer.apply, self.project_root, change, check)
+        except config_writer.ConfigWriteError as e:
+            raise RequestError(e.status, e.message, e.field or field) from None
+
+    def _refuse_running(self) -> None:
+        if self.engine_running():
+            raise RequestError(409, "Role change refused: an engine run is in progress", "role")
+
+    async def set_role(self, role: Any, key: Any) -> dict[str, Any]:
+        """
+        POST /api/chat/roles {role, model} (change-b5ecda1f, FR-03): role in
+        providers.ROLES (400), model a usable listed model (400); 409 while an
+        engine run is in progress (checked again under the writer lock).
+        Returns roles().
+        """
+        if role not in ROLES:
+            raise RequestError(400, f"role: must be one of {', '.join(ROLES)}", "role")
+        provider_name, model = await self._listed(key)
+        await asyncio.to_thread(self._refuse_running)
+        await self._write({"kind": "role", "role": role, "provider": provider_name, "model": model},
+                          self._refuse_running)
+        self.providers.invalidate()
+        self._windows.clear()
+        return await asyncio.to_thread(self.roles)
+
+    async def set_planner_default(self, key: Any) -> dict[str, Any]:
+        """
+        POST /api/chat/planner-default {model} (change-b5ecda1f, FR-04): a
+        usable listed model written as webui.planner; no session changes.
+        Returns roles().
+        """
+        provider_name, model = await self._listed(key)
+        await self._write({"kind": "planner", "provider": provider_name, "model": model})
+        self.providers.invalidate()
+        return await asyncio.to_thread(self.roles)
+
+    async def set_context_window(self, key: Any, window: Any) -> dict[str, Any]:
+        """
+        POST /api/chat/context-window {model, window} (change-b5ecda1f, FR-05):
+        model '<provider>/<model>' of a defined provider (it need not be
+        listed); window a positive integer, or null to remove the entry.
+        Allowed during an engine run. Returns {model, window_entry}.
+        """
+        parts = binding.split_model_key(key) if isinstance(key, str) else None
+        if parts is None:
+            raise RequestError(400, "model: must be '<provider>/<model>'", "model")
+        if window is not None and (isinstance(window, bool) or not isinstance(window, int) or window < 1):
+            raise RequestError(400, "window: must be a positive integer or null", "window")
+        config = await asyncio.to_thread(self.providers.config)
+        self._provider_config(config, parts[0])
+        await self._write({"kind": "window", "model": parts[1], "window": window}, field="window")
+        self._windows.clear()
+        config = await asyncio.to_thread(self.providers.config)
+        return {"model": key, "window_entry": self._window_entry(config, parts[1])}
 
     async def load_model(self, key: Any, action: str) -> dict[str, Any]:
         """

@@ -19,6 +19,8 @@ Routes:
                                 _add_chat_routes, matched before the docs plugin's routes)
     POST /api/reviews           open a review card (change-6e97d1c0; _add_chat_routes)
     POST /api/approvals         approve an open review (change-6e97d1c0; _add_chat_routes)
+    /api/chat/roles, /api/chat/planner-default, /api/chat/context-window
+                                model settings in ai/config.yaml (change-b5ecda1f; _add_chat_routes)
     /api/<id>/...               plugin routes (plugins.py)
 
 Every request passes the security middleware (security.py, design §6.0).
@@ -331,6 +333,15 @@ def _add_chat_routes(app: "web.Application", chat: "ChatService") -> None:
                                                  view}; 422 {error, message} when approve.py fails,
                                                  422 {error, findings} on a linter ERROR (FR-04)
 
+    change-b5ecda1f (design §7.11, §8.1), JSON POSTs under the security middleware:
+
+        GET  /api/chat/roles                     {roles, source, planner_default, engine_running} (FR-03)
+        POST /api/chat/roles                     {role, model} -> roles; 409 while an engine run is in
+                                                 progress (FR-03)
+        POST /api/chat/planner-default           {model} -> roles; writes webui.planner (FR-04)
+        POST /api/chat/context-window            {model, window} -> {model, window_entry}; window null
+                                                 removes the entry (FR-05)
+
     Services run in threads or as tasks, so the poller is not blocked; the
     route handlers read the service from app[CHAT_KEY].
     """
@@ -534,6 +545,32 @@ def _add_chat_routes(app: "web.Application", chat: "ChatService") -> None:
             return web.json_response(await service(request).approve(body))
         return await guarded(go)
 
+    # --- change-b5ecda1f (FR-03 to FR-05) ---
+
+    async def roles(request: web.Request) -> web.Response:
+        async def go():
+            return web.json_response(await asyncio.to_thread(service(request).roles))
+        return await guarded(go)
+
+    async def set_role(request: web.Request) -> web.Response:
+        async def go():
+            body = await json_body(request)
+            return web.json_response(await service(request).set_role(body.get("role"), body.get("model")))
+        return await guarded(go)
+
+    async def planner_default(request: web.Request) -> web.Response:
+        async def go():
+            body = await json_body(request)
+            return web.json_response(await service(request).set_planner_default(body.get("model")))
+        return await guarded(go)
+
+    async def context_window(request: web.Request) -> web.Response:
+        async def go():
+            body = await json_body(request)
+            return web.json_response(await service(request).set_context_window(body.get("model"),
+                                                                               body.get("window")))
+        return await guarded(go)
+
     async def context_use(request: web.Request) -> web.Response:
         async def go():
             session_id = request.query.get("session", "")
@@ -554,6 +591,10 @@ def _add_chat_routes(app: "web.Application", chat: "ChatService") -> None:
     app.router.add_post("/api/chat/model/load", model_action("load"))
     app.router.add_post("/api/chat/model/unload", model_action("unload"))
     app.router.add_get("/api/chat/tools", tool_list)
+    app.router.add_get("/api/chat/roles", roles)  # change-b5ecda1f
+    app.router.add_post("/api/chat/roles", set_role)
+    app.router.add_post("/api/chat/planner-default", planner_default)
+    app.router.add_post("/api/chat/context-window", context_window)
     app.router.add_post("/api/chat/sessions/{id}/delete", delete_event)  # change-fba779c0
     app.router.add_post("/api/chat/sessions/{id}/edit", edit_event)
     app.router.add_post("/api/chat/sessions/{id}/regenerate", regenerate)

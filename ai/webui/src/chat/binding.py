@@ -20,6 +20,11 @@ Keychain through a subprocess), serialised by a threading.Lock; a
 construction that fails with ConfigError is remembered for FAILURE_TTL
 seconds while the provider's configuration is unchanged (change-6f872f37,
 audit-e534ddb0 F-01).
+
+change-b5ecda1f: FR-07 each provider entry of the model list carries
+'checked', the ISO 8601 local time of the list call that produced it;
+parse_config() holds read_config's parsing rules for the configuration
+writer (FR-02).
 """
 
 from __future__ import annotations
@@ -30,6 +35,7 @@ import os
 import threading
 import time
 import urllib.parse
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
 
@@ -61,8 +67,22 @@ def read_config(project_root: str | Path) -> dict:
     if not path.is_file():
         return {}
     try:
-        data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-    except (OSError, UnicodeDecodeError, yaml.YAMLError) as e:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as e:
+        first = (str(e).splitlines() or [type(e).__name__])[0]
+        raise ConfigError(f"ai/config.yaml: cannot be read: {first}") from None
+    return parse_config(text)
+
+
+def parse_config(text: str) -> dict:
+    """
+    The text of ai/config.yaml as a mapping, with read_config's rules
+    (change-b5ecda1f, FR-02: shared with services/config_writer.py).
+    Raises ConfigError naming the file.
+    """
+    try:
+        data = yaml.safe_load(text) or {}
+    except yaml.YAMLError as e:
         first = (str(e).splitlines() or [type(e).__name__])[0]
         raise ConfigError(f"ai/config.yaml: cannot be read: {first}") from None
     if not isinstance(data, dict):
@@ -274,7 +294,7 @@ class Providers:
 
     async def models(self) -> dict[str, Any]:
         """
-        {providers: [{name, kind, usable, reason, error, models}], planner, notice}.
+        {providers: [{name, kind, usable, reason, error, models, checked}], planner, notice}.
 
         Cached for ttl seconds. Errors become text: a configuration error in
         notice, a provider failure in that provider's error.
@@ -314,6 +334,8 @@ class Providers:
                 except Exception as e:  # noqa: BLE001 - unreachable, refused, ...
                     text = f"{type(e).__name__}: {e}"
                     entry["error"] = provider.redact(text) if provider is not None else text
+            # change-b5ecda1f (FR-07): the local time of this provider's check
+            entry["checked"] = datetime.now().astimezone().isoformat(timespec="seconds")
             if binding and binding["provider"] == name and binding["model"] not in entry["models"]:
                 entry["models"].insert(0, binding["model"])
             out.append(entry)
