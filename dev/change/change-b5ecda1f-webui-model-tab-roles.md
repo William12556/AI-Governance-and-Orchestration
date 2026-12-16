@@ -5,7 +5,7 @@ change_info:
   id: "change-b5ecda1f"
   title: "Model tab with Planner, Worker and Reviewer sections; engine roles, default planner and context windows written to ai/config.yaml; provider state line; wider model picker"
   date: "2026-12-16"
-  status: "proposed"
+  status: "approved"  # operator approval 2026-12-16
   priority: "medium"
   iteration: 1
   coupled_docs:
@@ -172,6 +172,9 @@ version_history:
   - version: "1.0"
     date: "2026-12-16"
     changes: ["Initial change record"]
+  - version: "1.1"
+    date: "2026-12-16"
+    changes: ["Status approved (operator, 2026-12-16); implemented after the remediation round of change-0ba10345 (audit-0ba10345 F-01, F-02)"]
 
 metadata:
   copyright: "Copyright (c) 2026 William Watson. MIT License."
