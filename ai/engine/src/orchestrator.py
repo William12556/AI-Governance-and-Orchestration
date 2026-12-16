@@ -19,6 +19,10 @@ Usage:
     python orchestrator.py --mode loop     --task "implement the login module"
     python orchestrator.py --mode reset
 
+change-0ba10345 (FR-01): resolve_context_window takes the provider's live
+value first, then the per-model and global configuration, then
+DEFAULT_CONTEXT_WINDOW.
+
 Terminal output legend (rich TUI):
     ╔ engine loop ╗ panel            startup banner with worker/reviewer/task
     ── loop iteration N/M ──  rule      loop-level cycle counter (N = max_iterations)
@@ -63,7 +67,8 @@ sys.path.insert(0, os.path.dirname(__file__))
 sys.path.insert(1, os.path.normpath(os.path.join(
     os.path.dirname(os.path.abspath(__file__)), "..", "..", "core", "src")))
 from mcp_client import MCPClient
-from providers import (ConfigError, ProviderError, as_provider, build_role_bindings,
+from providers import (DEFAULT_CONTEXT_WINDOW, ConfigError, ProviderError, as_provider,
+                       build_role_bindings,
                        query_omlx_context_window as _query_omlx_context_window,
                        validate_timeout)
 import gates as G
@@ -897,68 +902,80 @@ _LEGACY_LIVE_QUERY = object()
 
 def resolve_context_window(model_name: str, config: dict,
                            live_query: Callable[[str], int | None] | None | object = _LEGACY_LIVE_QUERY,
+                           kind: str | None = None,
                            ) -> int | None:
     """
     Resolve the model context window in tokens using a four-tier chain.
 
-    Tier 1: config['context']['context_window'] if not null (explicit global override)
-    Tier 2: config['context']['model_context_windows'][model_name] if present
-    Tier 3: Live query (oMLX admin endpoint for settings.max_context_window)
-    Tier 4: Return None (context window unknown)
+    change-0ba10345 (FR-01; operator decision 2026-12-16: the provider is
+    authoritative):
 
-    change-86c958dd (operator decision 2026-11-05): the per-model entry is
-    used before the live query.
+    Tier 1: live_query(model_name) when it returns a positive int (bool excluded)
+    Tier 2: config['context']['model_context_windows'][model_name] if present
+    Tier 3: config['context']['context_window'] if not null
+    Tier 4: providers.DEFAULT_CONTEXT_WINDOW (32768), with a WARNING listing
+            the tiers tried
+
+    oMLX's model_context_length is never used. The return type stays
+    int | None for compatibility; the function no longer returns None.
 
     Args:
         model_name: The model id bound to the role being resolved (FR-04-05)
         config: The parsed config.yaml contents
         live_query: The role provider's live_context_window, or None to skip
-            tier 3. Omitted: query the legacy omlx.base_url, as before.
+            tier 1. Omitted: query the legacy omlx.base_url, as before.
+        kind: The provider kind, named in the tier 1 log line. None: taken
+            from the provider a bound live_query belongs to; 'omlx' for the
+            legacy query.
 
     Returns:
-        Context window size in tokens, or None if unresolved at every tier.
+        Context window size in tokens.
     """
     log = logging.getLogger("engine")
-    ctx_cfg = config.get("context", {})
+    ctx_cfg = config.get("context", {}) or {}
     tiers_tried = []
 
-    # Tier 1: Explicit global override
-    override = ctx_cfg.get("context_window")
-    if override is not None:
-        log.info("context window: %d (tier 1: config global override)", override)
-        return int(override)
-    tiers_tried.append("tier 1 (global override): null")
+    # change-0ba10345 (FR-01): Tier 1: the provider's live value
+    if live_query is _LEGACY_LIVE_QUERY:
+        base_url = (config.get("omlx") or {}).get("base_url", "")
+        live_query = (lambda m: _query_omlx_context_window(m, base_url)) if base_url else None
+        kind = "omlx"
+    if kind is None:
+        kind = getattr(getattr(live_query, "__self__", None), "kind", None)
+    source = "oMLX admin query" if kind == "omlx" else "provider Models API"
+    if live_query is not None:
+        live_ctx = live_query(model_name)
+        if isinstance(live_ctx, int) and not isinstance(live_ctx, bool) and live_ctx > 0:
+            log.info("context window: %d (tier 1: live %s)", live_ctx, source)
+            return live_ctx
+        tiers_tried.append(f"tier 1 (live {source}): null or failed")
+    else:
+        tiers_tried.append("tier 1 (live query): not available for this provider")
 
-    # change-86c958dd (operator decision 2026-11-05): per-model entry before the live query
-    # Tier 2: Per-model override from config
+    # Tier 2: Per-model entry from config
     # change-bae631c7 (report-86c958dd §6.0): a null mapping is treated as empty
     model_overrides = ctx_cfg.get("model_context_windows") or {}
     if model_name in model_overrides:
         ctx = model_overrides[model_name]
-        log.info("context window: %d (tier 2: config per-model override for '%s')", ctx, model_name)
+        log.info("context window: %d (tier 2: config per-model entry for %s)", ctx, model_name)
         return int(ctx)
-    tiers_tried.append(f"tier 2 (per-model override): no entry for '{model_name}'")
+    tiers_tried.append(f"tier 2 (per-model entry): no entry for '{model_name}'")
 
-    # Tier 3: Live query (oMLX only)
-    if live_query is _LEGACY_LIVE_QUERY:
-        base_url = (config.get("omlx") or {}).get("base_url", "")
-        live_query = (lambda m: _query_omlx_context_window(m, base_url)) if base_url else None
-    if live_query is not None:
-        live_ctx = live_query(model_name)
-        if live_ctx is not None:
-            log.info("context window: %d (tier 3: live oMLX admin query)", live_ctx)
-            return live_ctx
-        tiers_tried.append("tier 3 (live oMLX query): null or failed")
-    else:
-        tiers_tried.append("tier 3 (live query): not available for this provider")
+    # Tier 3: Global value from config
+    override = ctx_cfg.get("context_window")
+    if override is not None:
+        log.info("context window: %d (tier 3: config global context_window)", override)
+        return int(override)
+    tiers_tried.append("tier 3 (global context_window): null")
 
-    # Tier 4: Unresolved
+    # change-0ba10345 (FR-01; operator decision 2026-12-16): Tier 4: conservative default
     log.warning(
-        "context window: unresolved for '%s' — %s",
+        "context window: unresolved for '%s' — %s; using the default of %d tokens",
         model_name,
         "; ".join(tiers_tried),
+        DEFAULT_CONTEXT_WINDOW,
     )
-    return None
+    return DEFAULT_CONTEXT_WINDOW
 
 
 def estimate_tokens(messages: list[dict], tools: list[dict] | None = None) -> int:
@@ -2983,7 +3000,8 @@ async def main_async(args: argparse.Namespace) -> int:
             _ready.add((b.provider_name, b.model))
 
         # Resolve context window per role using the four-tier chain
-        # (change-86c958dd, operator decision 2026-11-05: global, per-model, live, unresolved)
+        # (change-0ba10345 FR-01, operator decision 2026-12-16: live, per-model,
+        # global, default; the 'unknown' branch below is no longer reached)
         context_windows: dict[str, int | None] = {}
         for b in (worker_b, reviewer_b):
             ctx = resolve_context_window(b.model, config, live_query=b.provider.live_context_window)
