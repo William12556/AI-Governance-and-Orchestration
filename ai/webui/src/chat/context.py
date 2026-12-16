@@ -112,20 +112,12 @@ def _positive(value: Any) -> int | None:
 
 
 def context_window(config: dict, model: str, kind: str | None,
-                   live: Callable[[], int | None] | str | None = None,
-                   query: Callable[[str, str], int | None] | None = None) -> int:
+                   live: Callable[[], int | None] | None) -> int:
     """
     The context window of model in the context_window_source order
     (change-0ba10345, FR-03); returns the window only.
-
-    query: compatibility form (config, model, kind, base_url, query) of
-    change-b6ea5352: live is then a base_url and the live value is
-    query(model, base_url) when base_url is set.
     """
-    if query is not None:
-        base_url = live
-        live = (lambda: query(model, base_url)) if base_url else None  # type: ignore[arg-type]
-    return context_window_source(config, model, kind, live)[0]  # type: ignore[arg-type]
+    return context_window_source(config, model, kind, live)[0]
 
 
 def context_window_source(config: dict, model: str, kind: str | None,
