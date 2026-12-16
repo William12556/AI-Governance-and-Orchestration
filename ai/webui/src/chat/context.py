@@ -72,6 +72,10 @@ DEFAULT_WINDOW (providers.DEFAULT_CONTEXT_WINDOW). build() merges adjacent
 operator messages of the request into one, contents joined by a blank line
 (FR-04; chat templates that require alternating roles); the session file is
 unchanged.
+
+change-8e6618ed (FR-03): a merged entry keeps the events of all its
+messages, first first; when it is summarised, each event gives its own
+summary line, in order.
 """
 
 from __future__ import annotations
@@ -100,6 +104,7 @@ _APPROVE_HINTS = (re.compile(r"review and re-approve \(python ai/engine/src/appr
                   re.compile(r"\(python ai/engine/src/approve\.py [0-9a-f]{8} \S+\)"))
 MISSING_RESULT = "Error: no result was recorded for this tool call (the reply was interrupted)."
 _SENTENCE = re.compile(r"(?<=[.!?])\s")
+MERGED_EVENTS = "_merged_events"  # change-8e6618ed (FR-03): events of a merged history entry
 
 
 # --- window ---
@@ -387,20 +392,29 @@ def _paired(history: list[tuple[dict, dict]]) -> list[tuple[dict, dict]]:
 def _merged(history: list[tuple[dict, dict]]) -> list[tuple[dict, dict]]:
     """
     history with adjacent role user messages merged into one, contents joined
-    by a blank line (change-0ba10345, FR-04; live check LC3-01). The merged
-    entry keeps the event of its first message, so its summary line is that
-    event's line. A tool, assistant or system message between two user
-    messages prevents the merge. The session file is not changed.
+    by a blank line (change-0ba10345, FR-04; live check LC3-01). A tool,
+    assistant or system message between two user messages prevents the
+    merge. The session file is not changed.
+
+    change-8e6618ed (FR-03): the event of a merged entry is a copy of its
+    first message's event with MERGED_EVENTS, the list of the events of all
+    its messages (first first); _entry_events gives that list.
     """
     out: list[tuple[dict, dict]] = []
     for event, message in history:
         if (message.get("role") == "user" and out and out[-1][1].get("role") == "user"):
             first_event, first = out[-1]
-            out[-1] = (first_event, {**first, "content": (first.get("content") or "") + "\n\n"
-                                     + (message.get("content") or "")})
+            merged_event = {**first_event, MERGED_EVENTS: _entry_events(first_event) + [event]}
+            out[-1] = (merged_event, {**first, "content": (first.get("content") or "") + "\n\n"
+                                      + (message.get("content") or "")})
             continue
         out.append((event, message))
     return out
+
+
+def _entry_events(event: dict) -> list[dict]:
+    """The events of a history entry: MERGED_EVENTS of a merged entry, else [event] (change-8e6618ed FR-03)."""
+    return list(event.get(MERGED_EVENTS) or [event])
 
 
 def build(system_prompt: str | None, block: str, events: list[dict], window: int,
@@ -429,7 +443,8 @@ def build(system_prompt: str | None, block: str, events: list[dict], window: int
     def assemble(cut: int) -> list[dict]:
         out = list(head)
         if cut:
-            lines = [summary_line(e) for e, _ in history[:cut]]
+            # change-8e6618ed (FR-03): one line per event of a merged entry
+            lines = [summary_line(x) for e, _ in history[:cut] for x in _entry_events(e)]
             out.append({"role": "system",
                         "content": "Earlier messages of this session, one line each:\n" + "\n".join(lines)})
         out += [m for _, m in history[cut:]]
