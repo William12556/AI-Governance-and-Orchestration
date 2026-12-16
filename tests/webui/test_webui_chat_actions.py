@@ -332,7 +332,8 @@ def test_t7_build_after_delete_in_tool_round(root):
     assert [m["role"] for m in messages] == ["system", "user", "assistant", "user", "assistant", "user", "assistant"]
     events = svc._actionable(sid)
     svc.store.delete(sid, runner.ChatService.reply_group(events, 1))  # the rest of q1's group
-    assert [m.get("content") for m in check()] == ["B", "q1", "q2", "a2", "q3", "a3"]
+    # change-0ba10345 (FR-04; decision 2026-12-16): q1 and q2 are adjacent and merged in the request
+    assert [m.get("content") for m in check()] == ["B", "q1\n\nq2", "a2", "q3", "a3"]
 
 
 # --- T8 (FR-07): front end static checks ---

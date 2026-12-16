@@ -869,3 +869,127 @@ def test_keychain_t22_main_async_writes_key_source_before_engine_start(orch, pro
     assert source and start
     assert source[0] < start[0]
     assert not any(SECRET in line for line in lines)
+
+
+# --- change-0ba10345 (prompt-0ba10345 E1 to E4): provider value first; Models API window ------
+
+@pytest.mark.parametrize("live,entry,glob,expected", [
+    (1000, 40960, 8192, 1000), (1000, None, 8192, 1000), (1000, 40960, None, 1000), (1000, None, None, 1000),
+    (None, 40960, 8192, 40960), (None, None, 8192, 8192), (None, 40960, None, 40960),
+    (None, None, None, 32768),
+    (0, None, 8192, 8192), (-1, 40960, None, 40960), (True, None, None, 32768),
+    ("1000", None, 8192, 8192), (1.5, None, None, 32768),
+])
+def test_e1_tier_order(orch, live, entry, glob, expected):
+    ctx = {}
+    if entry is not None:
+        ctx["model_context_windows"] = {"m": entry}
+    if glob is not None:
+        ctx["context_window"] = glob
+    assert orch.resolve_context_window("m", {"context": ctx}, live_query=lambda m: live) == expected
+    assert P.DEFAULT_CONTEXT_WINDOW == 32768
+
+
+def test_e1_legacy_query_is_tier_1(orch, monkeypatch):
+    monkeypatch.setattr(orch, "_query_omlx_context_window", lambda m, u: 1000)
+    config = {"omlx": {"base_url": "http://x/v1"}, "context": {"context_window": 8192}}
+    assert orch.resolve_context_window("m", config) == 1000
+
+
+def test_e2_log_lines(orch, engine_log, monkeypatch):
+    monkeypatch.setattr(P, "query_omlx_context_window", lambda m, u: 1000)
+    omlx = P.OpenAICompatProvider(kind="omlx", base_url="u", client=object())
+    orch.resolve_context_window("m", {}, live_query=omlx.live_context_window)
+    orch.resolve_context_window("m", {}, live_query=lambda m: 2000, kind="openai_compatible")
+    config = {"context": {"model_context_windows": {"m": 40960}, "context_window": 8192}}
+    orch.resolve_context_window("m", config, live_query=None)
+    orch.resolve_context_window("x", config, live_query=None)
+    orch.resolve_context_window("x", {}, live_query=lambda m: None, kind="omlx")
+    lines = _lines(engine_log)
+    assert ("INFO", "context window: 1000 (tier 1: live oMLX admin query)") in lines
+    assert ("INFO", "context window: 2000 (tier 1: live provider Models API)") in lines
+    assert ("INFO", "context window: 40960 (tier 2: config per-model entry for m)") in lines
+    assert ("INFO", "context window: 8192 (tier 3: config global context_window)") in lines
+    (warning,) = [msg for lvl, msg in lines if lvl == "WARNING"]
+    assert "tier 1 (live oMLX admin query): null or failed" in warning
+    assert "tier 2 (per-model entry): no entry for 'x'" in warning
+    assert "tier 3 (global context_window): null" in warning
+    assert "default of 32768 tokens" in warning
+
+
+class _Resp:
+    def __init__(self, body: bytes):
+        self.body = body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def read(self):
+        return self.body
+
+
+_E3_KEY = "sk-mistral-e3-do-not-leak-7731"
+
+
+def _e3(monkeypatch, outcome, key=_E3_KEY, model="mistral/medium 3.5"):
+    seen = {}
+
+    def urlopen(req, timeout=None):
+        seen.update(url=req.full_url, headers=dict(req.header_items()), timeout=timeout)
+        if isinstance(outcome, Exception):
+            raise outcome
+        return _Resp(outcome)
+
+    monkeypatch.setattr(P.urllib.request, "urlopen", urlopen)
+    prov = P.OpenAICompatProvider(kind="openai_compatible", base_url="https://api.example/v1/",
+                                  client=SimpleNamespace(api_key=key), secret=key)
+    return prov.live_context_window(model), seen
+
+
+@pytest.mark.parametrize("outcome,expected", [
+    (b'{"id": "m", "max_context_length": 262144}', 262144),
+    (b'{"id": "m"}', None),
+    (b'{"max_context_length": 0}', None),
+    (b'{"max_context_length": "262144"}', None),
+    (b'{"max_context_length": true}', None),
+    (b'[1, 2]', None),
+    (b'not json', None),
+])
+def test_e3_models_api_window(monkeypatch, engine_log, outcome, expected):
+    value, seen = _e3(monkeypatch, outcome)
+    assert value == expected
+    assert seen["url"] == "https://api.example/v1/models/mistral%2Fmedium%203.5"
+    assert seen["timeout"] == 10
+    assert seen["headers"]["Authorization"] == f"Bearer {_E3_KEY}"
+    assert seen["headers"]["Accept"] == "application/json"
+    assert all(_E3_KEY not in r.getMessage() for r in engine_log.records)
+
+
+@pytest.mark.parametrize("error", [
+    P.urllib.error.HTTPError("https://api.example/v1/models/m", 401, f"Unauthorized {_E3_KEY}", {}, None),
+    TimeoutError(f"timed out with {_E3_KEY}"),
+])
+def test_e3_failures_are_redacted(monkeypatch, engine_log, error):
+    value, _ = _e3(monkeypatch, error)
+    assert value is None
+    (warning,) = [r.getMessage() for r in engine_log.records if r.levelname == "WARNING"]
+    assert warning.startswith("live context window query failed for mistral/medium 3.5: ")
+    assert _E3_KEY not in warning and P.REDACTED in warning
+
+
+def test_e3_no_bearer_without_key(monkeypatch):
+    value, seen = _e3(monkeypatch, b'{"max_context_length": 131072}', key="")
+    assert value == 131072 and "Authorization" not in seen["headers"]
+
+
+def test_e4_omlx_and_anthropic_unchanged(monkeypatch):
+    calls = []
+    monkeypatch.setattr(P, "query_omlx_context_window", lambda m, u: calls.append((m, u)) or 4096)
+    monkeypatch.setattr(P, "query_models_api_context_window",
+                        lambda *a, **k: pytest.fail("Models API queried for kind omlx"))
+    assert P.OpenAICompatProvider(kind="omlx", base_url="http://x/v1", client=object()).live_context_window("m") == 4096
+    assert calls == [("m", "http://x/v1")]
+    assert P.AnthropicProvider(client=object()).live_context_window("claude-x") is None

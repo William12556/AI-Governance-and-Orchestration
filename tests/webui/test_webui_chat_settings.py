@@ -452,7 +452,7 @@ def test_t5_key_source_order_and_legacy_roles(monkeypatch):
     both = {"omlx": {"base_url": "x", "default_model": "m"}}
     assert binding.roles_of(both, "omlx", "m") == ["worker", "reviewer"]
     assert binding.engine_roles({"roles": "bad"}) == {} and binding.engine_roles({}) == {}
-    assert context.context_window({}, "m", "omlx", "http://x/v1", lambda m, u: 4096) == 4096
+    assert context.context_window({}, "m", "omlx", lambda: 4096) == 4096  # change-0ba10345 (FR-03)
 
 
 # --- T6 (FR-05): load and unload against a stub oMLX admin server ---
@@ -753,3 +753,64 @@ def test_t12_load_off_loop(server, root):
         status, body, largest = with_client(app, go)
     assert status == 200 and body == {"state": "loaded", "error": None}
     assert largest < LAG_LIMIT, f"event loop blocked for {largest:.3f} s"
+
+
+# --- change-0ba10345 (prompt-0ba10345 E6): GET /api/chat/model, live window of any kind ---------
+
+E6_CONFIG = """\
+providers:
+  api: {kind: openai_compatible, base_url: "http://127.0.0.1:9/v1", api_key_env: E6_UNUSED}
+webui:
+  planner: {provider: api, model: m-api}
+context:
+  context_window: 16384
+"""
+
+
+class _LiveStub(StubProvider):
+    def __init__(self, live):
+        super().__init__(models=["m-api"])
+        self.kind = "openai_compatible"
+        self.live = live
+        self.asked: list[str] = []
+
+    def live_context_window(self, model):
+        self.asked.append(model)
+        return self.live
+
+
+def _e6(server, root, provider, window_query=None):
+    (root / "ai" / "config.yaml").write_text(E6_CONFIG)
+    app = server.create_app(root, TOKEN, PORT)
+    svc = app[server.CHAT_KEY]
+    svc.providers.factory = factory_for(provider)
+    if window_query is not None:
+        svc.window_query = window_query
+
+    async def go(client):
+        r = await client.get("/api/chat/model?session=project", headers=headers())
+        return r.status, await r.json()
+
+    return with_client(app, go)
+
+
+def test_e6_provider_window_through_the_provider_instance(server, root):
+    stub = _LiveStub(131072)
+    status, info = _e6(server, root, stub)
+    assert status == 200 and info["kind"] == "openai_compatible" and info["model"] == "m-api"
+    assert (info["window"], info["window_source"]) == (131072, "provider")
+    assert "m-api" in stub.asked
+
+
+def test_e6_window_query_raising_gives_configuration_value(server, root):
+    def boom(model, provider_name):
+        raise RuntimeError("no window")
+
+    status, info = _e6(server, root, _LiveStub(131072), window_query=boom)
+    assert status == 200
+    assert (info["window"], info["window_source"]) == (16384, "ai/config.yaml")
+
+
+def test_e6_provider_without_value_gives_configuration_value(server, root):
+    status, info = _e6(server, root, _LiveStub(None))
+    assert status == 200 and (info["window"], info["window_source"]) == (16384, "ai/config.yaml")

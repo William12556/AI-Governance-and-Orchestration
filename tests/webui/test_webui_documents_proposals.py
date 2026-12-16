@@ -335,7 +335,9 @@ def test_t5_decision_lines():
     rejected = [_user("one", 1), _decision("p-00000006", "rejected", 2, reason="Bad."),
                 _user("Proposal p-00000006 rejected: Bad.", 3)]
     users = [m["content"] for m in context.build(None, "block", rejected, 32768)["messages"] if m["role"] == "user"]
-    assert users == ["one", "Proposal p-00000006 rejected: Bad."]
+    # change-0ba10345 (FR-04; decision 2026-12-16): the two operator messages are merged in the request
+    assert users == ["one\n\nProposal p-00000006 rejected: Bad."]
+    assert sum(u.count("Proposal p-00000006 rejected: Bad.") for u in users) == 1
 
 
 # --- T6 (FR-06): message actions supersede the proposals of removed replies ---

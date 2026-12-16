@@ -499,3 +499,60 @@ def test_6f872f37_t6_placeholder_cut_with_its_call():
         if m["role"] == "tool":
             assert m["tool_call_id"] in called
     assert built["messages"][-1] == {"role": "user", "content": "last"}
+
+
+# --- change-0ba10345 (prompt-0ba10345 E5, E7): window order and request merge -------------------
+
+@pytest.mark.parametrize("kind,live_source", [("omlx", "oMLX"), ("openai_compatible", "provider")])
+def test_e5_window_source_order(kind, live_source):
+    both = {"context": {"model_context_windows": {"m": 40960}, "context_window": 8192}}
+    glob = {"context": {"context_window": 8192}}
+    assert context.context_window_source(both, "m", kind, lambda: 1000) == (1000, live_source)
+    assert context.context_window_source(both, "m", kind, lambda: None) == (40960, "ai/config.yaml")
+    assert context.context_window_source(both, "m", kind, None) == (40960, "ai/config.yaml")
+    assert context.context_window_source(glob, "m", kind, lambda: None) == (8192, "ai/config.yaml")
+    assert context.context_window_source({}, "m", kind, lambda: None) == (32768, "default")
+    for bad in (0, -1, True, "1000"):
+        assert context.context_window_source(glob, "m", kind, lambda b=bad: b) == (8192, "ai/config.yaml")
+    assert context.DEFAULT_WINDOW == 32768
+    assert context.context_window(both, "m", kind, lambda: 1000) == 1000
+
+
+def _m(role, content, n, **kw):
+    return {"type": "message", "role": role, "content": content, "time": f"2026-12-16T10:0{n}:00+00:00", **kw}
+
+
+def test_e7_adjacent_user_messages_merged():
+    events = [_m("user", "first", 0), _m("user", "second", 1), _m("assistant", "answer", 2),
+              _m("user", "third", 3), _m("user", "fourth", 4)]
+    before = json.dumps(events)
+    built = context.build(None, "B", events, 100000)
+    assert built["messages"][1:] == [{"role": "user", "content": "first\n\nsecond"},
+                                     {"role": "assistant", "content": "answer"},
+                                     {"role": "user", "content": "third\n\nfourth"}]
+    assert json.dumps(events) == before  # the session events are unchanged
+    assert built["estimate"] == context.estimate_tokens(built["messages"])
+
+
+def test_e7_tool_message_prevents_merge():
+    events = [_m("user", "q", 0),
+              _m("assistant", "", 1, tool_calls=[{"id": "c1", "name": "work_status", "arguments": {}}]),
+              _m("tool", "status", 2, tool_call_id="c1", name="work_status"),
+              _m("user", "next", 3)]
+    roles = [m["role"] for m in context.build(None, "B", events, 100000)["messages"]]
+    assert roles == ["system", "user", "assistant", "tool", "user"]
+    # an interrupted call: its placeholder result also separates the two operator messages
+    roles = [m["role"] for m in context.build(None, "B", events[:2] + events[3:], 100000)["messages"]]
+    assert roles == ["system", "user", "assistant", "tool", "user"]
+
+
+def test_e7_merged_message_is_last_user_and_one_summary_line():
+    long = "x" * 2000
+    events = [_m("user", "Old one. more", 0), _m("user", "Old two.", 1), _m("assistant", "Old answer. " + long, 2),
+              _m("user", "Last A. " + long, 3), _m("user", "Last B.", 4)]
+    built = context.build(None, "B", events, 1000)
+    assert built["summarised"] == 2
+    assert built["messages"][-1] == {"role": "user", "content": f"Last A. {long}\n\nLast B."}
+    assert built["messages"][1]["content"].splitlines()[1:] == [
+        "user 2026-12-16T10:00:00+00:00: Old one.",
+        "assistant 2026-12-16T10:02:00+00:00: Old answer."]
