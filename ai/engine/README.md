@@ -131,15 +131,15 @@ execution:
   strict_tactical_brief: false   # true + engine profile: fail fast on missing brief
 
 context:
-  context_window: null           # null = per-model entry below, else try the live oMLX query
+  context_window: null           # tier 3: used when no live value or per-model entry exists
   budget_warn_pct: 0.80
   budget_abort_pct: 0.95
-  model_context_windows:         # per-model entries, used before the live oMLX query
+  model_context_windows:         # per-model entries, used when the provider gives no live value
     "<worker-model-name>": 262144
     "<reviewer-model-name>": 131072
 ```
 
-`orchestrator.py` is the sole context-window resolver: an explicit `context.context_window` override, else the per-model `context.model_context_windows` entry, else a live oMLX admin-API query, else unresolved (change-86c958dd). Set an entry for every API model and for any oMLX model whose live value should not be used.
+`orchestrator.py` is the sole context-window resolver: the provider's live value (oMLX `settings.max_context_window`, set in oMLX; the Models API's `max_context_length` for `openai_compatible`), else the per-model `context.model_context_windows` entry, else `context.context_window`, else 32,768 tokens (change-0ba10345). Limit a local model's window in oMLX; set an entry for a model whose provider gives no live value.
 
 [Return to Table of Contents](#table-of-contents)
 
@@ -242,6 +242,7 @@ The tests use stub model and MCP clients; no oMLX endpoint is required.
 | 2.13 | 2026-10-14 | §1.0, §2.0, §4.0: per-role providers (oMLX, Mistral API, Anthropic API) replace the oMLX-only wording; API key sources (change-53c6f252, change-7d953510) |
 | 2.14 | 2026-11-06 | §6.0: context-window order, per-model entry before the live query (change-86c958dd) |
 | 2.15 | 2026-12-03 | §3.0 structure: six shared modules moved to `ai/core/src/` (change-3ea20c48) |
+| 2.16 | 2026-12-16 | §6.0: context-window order, provider's live value first, default 32,768 (change-0ba10345) |
 
 ---
 

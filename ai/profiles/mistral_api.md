@@ -153,7 +153,7 @@ State directory: `ai/state/` (ephemeral, per-task)
 **Prerequisites:**
 - Key available: Keychain item named in `api_key_keychain` (macOS), or `MISTRAL_API_KEY` in the engine process environment (§4.0)
 - `ai/config.yaml` configured with the `providers:` and `roles:` blocks in §4.0
-- `context.model_context_windows` entry for the model (no live context query exists for API models)
+- The context window is read live from the Mistral Models API (`max_context_length`); a `context.model_context_windows` entry for the model is the fallback (change-0ba10345)
 
 **Invocation:**
 
@@ -220,6 +220,7 @@ The API key is not stored in `ai/config.yaml` or any tracked file.
 | 1.3 | 2026-10-14 | §4.0: Keychain search list wording (audit-7d953510 L-02); model id check passes the header on stdin, not in argv (L-07) |
 | 1.4 | 2026-11-03 | Internal links changed from Obsidian anchor syntax to GitHub heading anchors; Table of Contents formatted as a bulleted list |
 | 1.5 | 2026-12-03 | §5.0: provider and parser paths moved to `ai/core/src/` (change-3ea20c48) |
+| 1.6 | 2026-12-16 | §6.0: live context window from the Models API; configuration entry as fallback (change-0ba10345) |
 
 ---
 

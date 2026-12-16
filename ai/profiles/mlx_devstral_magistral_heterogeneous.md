@@ -156,7 +156,7 @@ The worker and reviewer models are resolved from config; no per-run model flags 
 | Reviewer | Magistral Small 2509 | 6bit | ~19.5 GB |
 | Both resident | — | — | ~43 GB |
 
-Context windows (forced via `model_context_windows`): Devstral 262144 (vendor-validated; overrides the unvalidated 393216 live RoPE ceiling); Magistral 131072 (model `config.json`).
+Context windows (set in oMLX as `max_context_window`; the `model_context_windows` entries are the fallback, change-0ba10345): Devstral 262144 (vendor-validated; oMLX's unvalidated 393216 RoPE ceiling, `model_context_length`, is not used); Magistral 131072 (model `config.json`).
 
 [Return to Table of Contents](#table-of-contents)
 
@@ -190,6 +190,7 @@ ai/state/
 | 1.4 | 2026-10-01 | Terminology: Strategic Domain → planner, Tactical Domain → worker and reviewer (change-155cc014) |
 | 1.5 | 2026-10-01 | TOC anchor for §6.0 corrected (audit-14e05e35 L-05, change-82dbf16a); reviewer verdict wording (follow-up F-06) |
 | 1.6 | 2026-12-03 | §5.0: parser path moved to `ai/core/src/` (change-3ea20c48) |
+| 1.7 | 2026-12-16 | §7.0: context windows set in oMLX; configuration entries as fallback (change-0ba10345) |
 
 ---
 

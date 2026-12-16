@@ -115,10 +115,10 @@ execution:
 
 # Context budget
 context:
-  context_window: null    # null = per-model entry below, else try the live oMLX query
+  context_window: null    # tier 3: used when no live value or per-model entry exists
   budget_warn_pct: 0.80   # warn at this fraction of context window
   budget_abort_pct: 0.95  # abort phase at this fraction
-  model_context_windows:  # tier-2 per-model entries (used before the live oMLX query)
+  model_context_windows:  # tier-2 per-model entries (used when the provider gives no live value)
     "<worker-model-id>": 262144
     "<reviewer-model-id>": 131072
 ```
@@ -137,7 +137,7 @@ For audit runs, set `max_iterations` to at least the number of items in `audit-i
 
 **Keys in error text (change-5e8aea4f):** in error text from a model request or the readiness check, a key from `api_key_env` or `api_key_keychain` appears as `API-KEY-REDACTED` in the run log, the console and `BLOCKED.md`, even when an endpoint echoes it back. Literal keys for `omlx` or a local `base_url` are not secrets and are shown unchanged.
 
-**Role-to-model binding (change-53c6f252):** without a `roles:` block, both roles use the `omlx:` block above. With `roles:`, each role names a provider from `providers:` and a model. Provider kinds are `omlx`, `openai_compatible` (for example the Mistral API) and `anthropic`. Remote providers read their key from the variable named in `api_key_env`, set for the engine process only, or on macOS from the Keychain service named in `api_key_keychain`, searched in the user's Keychain search list, normally the login Keychain (change-7d953510). With both, a set variable wins and the Keychain is the fallback. The run log records the source (`key source env:<VAR>` or `key source keychain:<service>`), never the key. A Keychain key never enters the environment, so runs started through engine-mcp `start_engine` need no key variable in the engine-mcp environment. This is not isolation from gate code: tests run by the pytest gate run with your permissions and can read the Keychain item through `/usr/bin/security`, whichever source the engine uses (design-14e05e35 DI-06; audit-7d953510 M-01). Treat a SHIP as unreviewed when the cycle changed test infrastructure. On first use macOS may ask whether `/usr/bin/security` may read the item; answer it from an interactive CLI run first, since an unanswered dialog or a locked Keychain (SSH session: `security unlock-keychain`) stops the run after 10 s. Context windows are resolved per role; API models need an entry under `context.model_context_windows`. `ai/engine/config.template.yaml` holds a commented example. CLI precedence with `roles:`: `--worker-model` / `--reviewer-model`, then `--model`, then `roles.<role>.model`. Without `roles:` (legacy `omlx:` block): `--worker-model` / `--reviewer-model`, then `omlx.worker_model` / `omlx.reviewer_model`, then `--model`, then `omlx.default_model`.
+**Role-to-model binding (change-53c6f252):** without a `roles:` block, both roles use the `omlx:` block above. With `roles:`, each role names a provider from `providers:` and a model. Provider kinds are `omlx`, `openai_compatible` (for example the Mistral API) and `anthropic`. Remote providers read their key from the variable named in `api_key_env`, set for the engine process only, or on macOS from the Keychain service named in `api_key_keychain`, searched in the user's Keychain search list, normally the login Keychain (change-7d953510). With both, a set variable wins and the Keychain is the fallback. The run log records the source (`key source env:<VAR>` or `key source keychain:<service>`), never the key. A Keychain key never enters the environment, so runs started through engine-mcp `start_engine` need no key variable in the engine-mcp environment. This is not isolation from gate code: tests run by the pytest gate run with your permissions and can read the Keychain item through `/usr/bin/security`, whichever source the engine uses (design-14e05e35 DI-06; audit-7d953510 M-01). Treat a SHIP as unreviewed when the cycle changed test infrastructure. On first use macOS may ask whether `/usr/bin/security` may read the item; answer it from an interactive CLI run first, since an unanswered dialog or a locked Keychain (SSH session: `security unlock-keychain`) stops the run after 10 s. Context windows are resolved per role: the provider's live value first (oMLX `settings.max_context_window`; the Models API's `max_context_length` for `openai_compatible`), then `context.model_context_windows`, then `context.context_window`, then 32,768 tokens (change-0ba10345). `ai/engine/config.template.yaml` holds a commented example. CLI precedence with `roles:`: `--worker-model` / `--reviewer-model`, then `--model`, then `roles.<role>.model`. Without `roles:` (legacy `omlx:` block): `--worker-model` / `--reviewer-model`, then `omlx.worker_model` / `omlx.reviewer_model`, then `--model`, then `omlx.default_model`.
 
 [Return to Table of Contents](#table-of-contents)
 
@@ -242,7 +242,7 @@ Remediation: reduce brief size, run `--mode reset`, retry.
 
 ### 6.5 Devstral context window
 
-Devstral Small 2 (2512) reports `max_context_window: 393216` via oMLX, but that figure is an unvalidated RoPE-scaling ceiling; the vendor-validated value is 262144. The orchestrator resolves the window through the four-tier chain (global `context.context_window`, then the per-model `context.model_context_windows` entry, then the live oMLX query; change-86c958dd) — `models_dir` and on-disk `config.json` reading were retired (change-d42e64a9). This project forces 262144 for the Devstral worker and 131072 for the Magistral reviewer via `model_context_windows`. Magistral does not expose a live `max_context_window`, so its override is required. For audit runs with per-iteration bounded context, this window is rarely a practical constraint.
+Devstral Small 2 (2512) reports `model_context_length: 393216` via oMLX, but that figure is an unvalidated RoPE-scaling ceiling and is not used; the vendor-validated value is 262144. The orchestrator resolves the window through the four-tier chain (the live oMLX `settings.max_context_window`, set by the operator in oMLX, then the per-model `context.model_context_windows` entry, then the global `context.context_window`, then 32,768; change-0ba10345) — `models_dir` and on-disk `config.json` reading were retired (change-d42e64a9). Set `max_context_window` in oMLX to 262144 for the Devstral worker and 131072 for the Magistral reviewer; the `model_context_windows` entries are the fallback for a model without an oMLX setting. For audit runs with per-iteration bounded context, this window is rarely a practical constraint.
 
 [Return to Table of Contents](#table-of-contents)
 
@@ -377,6 +377,7 @@ Related refusals (change-82dbf16a): `write refused: … is or contains an engine
 | 1.34 | 2026-11-14 | §2.0: audit archive names; §5.0: tracking by file identity, outward symlink refused, non-regular entries ignored with a warning (change-d4f527e7) |
 | 1.35 | 2026-11-14 | §5.0: a duration-limit exit writes `.timeout` and returns exit code 2; it does not write `.complete` (change-541f5c58) |
 | 1.36 | 2026-11-18 | §3.0: null and non-mapping `context:` and `execution:` blocks; unconvertible YAML values (change-f68d51c2) |
+| 1.37 | 2026-12-16 | §3.0 and §6.5: context-window order, provider's live value first, default 32,768 (change-0ba10345) |
 
 ---
 

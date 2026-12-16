@@ -21,7 +21,7 @@ omlx:
 #
 # providers:
 #   omlx:
-#     kind: omlx                     # OpenAI-compatible + live context query
+#     kind: omlx                     # OpenAI-compatible + live context query (oMLX max_context_window)
 #     base_url: "http://127.0.0.1:8000/v1"
 #     api_key: "local"
 #   mistral:
@@ -44,8 +44,9 @@ omlx:
 #   worker:   { provider: omlx,    model: "mistralai_Devstral-Small-2-24B-Instruct-2512-MLX-8Bit" }
 #   reviewer: { provider: mistral, model: "mistral-medium-2604" }
 #
-# For API models, add the context window under context.model_context_windows
-# (no live query exists for them).
+# kind openai_compatible reads its context window live from the Models API
+# (max_context_length); a context.model_context_windows entry is the fallback
+# (change-0ba10345).
 
 # Gate overrides (change-e58fd295, design-14e05e35 §6.0). Command gates are
 # declared in ai/governance/<model>/manifest.yaml; override them here per project.
@@ -113,14 +114,16 @@ execution:
   strict_tactical_brief: false
 
 # Context budget
-# context_window: null uses the model_context_windows per-model entry first; with
-# no entry for the model it tries a live query to the oMLX admin API.
-# Set explicitly to override all tiers (e.g. when model is remote and admin API unavailable).
+# Context window order (change-0ba10345): the provider's live value (oMLX
+# settings.max_context_window, set in oMLX; the Models API's max_context_length),
+# else the model_context_windows per-model entry, else context_window, else 32768.
+# Limit a local model's window in oMLX (max_context_window); a configured value
+# does not override a live one.
 context:
-  context_window: null      # tokens; null = per-model entry, else try live oMLX query
+  context_window: null      # tokens; tier 3, used when no live value or per-model entry exists
   budget_warn_pct: 0.80     # print warning at this fraction of context window
   budget_abort_pct: 0.95    # abort phase at this fraction
-  # Per-model context window overrides (tier 2: used first, before the live oMLX query)
+  # Per-model context windows (tier 2: used when the provider gives no live value)
   model_context_windows:
     "North-Mini-Code-1.0-6bit": 262144
     "mistralai_Devstral-Small-2-24B-Instruct-2512-MLX-8Bit": 262144   # vendor-validated; overrides unvalidated live 393216 RoPE ceiling
