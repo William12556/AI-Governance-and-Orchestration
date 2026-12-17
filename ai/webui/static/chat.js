@@ -102,6 +102,18 @@
   change-fede76db (FR-01; LC4-01, O-LC5-1): an open Model tab is also redrawn
   (configChanged, under its rules) when a state event names area engine and
   when a chat.message event of the open session arrives, after its reload.
+  change-d94195f2 (operator request R-07, FR-05): the conversation bar has a
+  header action area after the title and status. For the open session it
+  offers Archive when the session is not archived and not the Project
+  session, and Restore and Delete permanently when it is archived; Archive
+  and Delete permanently ask first (window.confirm) and then open the
+  Project session; Restore reloads the session. No action is shown while a
+  reply runs; actions run through runBusy, a refusal shows '<Action>:
+  <message>' in the composer error. The Sessions pane header has an
+  'Archived' toggle (aria-pressed) that lists the archived sessions
+  (archived=1) instead of the others; the search applies to the list shown.
+  loadList draws only the response of its latest request, so an earlier
+  request of the other list cannot replace the list shown.
   Copyright (c) 2026 William Watson. MIT License.
 */
 
@@ -239,6 +251,8 @@ export function initChat(api) {
     unavailable: null,  // change-94f50b11 (FR-07 (b)): {key, reason} of an unusable session model
     saving: false,      // change-347c1afe (FR-01): false, or the model key being saved
     modelError: null,   // change-9796bd57 (FR-10): session id of a shown 'Model: ' error of the picker
+    archived: false,    // change-d94195f2 (FR-05): the Sessions pane lists the archived sessions
+    listSeq: 0,         // change-d94195f2 (FR-05): only the latest list request is drawn
   };
 
   /* --- skeleton --- */
@@ -249,14 +263,23 @@ export function initChat(api) {
   search.setAttribute('aria-label', 'Search sessions');
   const sessPane = el('div', 'cses');
   const sessHead = el('div', 'row between');
-  sessHead.append(el('strong', '', 'Sessions'), button('New session', 'b sm', newSession));
+  // change-d94195f2 (FR-05): the Archived toggle lists the archived sessions instead of the others
+  const archivedToggle = button('Archived', 'b sm', () => {
+    state.archived = !state.archived;
+    archivedToggle.setAttribute('aria-pressed', String(state.archived));
+    loadList();
+  });
+  archivedToggle.setAttribute('aria-pressed', 'false');
+  archivedToggle.title = 'List the archived sessions';
+  sessHead.append(el('strong', '', 'Sessions'), button('New session', 'b sm', newSession), archivedToggle);
   sessPane.append(sessHead, search, list);
 
   const listToggle = button('', 'b sm', () => { prefs.listOpen = !prefs.listOpen; savePrefs(prefs); applyList(); });
   const title = el('strong', 'ctitle');
   const status = el('span', 'cstat muted');
+  const headActions = el('span', 'cact');  // change-d94195f2 (FR-05): Archive, Restore, Delete permanently
   const bar = el('div', 'cbar');
-  bar.append(listToggle, title, status);
+  bar.append(listToggle, title, status, headActions);
   const notices = el('div', 'cnotes');
   const msgs = el('div', 'msgs');
   msgs.setAttribute('aria-live', 'polite');
@@ -343,10 +366,18 @@ export function initChat(api) {
   }
 
   async function loadList() {
+    const seq = ++state.listSeq;  // change-d94195f2 (FR-05): an older response does not replace a newer list
     try {
-      const q = state.query ? `?q=${encodeURIComponent(state.query)}` : '';
-      state.sessions = (await get(`/api/chat/sessions${q}`)).sessions;
+      // change-d94195f2 (FR-05): the archived sessions while the Archived toggle is on
+      const params = [];
+      if (state.query) params.push(`q=${encodeURIComponent(state.query)}`);
+      if (state.archived) params.push('archived=1');
+      const q = params.length ? `?${params.join('&')}` : '';
+      const sessions = (await get(`/api/chat/sessions${q}`)).sessions;
+      if (seq !== state.listSeq) return;
+      state.sessions = sessions;
     } catch (err) {
+      if (seq !== state.listSeq) return;
       state.sessions = [];
       list.replaceChildren(el('span', 'err small', `Sessions could not be loaded: ${err.message}`));
       return;
@@ -618,6 +649,48 @@ export function initChat(api) {
       b.disabled = true;
       b.title = `The session's model is unavailable: ${state.unavailable.reason}`;
     }
+    return b;
+  }
+
+  /* change-d94195f2 (FR-05): the header actions of the open session; none while a reply runs */
+  function renderHeadActions(v) {
+    const s = v.session;
+    const buttons = [];
+    if (!v.reply && s.archived) buttons.push(restoreAction(s), removeAction(s));
+    else if (!v.reply && s.id !== 'project') buttons.push(archiveAction(s));
+    headActions.replaceChildren(...buttons);
+  }
+
+  function archiveAction(s) {
+    const b = button('Archive', 'b sm', () => {
+      if (!window.confirm(`Archive the session "${s.title}"? It is hidden from the list and can be restored.`)) return;
+      runBusy(b, () => act('Archive', async () => {
+        await post(`/api/chat/sessions/${encodeURIComponent(s.id)}/archive`, { archived: true });
+        openSession('project');
+      }));
+    });
+    b.title = 'Hide the session from the list';
+    return b;
+  }
+
+  function restoreAction(s) {
+    const b = busyButton('Restore', 'b sm', () => act('Restore', async () => {
+      await post(`/api/chat/sessions/${encodeURIComponent(s.id)}/archive`, { archived: false });
+      await loadSession();
+    }));
+    b.title = 'Show the session in the list again';
+    return b;
+  }
+
+  function removeAction(s) {
+    const b = button('Delete permanently', 'b sm', () => {
+      if (!window.confirm(`Delete the session "${s.title}" permanently? This cannot be undone.`)) return;
+      runBusy(b, () => act('Delete permanently', async () => {
+        await post(`/api/chat/sessions/${encodeURIComponent(s.id)}/remove`, {});
+        openSession('project');
+      }));
+    });
+    b.title = 'Delete the session file';
     return b;
   }
 
@@ -967,6 +1040,7 @@ export function initChat(api) {
       const na = v.status.next_action || {};
       status.textContent = `· stage ${v.status.current_stage || 'complete'} · next: ${na.who ? na.who + ': ' : ''}${na.what || ''}`;
     } else status.textContent = '';
+    renderHeadActions(v);  // change-d94195f2 (FR-05)
     // change-9796bd57 (FR-09): the pickers first, so state.unavailable is current for the actions
     renderPickers();
     renderEvents(v.events, Boolean(v.reply));

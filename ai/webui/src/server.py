@@ -21,6 +21,9 @@ Routes:
     POST /api/approvals         approve an open review (change-6e97d1c0; _add_chat_routes)
     /api/chat/roles, /api/chat/planner-default, /api/chat/context-window
                                 model settings in ai/config.yaml (change-b5ecda1f; _add_chat_routes)
+    POST /api/chat/sessions/{id}/archive, /remove
+                                archive, restore and permanent delete of a session
+                                (change-d94195f2; _add_chat_routes)
     /api/<id>/...               plugin routes (plugins.py)
 
 Every request passes the security middleware (security.py, design §6.0).
@@ -342,6 +345,13 @@ def _add_chat_routes(app: "web.Application", chat: "ChatService") -> None:
         POST /api/chat/context-window            {model, window} -> {model, window_entry}; window null
                                                  removes the entry (FR-05)
 
+    change-d94195f2 (operator request R-07, FR-04), JSON POSTs under the security middleware:
+
+        GET  /api/chat/sessions?archived=1[&q=]  the archived sessions only
+        POST /api/chat/sessions/{id}/archive     {archived: true|false} -> the entry; 400 field
+                                                 archived for another value; 409 refusals (FR-03)
+        POST /api/chat/sessions/{id}/remove      -> {removed: id}; 409 unless archived (FR-03)
+
     Services run in threads or as tasks, so the poller is not blocked; the
     route handlers read the service from app[CHAT_KEY].
     """
@@ -388,7 +398,9 @@ def _add_chat_routes(app: "web.Application", chat: "ChatService") -> None:
 
     async def list_sessions(request: web.Request) -> web.Response:
         async def go():
-            entries = await asyncio.to_thread(service(request).list_sessions, request.query.get("q"))
+            # change-d94195f2 (FR-04): archived=1 lists the archived sessions
+            entries = await asyncio.to_thread(service(request).list_sessions, request.query.get("q"),
+                                              request.query.get("archived") == "1")
             return web.json_response({"sessions": entries})
         return await guarded(go)
 
@@ -465,6 +477,22 @@ def _add_chat_routes(app: "web.Application", chat: "ChatService") -> None:
     async def tool_list(request: web.Request) -> web.Response:
         async def go():
             return web.json_response(await service(request).tool_list(request.query.get("session", "")))
+        return await guarded(go)
+
+    # --- change-d94195f2 (FR-04) ---
+
+    async def archive_session(request: web.Request) -> web.Response:
+        async def go():
+            body = await json_body(request)
+            archived = body.get("archived")
+            if not isinstance(archived, bool):
+                raise RequestError(400, "archived: must be true or false", "archived")
+            return web.json_response(await service(request).archive(request.match_info["id"], archived))
+        return await guarded(go)
+
+    async def remove_session(request: web.Request) -> web.Response:
+        async def go():
+            return web.json_response(await service(request).remove(request.match_info["id"]))
         return await guarded(go)
 
     # --- change-fba779c0 (FR-03 to FR-05) ---
@@ -598,6 +626,8 @@ def _add_chat_routes(app: "web.Application", chat: "ChatService") -> None:
     app.router.add_post("/api/chat/sessions/{id}/delete", delete_event)  # change-fba779c0
     app.router.add_post("/api/chat/sessions/{id}/edit", edit_event)
     app.router.add_post("/api/chat/sessions/{id}/regenerate", regenerate)
+    app.router.add_post("/api/chat/sessions/{id}/archive", archive_session)  # change-d94195f2
+    app.router.add_post("/api/chat/sessions/{id}/remove", remove_session)
     app.router.add_post("/api/proposals/{id}/accept", accept_proposal)  # change-22173e83
     app.router.add_post("/api/proposals/{id}/reject", reject_proposal)
     app.router.add_get("/api/proposals", list_proposals)  # change-b93e1a9b

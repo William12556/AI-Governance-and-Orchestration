@@ -61,6 +61,15 @@ change-b93e1a9b (FR-07): {type: settings, model?, profile?, time} records
 the model and profile of a regenerate that differ from the entry's;
 rebuild_index applies model as it applies profile. (FR-04) only a new
 session is linked to a new work item.
+
+change-d94195f2 (operator request R-07, design §9.1 v1.19):
+
+    {type: settings, archived: true | null, time}
+                 archives (true) or restores (null) a session (FR-01);
+                 list() leaves out archived entries, list(archived=True)
+                 gives only them; the file is kept
+    remove(id)   deletes <id>.jsonl and the index entry of an archived
+                 session (FR-02): the one exception to NFR-05
 """
 
 from __future__ import annotations
@@ -86,8 +95,9 @@ TITLE_CHARS = 60  # change-b6ea5352 (FR-09)
 EVENT_ID_TYPES = ("message", "error")      # change-fba779c0 (FR-01): events that get an id
 HIDDEN_TYPES = ("delete", "settings")      # change-fba779c0 (FR-02): never shown or sent
 # change-fba779c0 (FR-06): recorded by update(); uuid: change-22173e83; model and profile:
-# change-b93e1a9b (FR-07, a regenerate with another model or profile)
-SETTING_KEYS = ("custom", "max_rounds", "uuid", "model", "profile")
+# change-b93e1a9b (FR-07, a regenerate with another model or profile); archived:
+# change-d94195f2 (FR-01, archive and restore)
+SETTING_KEYS = ("custom", "max_rounds", "uuid", "model", "profile", "archived")
 
 
 def new_title() -> str:
@@ -455,9 +465,30 @@ class SessionStore:
                 self._write_index(out)
             return changed
 
-    def list(self, query: str | None = None) -> list[dict]:
-        """Entries sorted by last use, newest first; query filters by title or uuid (case-insensitive)."""
-        entries = list(self.entries())
+    def remove(self, session_id: str) -> str:
+        """
+        Delete the session file and the index entry of an archived session
+        (change-d94195f2, FR-02; the one exception to NFR-05). Raises
+        KeyError for an unknown session and ValueError('not archived') for a
+        session that is not archived. Returns the removed id.
+        """
+        with self._lock:
+            entry = self.get(session_id)
+            if entry is None:
+                raise KeyError(session_id)
+            if entry.get("archived") is not True:
+                raise ValueError("not archived")
+            self.path(session_id).unlink(missing_ok=True)
+            self._write_index([e for e in self.entries() if e["id"] != session_id])
+            return session_id
+
+    def list(self, query: str | None = None, archived: bool = False) -> list[dict]:
+        """
+        Entries sorted by last use, newest first; query filters by title or uuid
+        (case-insensitive). change-d94195f2 (FR-01): archived False leaves out
+        the archived entries, archived True gives only them.
+        """
+        entries = [e for e in self.entries() if (e.get("archived") is True) == bool(archived)]
         q = (query or "").strip().lower()
         if q:
             entries = [e for e in entries
