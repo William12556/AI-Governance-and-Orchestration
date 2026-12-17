@@ -5,7 +5,7 @@ change_info:
   id: "change-16b7d8f8"
   title: "Placeholder assistant message in the chat request between a tool result and a following operator message"
   date: "2026-12-17"
-  status: "approved"  # operator approval 2026-12-17
+  status: "verified"  # operator approval 2026-12-17; merged a8d34d8; verified (audit-16b7d8f8) with remediation change-c618f79d; live check 2026-12-17
   priority: "medium"
   iteration: 1
   coupled_docs:
@@ -111,6 +111,9 @@ version_history:
   - version: "1.1"
     date: "2026-12-17"
     changes: ["Status approved (operator, 2026-12-17)"]
+  - version: "1.2"
+    date: "2026-12-17"
+    changes: ["Status verified: audit-16b7d8f8-verification-2026-12-17; its F-01, F-02 and O-07 remediated by change-c618f79d (audit-c618f79d), which also covers the out_of_scope summarisation case by operator decision; operator live check passed (report-7d400678-live-check-lc4-02). Approver: operator, 2026-12-17"]
 
 metadata:
   copyright: "Copyright (c) 2026 William Watson. MIT License."

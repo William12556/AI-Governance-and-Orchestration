@@ -5,7 +5,7 @@ issue_info:
   id: "issue-c618f79d"
   title: "Remediation of change-16b7d8f8: a summarised request can start the counted messages with an assistant message; two test gaps"
   date: "2026-12-17"
-  status: "open"
+  status: "closed"  # change-c618f79d verified (audit-c618f79d); live check 2026-12-17
   severity: "medium"
   type: "defect"
   iteration: 1
@@ -75,6 +75,9 @@ version_history:
   - version: "1.0"
     date: "2026-12-17"
     changes: ["Initial issue"]
+  - version: "1.1"
+    date: "2026-12-17"
+    changes: ["Status closed: change-c618f79d merged (73e7a17), verified (audit-c618f79d-verification-2026-12-17; F-01 info to dev/task.md) and passed the operator live check (report-7d400678-live-check-lc4-02). Approver: operator, 2026-12-17"]
 
 metadata:
   copyright: "Copyright (c) 2026 William Watson. MIT License."

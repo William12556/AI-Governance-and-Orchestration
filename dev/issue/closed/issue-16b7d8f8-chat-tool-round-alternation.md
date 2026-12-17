@@ -5,7 +5,7 @@ issue_info:
   id: "issue-16b7d8f8"
   title: "Chat request refused by oMLX ('roles must alternate') when an operator message follows a tool round whose reply failed"
   date: "2026-12-17"
-  status: "open"
+  status: "closed"  # change-16b7d8f8 and remediation change-c618f79d verified; live check 2026-12-17
   severity: "medium"
   type: "defect"
   iteration: 1
@@ -81,6 +81,9 @@ version_history:
   - version: "1.0"
     date: "2026-12-17"
     changes: ["Initial issue"]
+  - version: "1.1"
+    date: "2026-12-17"
+    changes: ["Status closed: change-16b7d8f8 merged (a8d34d8) and verified (audit-16b7d8f8-verification-2026-12-17), remediated by change-c618f79d (73e7a17, audit-c618f79d-verification-2026-12-17), which also covers the assistant-first cut excluded in technical_notes (operator decision 2026-12-17); operator live check passed (report-7d400678-live-check-lc4-02). Approver: operator, 2026-12-17"]
 
 metadata:
   copyright: "Copyright (c) 2026 William Watson. MIT License."
