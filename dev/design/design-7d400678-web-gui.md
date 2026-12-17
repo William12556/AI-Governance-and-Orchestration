@@ -3,7 +3,7 @@
 Created: 2026 November 30
 
 **UUID:** `7d400678`
-**Status:** Approved 2026-11-30 (v1.0); amended 2026-12-03 (v1.1 to v1.3) and 2026-12-04 (v1.4 to v1.6) and 2026-12-07 (v1.7 and v1.8) and 2026-12-08 (v1.9) and 2026-12-11 (v1.10 and v1.11) and 2026-12-12 (v1.12 and v1.13) and 2026-12-16 (v1.14 and v1.15).
+**Status:** Approved 2026-11-30 (v1.0); amended 2026-12-03 (v1.1 to v1.3) and 2026-12-04 (v1.4 to v1.6) and 2026-12-07 (v1.7 and v1.8) and 2026-12-08 (v1.9) and 2026-12-11 (v1.10 and v1.11) and 2026-12-12 (v1.12 and v1.13) and 2026-12-16 (v1.14 and v1.15) and 2026-12-17 (v1.16).
 **Requirements:** `dev/requirements/requirements-7d400678-web-gui.md` v1.0 (approved 2026-11-30)
 **Prototype:** `dev/mockups/webui-prototype.html`
 
@@ -283,7 +283,7 @@ Each request to the model is assembled as:
 
 Context block additions (v1.10): for a work-item session, the engine result when the current run names the item and the stages that need approval; when the run shipped and a stage without evidence needs approval, the state folder's `work-summary.txt` and `awaiting-approval.md` (at most 8,000 characters each). The `approve.py` commands in the stage report's missing entries are replaced by a pointer to Review and approve. The review request is marked `origin: review`; it reaches the model as an operator message and cannot be edited or deleted.
 
-Context window and request (v1.14): the window of the session's model is the provider's live value (oMLX `settings.max_context_window`, the Models API's `max_context_length`), else `context.model_context_windows`, else `context.context_window`, else 32,768; the Model tab names the source. Consecutive operator messages are merged into one in the request (contents joined by a blank line), so chat templates that require alternating roles accept a session with failed replies; the session file is unchanged (change-0ba10345).
+Context window and request (v1.14): the window of the session's model is the provider's live value (oMLX `settings.max_context_window`, the Models API's `max_context_length`), else `context.model_context_windows`, else `context.context_window`, else 32,768; the Model tab names the source. Consecutive operator messages are merged into one in the request (contents joined by a blank line), so chat templates that require alternating roles accept a session with failed replies; the session file is unchanged (change-0ba10345). An operator message that follows a tool result directly (a reply that failed after its tool round) is preceded in the request by one assistant message stating that no reply was given, because some chat templates check alternation without tool calls and results (change-16b7d8f8).
 
 Model choice (v1.11): a change of the model picker is saved to the session at once as a settings event. When the session's model is not usable, it stays selected and is marked unavailable with the reason, Send is disabled, and no other model is chosen without the operator. The model list can be refreshed, which builds the providers again.
 
@@ -609,6 +609,7 @@ Internal documents only:
 | 1.13 | 2026-12-12 | §7.3 details heading not sticky below 160 px; rejection validated before it is recorded (change-c797fb0f; operator decision 2026-12-12) |
 | 1.14 | 2026-12-16 | §8.2 context window from the provider first; consecutive operator messages merged in the request (change-0ba10345; operator decision 2026-12-16) |
 | 1.15 | 2026-12-16 | §7.11 model settings written to `ai/config.yaml`; §8.1 Model tab with Planner, Worker and Reviewer; §16.0 DP-02 (change-b5ecda1f; operator decisions 2026-12-16) |
+| 1.16 | 2026-12-17 | §8.2 placeholder assistant message after an unanswered tool round (change-16b7d8f8; live check LC4-02) |
 
 ---
 
