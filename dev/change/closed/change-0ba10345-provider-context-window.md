@@ -5,7 +5,7 @@ change_info:
   id: "change-0ba10345"
   title: "Provider value first in the context-window chain, live window for the Mistral API, consecutive operator messages merged in the chat request"
   date: "2026-12-16"
-  status: "approved"  # operator approval 2026-12-16
+  status: "verified"  # operator approval 2026-12-16; merged 3af5885; verified (audit-0ba10345) with remediation change-8e6618ed; live check 2026-12-17
   priority: "medium"
   iteration: 1
   coupled_docs:
@@ -158,6 +158,9 @@ version_history:
   - version: "1.1"
     date: "2026-12-16"
     changes: ["Operator decisions 2026-12-16: conservative default of 32,768 tokens as the last tier in the engine and the GUI (FR-01, FR-03); oMLX model_context_length not used; a context window set manually in the GUI goes to change D. Status approved (operator, 2026-12-16)"]
+  - version: "1.2"
+    date: "2026-12-17"
+    changes: ["Status verified: audit-0ba10345-verification-2026-12-16; its F-01 to F-04 remediated by change-8e6618ed (audit-8e6618ed); F-05, O-04, O-06 to dev/task.md; operator live check passed (report-7d400678-live-check-changes-e-d; L1 to L3 replaced as stated there; LC4-02 to dev/task.md). Approver: operator, 2026-12-17"]
 
 metadata:
   copyright: "Copyright (c) 2026 William Watson. MIT License."

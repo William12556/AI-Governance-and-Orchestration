@@ -5,7 +5,7 @@ issue_info:
   id: "issue-0ba10345"
   title: "Context window taken from configuration before the provider; no live window for the Mistral API; consecutive operator messages refused by oMLX chat templates"
   date: "2026-12-16"
-  status: "open"
+  status: "closed"  # change-0ba10345 and remediation change-8e6618ed verified; live check 2026-12-17
   severity: "medium"
   type: "defect"
   iteration: 1
@@ -88,6 +88,9 @@ version_history:
   - version: "1.0"
     date: "2026-12-16"
     changes: ["Initial issue"]
+  - version: "1.1"
+    date: "2026-12-17"
+    changes: ["Status closed: change-0ba10345 merged (3af5885) and verified (audit-0ba10345-verification-2026-12-16), remediated by change-8e6618ed (f8074d1, audit-8e6618ed-verification-2026-12-16); operator live check passed (report-7d400678-live-check-changes-e-d; LC4-02 to dev/task.md). Approver: operator, 2026-12-17"]
 
 metadata:
   copyright: "Copyright (c) 2026 William Watson. MIT License."

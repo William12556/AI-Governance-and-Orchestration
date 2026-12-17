@@ -5,7 +5,7 @@ issue_info:
   id: "issue-8e6618ed"
   title: "Remediation of change-0ba10345: key with a line break logged, bearer key sent on redirects, merged operator messages lost in summaries, template comments, surviving mutations"
   date: "2026-12-16"
-  status: "open"
+  status: "closed"  # change-8e6618ed verified (audit-8e6618ed); live check 2026-12-17
   severity: "medium"
   type: "defect"
   iteration: 1
@@ -79,6 +79,9 @@ version_history:
   - version: "1.0"
     date: "2026-12-16"
     changes: ["Initial issue"]
+  - version: "1.1"
+    date: "2026-12-17"
+    changes: ["Status closed: change-8e6618ed merged (f8074d1), verified (audit-8e6618ed-verification-2026-12-16, no findings) and passed the operator live check (report-7d400678-live-check-changes-e-d). Approver: operator, 2026-12-17"]
 
 metadata:
   copyright: "Copyright (c) 2026 William Watson. MIT License."

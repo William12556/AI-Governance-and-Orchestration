@@ -5,7 +5,7 @@ change_info:
   id: "change-8e6618ed"
   title: "Remediation of change-0ba10345: no exception text in the Models API failure log, key checked, redirects refused, one summary line per merged message, template comments, tests"
   date: "2026-12-16"
-  status: "approved"  # operator decisions 2026-12-16 (round scope and Magistral window)
+  status: "verified"  # operator decisions 2026-12-16 (round scope and Magistral window); merged f8074d1; verified (audit-8e6618ed); live check 2026-12-17
   priority: "medium"
   iteration: 1
   coupled_docs:
@@ -125,6 +125,9 @@ version_history:
   - version: "1.0"
     date: "2026-12-16"
     changes: ["Initial change record; approved under the operator decisions of 2026-12-16"]
+  - version: "1.1"
+    date: "2026-12-17"
+    changes: ["Status verified: audit-8e6618ed-verification-2026-12-16 (no findings; O-01 to dev/task.md); closes the remediation round of change-0ba10345; operator live check passed (report-7d400678-live-check-changes-e-d). Approver: operator, 2026-12-17"]
 
 metadata:
   copyright: "Copyright (c) 2026 William Watson. MIT License."

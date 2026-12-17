@@ -5,7 +5,7 @@ change_info:
   id: "change-b5ecda1f"
   title: "Model tab with Planner, Worker and Reviewer sections; engine roles, default planner and context windows written to ai/config.yaml; provider state line; wider model picker"
   date: "2026-12-16"
-  status: "approved"  # operator approval 2026-12-16
+  status: "verified"  # operator approval 2026-12-16; merged e4e784c; verified (audit-b5ecda1f); live check 2026-12-17
   priority: "medium"
   iteration: 1
   coupled_docs:
@@ -175,6 +175,9 @@ version_history:
   - version: "1.1"
     date: "2026-12-16"
     changes: ["Status approved (operator, 2026-12-16); implemented after the remediation round of change-0ba10345 (audit-0ba10345 F-01, F-02)"]
+  - version: "1.2"
+    date: "2026-12-17"
+    changes: ["Status verified: audit-b5ecda1f-verification-2026-12-17 (F-01, F-02 low, F-03 info and O-01 to dev/task.md under P02.11); operator live check passed (report-7d400678-live-check-changes-e-d; LC4-01 to dev/task.md). Approver: operator, 2026-12-17"]
 
 metadata:
   copyright: "Copyright (c) 2026 William Watson. MIT License."

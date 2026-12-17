@@ -5,7 +5,7 @@ issue_info:
   id: "issue-b5ecda1f"
   title: "Model tab manages only the chat session's model: engine roles, the planner default and context windows cannot be set in the GUI; provider state not shown; model names cut in the picker"
   date: "2026-12-16"
-  status: "open"
+  status: "closed"  # change-b5ecda1f verified (audit-b5ecda1f); live check 2026-12-17
   severity: "medium"
   type: "enhancement"
   iteration: 1
@@ -86,6 +86,9 @@ version_history:
   - version: "1.0"
     date: "2026-12-16"
     changes: ["Initial issue"]
+  - version: "1.1"
+    date: "2026-12-17"
+    changes: ["Status closed: change-b5ecda1f merged (e4e784c), verified (audit-b5ecda1f-verification-2026-12-17; F-01 to F-03 and O-01 to dev/task.md) and passed the operator live check (report-7d400678-live-check-changes-e-d; LC4-01 to dev/task.md). Approver: operator, 2026-12-17"]
 
 metadata:
   copyright: "Copyright (c) 2026 William Watson. MIT License."
