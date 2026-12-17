@@ -476,8 +476,9 @@ def test_6f872f37_t5_placeholder_for_unpaired_call(tmp_path):
     events, _ = store.read_events("project")
     messages = context.build(None, "B", events, 10 ** 9)["messages"]
     roles = [(m["role"], m.get("tool_call_id")) for m in messages]
+    # change-16b7d8f8 (FR-01): NO_REPLY between the tool results and the operator message
     assert roles == [("system", None), ("user", None), ("assistant", None), ("tool", "c1"),
-                     ("tool", "c2"), ("user", None)]
+                     ("tool", "c2"), ("assistant", None), ("user", None)]
     assert messages[4] == {"role": "tool", "tool_call_id": "c2", "content": context.MISSING_RESULT}
     assert path.read_bytes() == before
 
@@ -485,6 +486,7 @@ def test_6f872f37_t5_placeholder_for_unpaired_call(tmp_path):
     paired.insert(3, {"type": "message", "role": "tool", "tool_call_id": "c2", "name": "read_file",
                       "content": "s", "time": "t3"})
     expected = [{"role": "system", "content": "B"}] + [context.to_openai(e) for e in paired]
+    expected.insert(-1, {"role": "assistant", "content": context.NO_REPLY})  # change-16b7d8f8 (FR-01)
     assert context.build(None, "B", paired, 10 ** 9)["messages"] == expected
 
 
@@ -539,11 +541,12 @@ def test_e7_tool_message_prevents_merge():
               _m("assistant", "", 1, tool_calls=[{"id": "c1", "name": "work_status", "arguments": {}}]),
               _m("tool", "status", 2, tool_call_id="c1", name="work_status"),
               _m("user", "next", 3)]
+    # change-16b7d8f8 (FR-01): the NO_REPLY assistant message precedes the operator message
     roles = [m["role"] for m in context.build(None, "B", events, 100000)["messages"]]
-    assert roles == ["system", "user", "assistant", "tool", "user"]
+    assert roles == ["system", "user", "assistant", "tool", "assistant", "user"]
     # an interrupted call: its placeholder result also separates the two operator messages
     roles = [m["role"] for m in context.build(None, "B", events[:2] + events[3:], 100000)["messages"]]
-    assert roles == ["system", "user", "assistant", "tool", "user"]
+    assert roles == ["system", "user", "assistant", "tool", "assistant", "user"]
 
 
 def test_e7_merged_message_is_last_user_and_one_summary_line():
