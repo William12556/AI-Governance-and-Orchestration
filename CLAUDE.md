@@ -30,8 +30,18 @@ This repository is the framework itself, not a project consuming it. This file g
 
 ## 4.0 Repository Conventions
 
-**Branches:** Claude Code cloud sessions commit to their session branch and push it; they do not merge into `main`. The operator merges into `main` fast-forward only after planner review, then deletes the branch.
+**Branches:** Claude Code cloud sessions commit to their session branch and push it; they do not merge into `main`. The operator merges into `main` after planner review, then deletes the branch.
 **Commits:** Conventional Commits (`feat:`, `fix:`, `docs:`) with a descriptive body.
+
+**Git workflow (operator decision 2026-12-17):**
+
+- Other writers push to `main` (nightly scheduled reports, cloud sessions). Treat a local `main` as possibly stale.
+- Before any merge or commit on `main`: `git fetch origin`, then `git pull --ff-only origin main`. Stop and report if this fails.
+- Session branches are merged with `git merge --ff-only origin/<branch>`. If `main` has moved since the branch started, published commits whose hashes are cited in `dev/` documents are not rebased; `git merge --no-ff --no-edit origin/<branch>` is used instead, and the merge commit is reported.
+- A rejected push: `git pull --no-rebase --no-edit origin main`, check `git log --oneline -5`, push again. `main` is never force-pushed.
+- Planner edits are not committed to `main` while a cloud session implements, unless the edited files cannot conflict and a merge commit is acceptable.
+- After a merge, the session branch is deleted on `origin` and locally (`git push origin --delete <branch>`; `git branch -d <branch>`); `-d`, not `-D`, so unmerged work is never deleted.
+- Cloud sessions start from the latest `origin/main`, never rebase or force-push commits already pushed, and never push to `main`.
 
 ## 5.0 Governance
 
@@ -58,6 +68,7 @@ Source-code changes (`ai/engine/`, `ai/webui/`, `bin/`) require the standard T06
 | 0.7 | 2026-10-15 | Branches: cloud sessions work on their session branch; operator merges fast-forward only after planner review |
 | 0.8 | 2026-10-23 | §5.0: pointers to dev/README.md and dev/task.md |
 | 0.9 | 2026-10-23 | Component layout: ai/src/ → ai/webui/, ai/core/ added to layout; overwatch install, test and docstring paths updated (change-14cf601f) |
+| 0.10 | 2026-12-17 | §4.0: git workflow rules (fetch and pull before merging, merge commit when `main` has moved, no force-push, branch deletion with `-d`) after a rejected push caused by a nightly report commit (operator decision 2026-12-17) |
 
 ---
 
