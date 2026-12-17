@@ -5,7 +5,7 @@ change_info:
   id: "change-c618f79d"
   title: "Remediation of change-16b7d8f8: the summarisation cut stops only on an operator message; tests for two unanswered rounds and the tool-round merge rule"
   date: "2026-12-17"
-  status: "proposed"
+  status: "approved"  # operator approval 2026-12-17
   priority: "medium"
   iteration: 1
   coupled_docs:
@@ -107,6 +107,9 @@ version_history:
   - version: "1.0"
     date: "2026-12-17"
     changes: ["Initial change record"]
+  - version: "1.1"
+    date: "2026-12-17"
+    changes: ["Status approved (operator, 2026-12-17)"]
 
 metadata:
   copyright: "Copyright (c) 2026 William Watson. MIT License."
