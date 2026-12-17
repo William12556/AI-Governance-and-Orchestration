@@ -169,9 +169,18 @@ def test_k6_query_logs_without_credentials(caplog):
 
 # --- K7, K8 (FR-06; audit-b5ecda1f A1, A2, A11) ---
 
-def test_k7_hand_edit_before_the_reread(tmp_path):
+def test_k7_hand_edit_before_the_reread(tmp_path, monkeypatch):
+    """The re-read refuses before write_atomic is called (A1); FR-04's check alone would refuse later."""
     root = cfg_root(tmp_path, SOLAX)
     hand = SOLAX.replace("8731", "9999")
+    writes = []
+    real = cw.write_atomic
+
+    def recording(*args, **kwargs):
+        writes.append(args[0])
+        real(*args, **kwargs)
+
+    monkeypatch.setattr(cw, "write_atomic", recording)
 
     def check():
         (root / "ai" / "config.yaml").write_text(hand)
@@ -180,6 +189,7 @@ def test_k7_hand_edit_before_the_reread(tmp_path):
         cw.apply(root, role("worker", M6), check)
     assert info.value.message == cw.CONCURRENT and info.value.status == 409
     assert read(root) == hand
+    assert writes == []
 
 
 def test_k8_engine_started_before_the_lock(server, proj, monkeypatch):
