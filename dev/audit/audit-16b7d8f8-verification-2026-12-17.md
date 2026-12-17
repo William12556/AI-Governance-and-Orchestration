@@ -308,7 +308,7 @@ metrics:
     info: 1
 
 recommendations:
-  - "One remediation round for F-01: the cut stops only on an operator entry (also removes O-07 if the operator includes it); test over P1 to P3 with mistral_alternation"
+  - "One remediation round for F-01: the cut stops only on an operator entry, which also removes O-07 (included by operator decision 2026-12-17); test over P1 to P3 with mistral_alternation"
   - "Fold the F-02 tests into the same commit"
   - "Verification audit of the remediation, then the operator live check in solax-modbus"
 
@@ -327,6 +327,9 @@ version_history:
   - version: "1.0"
     date: "2026-12-17"
     changes: ["Initial verification audit of change-16b7d8f8"]
+  - version: "1.1"
+    date: "2026-12-17"
+    changes: ["Operator decision: F-01 remediation includes the pre-existing assistant-first case (O-07)"]
 
 metadata:
   copyright: "Copyright (c) 2026 William Watson. MIT License."
@@ -343,7 +346,7 @@ metadata:
 - **Stop condition (P02.11):** not met. F-01 is an introduced defect of medium severity. change-16b7d8f8 stays open for one remediation round.
 - **Planner actions:**
   - Raise F-01 as a remediation of change-16b7d8f8: a T03 prompt with the cut rule of §8.0, a test over P1 to P3, and the F-02 tests.
-  - Decide with the operator whether the remediation also covers the pre-existing assistant-first case (O-07). The proposed rule removes it without extra code; leaving it out requires the narrower rule.
+  - Operator decision 2026-12-17: the remediation also covers the pre-existing assistant-first case (O-07), with the proposed rule (the cut stops only on an operator entry). The out-of-scope entry of change-16b7d8f8 and the technical_notes of issue-16b7d8f8 that exclude this case are to be revised accordingly in the remediation documents.
   - If the operator rates F-01 low instead, record it in `dev/task.md` as a deferred low, and record F-02 as an info with its recommended action. The change can then close after the live check.
 - **Operator check (solax-modbus), after the remediation:**
   - a session whose reply failed after a tool call continues on oMLX;
@@ -358,6 +361,7 @@ metadata:
 | Version | Date | Description |
 |---|---|---|
 | 1.0 | 2026-12-17 | Initial verification audit of change-16b7d8f8 |
+| 1.1 | 2026-12-17 | §10.0, §11.0: operator decision to include the pre-existing assistant-first case (O-07) in the F-01 remediation |
 
 ---
 
