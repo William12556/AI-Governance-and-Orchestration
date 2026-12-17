@@ -29,6 +29,10 @@ refuses redirects.
 change-fede76db (FR-05; audit-8e6618ed O-01): the DEBUG lines of the live
 context-window queries log the URL through _log_url, without userinfo, query
 string and fragment; the request URL is unchanged.
+
+change-e7d4d183 (FR-01; audit-fede76db O-02): the oMLX admin query logs a
+failure at WARNING by exception type name and, for an HTTPError, its status,
+never the exception text, so no base_url credential reaches the log.
 """
 
 from __future__ import annotations
@@ -179,6 +183,9 @@ def query_omlx_context_window(model_name: str, base_url: str) -> int | None:
 
     Builds the admin URL by stripping a trailing '/v1' from base_url and
     appending '/admin/api/models?model_id=<model_name>'. Never raises.
+
+    change-e7d4d183 FR-01: a failure is logged at WARNING with the exception
+    type name and, for an HTTPError, its status, never the exception text.
     """
     try:
         admin_root = base_url.rstrip("/")
@@ -195,7 +202,9 @@ def query_omlx_context_window(model_name: str, base_url: str) -> int | None:
         log.debug("oMLX admin query: no matching model entry for '%s'", model_name)
         return None
     except Exception as exc:
-        log.warning("oMLX admin query failed for '%s': %s", model_name, exc)
+        # change-e7d4d183 FR-01: type name and HTTP status only, never str(exc).
+        status = f" (HTTP {exc.code})" if isinstance(exc, urllib.error.HTTPError) else ""
+        log.warning("oMLX admin query failed for '%s': %s%s", model_name, type(exc).__name__, status)
         return None
 
 
