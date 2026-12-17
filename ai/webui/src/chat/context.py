@@ -76,6 +76,13 @@ unchanged.
 change-8e6618ed (FR-03): a merged entry keeps the events of all its
 messages, first first; when it is summarised, each event gives its own
 summary line, in order.
+
+change-16b7d8f8 (FR-01, FR-02; live check LC4-02): a tool result followed
+directly by an operator message (a reply that failed after its tool round)
+is followed in the request by one assistant message, NO_REPLY, because
+chat templates of the Mistral family check alternation without tool calls
+and results. The placeholder is summarised together with its tool round
+and gives no summary line. The session file is unchanged.
 """
 
 from __future__ import annotations
@@ -105,6 +112,8 @@ _APPROVE_HINTS = (re.compile(r"review and re-approve \(python ai/engine/src/appr
 MISSING_RESULT = "Error: no result was recorded for this tool call (the reply was interrupted)."
 _SENTENCE = re.compile(r"(?<=[.!?])\s")
 MERGED_EVENTS = "_merged_events"  # change-8e6618ed (FR-03): events of a merged history entry
+NO_REPLY = "(no reply: the reply ended after its tool results)"  # change-16b7d8f8 (FR-01)
+NO_REPLY_MARK = "_no_reply"  # change-16b7d8f8 (FR-02): marks the event of a NO_REPLY entry
 
 
 # --- window ---
@@ -389,6 +398,26 @@ def _paired(history: list[tuple[dict, dict]]) -> list[tuple[dict, dict]]:
     return out
 
 
+def _answered(history: list[tuple[dict, dict]]) -> list[tuple[dict, dict]]:
+    """
+    history with one assistant NO_REPLY entry after each role tool message
+    whose next message has role user (change-16b7d8f8, FR-01). Nothing is
+    added after a last tool message (a tool round in progress) or one
+    followed by any other role. The placeholder event carries NO_REPLY_MARK
+    and the time of the tool event before it; the given entries are not
+    modified.
+    """
+    out: list[tuple[dict, dict]] = []
+    for i, (event, message) in enumerate(history):
+        out.append((event, message))
+        if (message.get("role") == "tool" and i + 1 < len(history)
+                and history[i + 1][1].get("role") == "user"):
+            out.append(({"type": "message", "role": "assistant", "content": NO_REPLY,
+                         "time": event.get("time"), NO_REPLY_MARK: True},
+                        {"role": "assistant", "content": NO_REPLY}))
+    return out
+
+
 def _merged(history: list[tuple[dict, dict]]) -> list[tuple[dict, dict]]:
     """
     history with adjacent role user messages merged into one, contents joined
@@ -437,14 +466,18 @@ def build(system_prompt: str | None, block: str, events: list[dict], window: int
             m = {**m, "content": "\n".join(prefixes[i]) + "\n\n" + (m.get("content") or "")}
         return m
 
-    history = _merged(_paired([(e, m) for i, e in enumerate(events) if (m := message(i, e)) is not None]))
+    # change-16b7d8f8 (FR-01): _answered between _paired and _merged
+    history = _merged(_answered(_paired([(e, m) for i, e in enumerate(events)
+                                         if (m := message(i, e)) is not None])))
     last_user = max((i for i, (e, _) in enumerate(history) if e.get("role") == "user"), default=-1)
 
     def assemble(cut: int) -> list[dict]:
         out = list(head)
         if cut:
             # change-8e6618ed (FR-03): one line per event of a merged entry
-            lines = [summary_line(x) for e, _ in history[:cut] for x in _entry_events(e)]
+            # change-16b7d8f8 (FR-02): a NO_REPLY entry gives no summary line
+            lines = [summary_line(x) for e, _ in history[:cut] if not e.get(NO_REPLY_MARK)
+                     for x in _entry_events(e)]
             out.append({"role": "system",
                         "content": "Earlier messages of this session, one line each:\n" + "\n".join(lines)})
         out += [m for _, m in history[cut:]]
@@ -454,8 +487,10 @@ def build(system_prompt: str | None, block: str, events: list[dict], window: int
     messages = assemble(cut)
     while estimate_tokens(messages) + tool_tokens > LIMIT * window and cut < last_user:
         cut += 1
-        # a tool result is replaced with the call that produced it
-        while cut < last_user and history[cut][0].get("role") == "tool":
+        # a tool result is replaced with the call that produced it; change-16b7d8f8
+        # (FR-02): so is a NO_REPLY placeholder (the cut never stops on it)
+        while cut < last_user and (history[cut][0].get("role") == "tool"
+                                   or history[cut][0].get(NO_REPLY_MARK)):
             cut += 1
         messages = assemble(cut)
     return {"messages": messages, "estimate": estimate_tokens(messages) + tool_tokens, "window": window,
