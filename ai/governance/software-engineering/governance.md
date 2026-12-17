@@ -726,7 +726,7 @@ pip list
     - **Engine setup (both profiles)**:
       - Install engine dependencies: `pip install -r ai/engine/requirements.txt`
       - Configure `ai/config.yaml` with inference endpoint and MCP server definitions
-      - `ai/engine/src/orchestrator.py` resolves context-window size at startup (config.yaml override → live oMLX query → per-model config.yaml override → unknown) and writes context-budget.md to the state directory automatically; no separate script to run
+      - `ai/engine/src/orchestrator.py` resolves context-window size at startup (provider's live value: oMLX settings.max_context_window or the Models API max_context_length → per-model context.model_context_windows entry → global context.context_window → default 32,768) and writes context-budget.md to the state directory automatically; no separate script to run
       - Recipe location: `<project name>/ai/engine/recipes/` (loop) and `<project name>/ai/governance/software-engineering/recipes/` (audit); run types are declared in `ai/governance/software-engineering/manifest.yaml`
       - Reference: P00.11, P10.4
 
@@ -933,7 +933,7 @@ exclude_lines = [
     - Planner: Ensures prompt documents are self-contained requiring no external file references
     - Planner: The following tactical_brief and context-budget directives apply only when prompt_info.target_profile is engine; tactical_brief is not consumed by claude_code, claude_omlx or mistral_vibe profiles and may be omitted for those
     - Planner: Populates tactical_brief field with a concise prose engine task payload (~200-400 tokens); brief contains only: file(s) to modify, hard constraints, implementation steps, deliverable path(s), success criteria; all governance metadata omitted from brief
-    - Planner: Calls omlx_model_status (mcp_omlx) for the configured model before authoring tactical_brief; a null or missing settings.max_context_window is treated as unresolved and the operator is warned, consistent with the resolver's own unknown-window handling
+    - Planner: Calls omlx_model_status (mcp_omlx) for the configured model before authoring tactical_brief; a null or missing settings.max_context_window is treated as unresolved and the operator is warned; the resolver then uses the configured fallback or the default of 32,768 tokens
     - Planner: Reads context-budget.md (written automatically by the orchestrator at engine runtime) and adjusts brief size to fit within available context headroom
     - Planner: Verifies tactical_brief field is non-empty before issuing engine command; an empty or placeholder brief causes orchestrator fallback to full raw document, inflating context and risking saturation
     - Planner: Ensures tactical_brief is authored in a ```yaml fenced block with tactical_brief as the root key; the orchestrator scans only ```yaml blocks — plain text or non-YAML fenced blocks are not detected and cause fallback to raw document; when using per-section YAML blocks, §8.0 must be a dedicated ```yaml block (not ```text) with tactical_brief: as the sole root key
@@ -1316,6 +1316,7 @@ See [workflow.md](workflow.md).
 | 12.15 | 2026-11-30 | Appendix A.5: `linter.py` and `protocol_checker.py` report no finding on documents in `closed/` (immutable, P00.14.6); closed documents remain reference targets; pair findings are reported on an active document; the `(closed record)` warnings are retired (change-8df7d823). Non-breaking. |
 | 12.16 | 2026-12-04 | P10.2 .gitignore: `ai/chat/sessions/`; P10.6: `ai/chat/` declared project-owned (web GUI profiles and sessions; never changed by propagation) and shown in the layout; layout comments for `ai/core/` and `ai/webui/` updated; manifest `documents:` block (template metadata) added (change-b82c3087). Non-breaking. |
 | 12.17 | 2026-12-06 | P10.6 layout: the governance model folder holds `planner-profile.yaml`, the planner profile used by the web GUI planner chat (requirements-7d400678 DEP-05; change-e534ddb0). Non-breaking. |
+| 12.18 | 2026-12-17 | P10.8 engine setup: context-window resolution order corrected to the provider's live value first, then context.model_context_windows, context.context_window and the default 32,768 (change-0ba10345; audit-0ba10345 O-06); P13.2 tactical_brief gate wording aligned. Non-breaking. |
 
 ---
 [Return to Table of Contents](#table-of-contents)
