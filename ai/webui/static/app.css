@@ -6,6 +6,7 @@
    change-c797fb0f: FR-01 the details heading is not sticky in a split details area lower than 160px.
    change-b5ecda1f: FR-08 the chat's model picker takes the width of its longest option within the
    composer row; FR-06 the Model tab's sections.
+   change-d94195f2: FR-05 the conversation header actions (.cact) and the Archived toggle's pressed state.
    Copyright (c) 2026 William Watson. MIT License. */
 :root{color-scheme:light dark;
  --bg:light-dark(#ffffff,#161618);--fg:light-dark(#1d1d1f,#e8e8ea);--muted:light-dark(#6e6e73,#9a9aa0);
@@ -125,6 +126,11 @@ body.stack .cses{width:220px}
 .sess .when{display:block;font-size:11px;color:var(--muted);font-weight:400}
 .cmain{display:flex;flex-direction:column;flex:1 1 auto;min-height:0;min-width:0}
 .cbar{display:flex;align-items:center;gap:8px;padding:6px 12px;border-bottom:1px solid var(--border);font-size:12.5px;flex-wrap:wrap}
+/* change-d94195f2 (FR-05): Archive, or Restore and Delete permanently, at the end of the bar;
+   the Archived toggle of the Sessions pane while pressed */
+.cact{display:flex;gap:4px;margin-left:auto}
+.cact:empty{display:none}
+.cses .b[aria-pressed="true"]{background:var(--accent);color:var(--accent-fg);border-color:var(--accent)}
 .cnotes:empty{display:none}.cnotes{padding:4px 12px}
 .msgs{flex:1 1 auto;overflow:auto;padding:10px 12px;min-height:0}
 .msg{margin:0 0 10px;padding:8px 10px;border-radius:8px;border:1px solid var(--border);background:var(--bg);overflow-wrap:anywhere}

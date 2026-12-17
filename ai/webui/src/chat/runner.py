@@ -79,6 +79,16 @@ set_planner_default() writes webui.planner (FR-04); set_context_window()
 writes or removes a context.model_context_windows entry (FR-05). The writes
 go through services/config_writer.py. model_info() adds window_entry, the
 configured fallback of the model (FR-06).
+
+change-d94195f2 (operator request R-07, FR-03): archive() archives or
+restores a session and remove() deletes an archived one. Both are refused
+(409) for the Project session, a session linked to an open work item, a
+session with a pending proposal or an open review, and while a reply or an
+action of the session runs; restore only for an unknown session (404) or a
+running reply. The checks and the store write run in a worker thread; the
+state event of area chat is published on the event loop. list_sessions()
+lists the archived sessions with archived=True, without the Project
+placeholder; open_item() still finds an archived linked session.
 """
 
 from __future__ import annotations
@@ -225,10 +235,14 @@ class ChatService:
 
     # --- sessions ---
 
-    def list_sessions(self, query: str | None = None) -> list[dict]:
-        """Index entries, newest first; the project session is always listed."""
-        entries = self.store.list(query)
-        if not any(e["id"] == sessions.PROJECT for e in self.store.entries()):
+    def list_sessions(self, query: str | None = None, archived: bool = False) -> list[dict]:
+        """
+        Index entries, newest first; the project session is always listed.
+        change-d94195f2 (FR-03): archived True lists only the archived
+        sessions, without the Project placeholder.
+        """
+        entries = self.store.list(query, archived)
+        if not archived and not any(e["id"] == sessions.PROJECT for e in self.store.entries()):
             profile, binding_ = self.defaults()
             placeholder = self.store.project_placeholder(profile, binding_)
             q = (query or "").strip().lower()
@@ -256,7 +270,9 @@ class ChatService:
         """
         if not isinstance(uuid, str) or not sessions.UUID_PATTERN.match(uuid):
             raise RequestError(404, f"work item {uuid}: not found", "uuid")
-        linked = [e for e in self.store.list() if e.get("kind") != "item" and e.get("uuid") == uuid]
+        # change-d94195f2 (FR-03): archived linked sessions too (store.list() leaves them out)
+        everything = sorted(self.store.entries(), key=lambda e: e.get("last_use") or "", reverse=True)
+        linked = [e for e in everything if e.get("kind") != "item" and e.get("uuid") == uuid]
         if linked:
             return linked[0], False
         manifest = self.manifest()
@@ -296,6 +312,88 @@ class ChatService:
                       if found else None)
         return {"session": entry, "events": events, "warnings": warnings, "status": status,
                 "reply": self.running.get(session_id)}
+
+    # --- archive, restore and permanent delete (change-d94195f2, FR-03) ---
+
+    async def _archive_action(self, session_id: str, work: Callable[[dict], Any]) -> Any:
+        """
+        404 for an unknown session, 409 while a reply or an action of the
+        session runs (change-d94195f2, FR-03); then work(entry) in a worker
+        thread, with no reply starting meanwhile, and on success a state
+        event of area chat, published on the event loop.
+        """
+        entry = await asyncio.to_thread(self.entry, session_id)
+        if entry is None:
+            raise RequestError(404, f"session {session_id}: not found")
+        if session_id in self.running or session_id in self._acting:
+            raise RequestError(409, "A reply of this session is running")
+        self._acting.add(session_id)
+        try:
+            out = await asyncio.to_thread(work, entry)
+        finally:
+            self._acting.discard(session_id)
+        self.publish("state", {"areas": ["chat"]})
+        return out
+
+    def _check_removable(self, session_id: str, entry: dict, remove: bool) -> None:
+        """
+        The refusals of archive and remove (change-d94195f2, FR-03), in this
+        order: the Project session; for remove, a session that is not
+        archived; a session linked to a work item that is not closed; a
+        pending proposal; an open review. Blocking.
+        """
+        if session_id == sessions.PROJECT:
+            raise RequestError(409, "The Project session cannot be archived or deleted")
+        if remove and entry.get("archived") is not True:
+            raise RequestError(409, "Archive the session first")
+        uuid = entry.get("uuid")
+        if uuid:
+            found = self.item_status(uuid)
+            if found is not None and not found.get("closed"):
+                raise RequestError(409, f"The session belongs to the open work item {uuid}")
+        events, _ = self.store.visible(session_id)
+        for e in proposals.annotate(events):
+            p = e.get("proposal") if e.get("type") == "proposal" else None
+            if isinstance(p, dict) and p.get("state") == "pending":
+                raise RequestError(409, f"Decide or reject the pending proposal {p.get('id')} first")
+        for e in reviews.annotate(events):
+            r = e.get("review") if e.get("type") == "review" else None
+            if isinstance(r, dict) and r.get("state") == reviews.OPEN:
+                raise RequestError(409, f"Approve or close the open review {r.get('id')} first")
+
+    async def archive(self, session_id: str, archived: bool) -> dict:
+        """
+        POST /api/chat/sessions/{id}/archive {archived} (change-d94195f2,
+        FR-03): archived True records {archived: true} after the refusals of
+        _check_removable; False restores the session ({archived: null}),
+        refused only while a reply runs. Returns the entry.
+        """
+        def work(entry: dict) -> dict:
+            if archived:
+                self._check_removable(session_id, entry, remove=False)
+                return self.store.update(session_id, {"archived": True})
+            if entry.get("archived") is not True:
+                return entry  # nothing to restore; nothing written
+            return self.store.update(session_id, {"archived": None})
+
+        return await self._archive_action(session_id, work)
+
+    async def remove(self, session_id: str) -> dict:
+        """
+        POST /api/chat/sessions/{id}/remove (change-d94195f2, FR-03): delete
+        an archived session's file and index entry after the refusals of
+        _check_removable. Returns {removed: id}.
+        """
+        def work(entry: dict) -> dict:
+            self._check_removable(session_id, entry, remove=True)
+            try:
+                return {"removed": self.store.remove(session_id)}
+            except KeyError:
+                raise RequestError(404, f"session {session_id}: not found") from None
+            except ValueError:
+                raise RequestError(409, "Archive the session first") from None
+
+        return await self._archive_action(session_id, work)
 
     # --- model, profile, window ---
 
