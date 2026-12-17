@@ -16,6 +16,7 @@ import os
 import stat
 import tempfile
 from pathlib import Path
+from typing import Callable
 
 
 def _target_mode(path: str) -> int:
@@ -31,7 +32,8 @@ def _target_mode(path: str) -> int:
     return 0o666 & ~umask
 
 
-def write_atomic(path: str | Path, data: str | bytes) -> None:
+def write_atomic(path: str | Path, data: str | bytes,
+                 check: Callable[[], None] | None = None) -> None:
     """
     Replace path with data (change-e534ddb0, FR-04).
 
@@ -39,6 +41,10 @@ def write_atomic(path: str | Path, data: str | bytes) -> None:
     directory with prefix '.<name>.' and suffix '.tmp'; on any exception it
     is removed and the exception re-raised. A symlink at path is replaced,
     not followed.
+
+    change-fede76db (FR-04): check, when given, is called after os.chmod and
+    immediately before os.replace; whatever it raises propagates after the
+    temporary file is removed, and path is not replaced.
     """
     path = os.fspath(path)
     payload = data.encode("utf-8") if isinstance(data, str) else bytes(data)
@@ -50,6 +56,8 @@ def write_atomic(path: str | Path, data: str | bytes) -> None:
             f.flush()
             os.fsync(f.fileno())
         os.chmod(tmp_path, _target_mode(path))
+        if check is not None:  # change-fede76db (FR-04)
+            check()
         os.replace(tmp_path, path)
     except BaseException:
         try:

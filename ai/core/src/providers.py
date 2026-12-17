@@ -25,6 +25,10 @@ gains a live context window from GET <base_url>/models/<model>.
 change-8e6618ed (FR-01, FR-02): the Models API query skips a key with a
 control character, logs failures by exception type and HTTP status only, and
 refuses redirects.
+
+change-fede76db (FR-05; audit-8e6618ed O-01): the DEBUG lines of the live
+context-window queries log the URL through _log_url, without userinfo, query
+string and fragment; the request URL is unchanged.
 """
 
 from __future__ import annotations
@@ -151,6 +155,24 @@ def _strip_reasoning_blocks(content: str) -> str:
     return _COHERE_THINK_RE.sub("", _THINK_RE.sub("", content)).strip()
 
 
+def _log_url(url: str) -> str:
+    """
+    url for a log line: scheme://host[:port]/path, without userinfo, query and
+    fragment (change-fede76db FR-05). An IPv6 host is written in brackets;
+    '<url>' when url cannot be parsed.
+    """
+    try:
+        parts = urllib.parse.urlsplit(url)
+        host = parts.hostname or ""
+        if ":" in host:
+            host = f"[{host}]"
+        port = parts.port
+        netloc = f"{host}:{port}" if port is not None else host
+        return urllib.parse.urlunsplit((parts.scheme, netloc, parts.path, "", ""))
+    except Exception:  # ValueError for an invalid port or bracket
+        return "<url>"
+
+
 def query_omlx_context_window(model_name: str, base_url: str) -> int | None:
     """
     Query the oMLX admin API for settings.max_context_window of one model.
@@ -163,7 +185,7 @@ def query_omlx_context_window(model_name: str, base_url: str) -> int | None:
         if admin_root.endswith("/v1"):
             admin_root = admin_root[:-3]
         url = f"{admin_root}/admin/api/models?model_id={urllib.parse.quote(model_name, safe='')}"
-        log.debug("querying oMLX admin API: %s", url)
+        log.debug("querying oMLX admin API: %s", _log_url(url))  # change-fede76db FR-05
         with urllib.request.urlopen(urllib.request.Request(url, method="GET"), timeout=10) as resp:
             data = json.loads(resp.read().decode("utf-8"))
         for entry in data.get("models", []):
@@ -230,7 +252,7 @@ def query_models_api_context_window(base_url: str, key: str, model: str,
         headers = {"Accept": "application/json"}
         if isinstance(key, str) and key:
             headers["Authorization"] = f"Bearer {key}"
-        log.debug("querying Models API: %s", url)
+        log.debug("querying Models API: %s", _log_url(url))  # change-fede76db FR-05
         req = urllib.request.Request(url, headers=headers, method="GET")
         opener = urllib.request.build_opener(_NoRedirect)
         with opener.open(req, timeout=_LIVE_QUERY_TIMEOUT) as resp:
