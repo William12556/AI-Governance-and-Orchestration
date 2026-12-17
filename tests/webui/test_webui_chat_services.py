@@ -2,6 +2,9 @@
 
 No network and no model: providers are stubs; the MCP client is the real
 MCPClient class with a stub session, never connected to a server.
+
+change-fede76db (FR-06; audit-c618f79d O-02): test_t7_context_for_item_session
+compares the summary lines exactly (K12).
 """
 
 from __future__ import annotations
@@ -217,12 +220,14 @@ def test_t7_context_for_item_session(tmp_path):
     summary = messages[2]["content"].splitlines()[1:]
     # change-c618f79d (FR-01): the cut stops only on an operator message, so it
     # passes "Second answer" (the request no longer continues with it)
+    # change-fede76db (FR-06; audit-c618f79d O-02): compared exactly, so the
+    # change-16b7d8f8 cut (3 lines) fails
     assert messages[2]["role"] == "system" and summary == [
         "user 2026-12-04T10:00:00+00:00: First question.",
         "assistant 2026-12-04T10:01:00+00:00: First answer.",
         "user 2026-12-04T10:02:00+00:00: Second question.",
-        "assistant 2026-12-04T10:03:00+00:00: Second answer."][:len(summary)]
-    assert built["summarised"] == len(summary) >= 1
+        "assistant 2026-12-04T10:03:00+00:00: Second answer."]
+    assert built["summarised"] == len(summary) == 4
     assert built["estimate"] == context.estimate_tokens(messages) <= 0.8 * 1000 < context.estimate_tokens(
         context.build("SYSTEM PROMPT", block, events, 10 ** 9)["messages"])
     assert messages[-1] == {"role": "user", "content": f"Last question. {long}"}
