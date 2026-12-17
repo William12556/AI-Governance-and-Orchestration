@@ -3,7 +3,7 @@
 Created: 2026 November 30
 
 **UUID:** `7d400678`
-**Status:** Approved 2026-11-30 (v1.0); amended 2026-12-03 (v1.1 to v1.3) and 2026-12-04 (v1.4 to v1.6) and 2026-12-07 (v1.7 and v1.8) and 2026-12-08 (v1.9) and 2026-12-11 (v1.10 and v1.11) and 2026-12-12 (v1.12 and v1.13) and 2026-12-16 (v1.14 and v1.15) and 2026-12-17 (v1.16 and v1.17).
+**Status:** Approved 2026-11-30 (v1.0); amended 2026-12-03 (v1.1 to v1.3) and 2026-12-04 (v1.4 to v1.6) and 2026-12-07 (v1.7 and v1.8) and 2026-12-08 (v1.9) and 2026-12-11 (v1.10 and v1.11) and 2026-12-12 (v1.12 and v1.13) and 2026-12-16 (v1.14 and v1.15) and 2026-12-17 (v1.16 to v1.18).
 **Requirements:** `dev/requirements/requirements-7d400678-web-gui.md` v1.0 (approved 2026-11-30)
 **Prototype:** `dev/mockups/webui-prototype.html`
 
@@ -255,7 +255,7 @@ Review binding (v1.10, operator decisions 2026-12-11): a review records the cont
 ### 7.11 Settings
 
 - Reads `ai/config.yaml`, validates a whole draft (FR-13-04) and writes it once. Comments in the file are kept by editing only the changed keys' lines; a value that cannot be placed that way is reported, not guessed. *(See §16.0, DP-02.)*
-- Model settings (v1.15): the GUI writes three kinds of value to `ai/config.yaml`: `roles.worker` and `roles.reviewer`, `webui.planner`, and `context.model_context_windows` entries. Only the lines of the changed value are edited or inserted; the new text must parse to the old configuration with exactly that change, or nothing is written; a layout that cannot be edited that way is reported. A project with only the legacy `omlx:` block gets a `roles:` block. Role changes are refused while an engine run is in progress (change-b5ecda1f; operator decisions 2026-12-16).
+- Model settings (v1.15): the GUI writes three kinds of value to `ai/config.yaml`: `roles.worker` and `roles.reviewer`, `webui.planner`, and `context.model_context_windows` entries. Only the lines of the changed value are edited or inserted; the new text must parse to the old configuration with exactly that change, or nothing is written; a layout that cannot be edited that way is reported. A project with only the legacy `omlx:` block gets a `roles:` block. Role changes are refused while an engine run is in progress (change-b5ecda1f; operator decisions 2026-12-16). A parent key the GUI cannot find as written (a quoted key, a byte order mark) is refused, never added a second time. The file is checked again immediately before the new file replaces it; an editor save in the instant of that replacement can still be lost (change-fede76db).
 
 ### 7.12 Help
 
@@ -271,7 +271,7 @@ Review binding (v1.10, operator decisions 2026-12-11): a review records the cont
 
 - Uses `make_provider` and the `providers:` block from `ai/core/providers.py`. The planner's default binding is `webui.planner` (FR-13-03; v1.6: not under `roles:`, whose engine rules require worker and reviewer).
 - Adds a `stream()` method to the provider interface (OpenAI-compatible and Anthropic), yielding text, reasoning and tool-call deltas. The engine keeps using `complete()`.
-- Model tab (v1.15): three sections in the chat drawer: Planner (the session's model, with "Use as default for new sessions" writing `webui.planner`), Worker and Reviewer (the engine roles, each with a model picker and Save). Each section shows the model's details, load controls for oMLX, a context window field that writes the configuration fallback, and its provider's state (reachable or the last error, with the time of the last check). The chat picker shows full model names (change-b5ecda1f).
+- Model tab (v1.15): three sections in the chat drawer: Planner (the session's model, with "Use as default for new sessions" writing `webui.planner`), Worker and Reviewer (the engine roles, each with a model picker and Save). Each section shows the model's details, load controls for oMLX, a context window field that writes the configuration fallback, and its provider's state (reachable or the last error, with the time of the last check). The chat picker shows full model names (change-b5ecda1f). An open Model tab is redrawn when ai/config.yaml or the engine state changes and when a reply of the open session ends; Load is disabled while the load state is unknown (change-fede76db).
 
 ### 8.2 Sessions and Context
 
@@ -611,6 +611,7 @@ Internal documents only:
 | 1.15 | 2026-12-16 | §7.11 model settings written to `ai/config.yaml`; §8.1 Model tab with Planner, Worker and Reviewer; §16.0 DP-02 (change-b5ecda1f; operator decisions 2026-12-16) |
 | 1.16 | 2026-12-17 | §8.2 placeholder assistant message after an unanswered tool round (change-16b7d8f8; live check LC4-02) |
 | 1.17 | 2026-12-17 | §8.2 the summary ends before an operator message (change-c618f79d; audit-16b7d8f8 F-01) |
+| 1.18 | 2026-12-17 | §7.11 writer refusals and the remaining race; §8.1 Model tab redraws and Load while unknown (change-fede76db) |
 
 ---
 
