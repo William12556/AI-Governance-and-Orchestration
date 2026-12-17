@@ -99,6 +99,9 @@
   model id as its title (app.css lets the picker take the width of its
   longest option); FR-06 a state event naming 'config' re-renders an open
   Model tab of the settings drawer (configChanged).
+  change-fede76db (FR-01; LC4-01, O-LC5-1): an open Model tab is also redrawn
+  (configChanged, under its rules) when a state event names area engine and
+  when a chat.message event of the open session arrives, after its reload.
   Copyright (c) 2026 William Watson. MIT License.
 */
 
@@ -933,6 +936,7 @@ export function initChat(api) {
       if (state.pending && state.pending.frame) cancelAnimationFrame(state.pending.frame);
       state.pending = null;
       loadSession();
+      settings.configChanged();  // change-fede76db (FR-01): the open session's context use
     }
     loadList();
   }
@@ -1078,6 +1082,7 @@ export function initChat(api) {
       }, STATE_DEBOUNCE);
     }
     if (areas.includes('config')) settings.configChanged();  // change-b5ecda1f (FR-06)
+    if (areas.includes('engine') && !areas.includes('config')) settings.configChanged();  // change-fede76db (FR-01)
     // change-22173e83: also a session linked to a work item whose status was not known yet
     if (areas.includes('workspace') && state.view && (state.view.status || state.view.session.uuid) && !state.pending) loadSession();
   });

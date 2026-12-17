@@ -32,6 +32,15 @@ ai/config.yaml, compute the new text, parse it and compare it with the old
 configuration plus exactly the intended change; write with atomic.write_atomic
 only when they are equal. Returns the new parsed configuration.
 
+change-fede76db (FR-03; audit-b5ecda1f F-01): apply refuses with 409, before
+any text is computed, when the parsed configuration holds the parent key of
+the change (roles, webui or context) but the line model finds no top-level
+line for it (a quoted key, a byte order mark), so a second parent is never
+appended. (FR-04; audit-b5ecda1f F-02): the re-read before the write stays,
+and write_atomic is given a check that refuses with CONCURRENT when the file
+no longer holds the bytes read at the start, immediately before the rename.
+An editor save in the instant of that rename can still be lost.
+
 Copyright (c) 2026 William Watson. MIT License.
 """
 
@@ -485,6 +494,18 @@ def _parse(text: str) -> dict:
 PARENTS = {"role": "roles", "planner": "webui", "window": "context"}
 
 
+def _refuse_unfound_parent(text: str, old: dict, kind: str) -> None:
+    """
+    Refuse a parent key that the parsed configuration holds but the line
+    model cannot find (change-fede76db FR-03): a quoted key or a byte order
+    mark; appending a block would give the file a second parent key.
+    """
+    name = PARENTS[kind]
+    if name in old and _top_level(_split(text), name) is None:
+        raise ConfigWriteError(f"{name}: written in a form the GUI cannot edit (a quoted key or a byte "
+                               f"order mark); edit ai/config.yaml by hand", name)
+
+
 def _precheck_tabs(text: str, kind: Any) -> None:
     """
     Tabs in the indentation of the edited block, refused naming the key
@@ -574,6 +595,10 @@ def apply(project_root: str | Path, change: dict,
     engine state for roles) and may raise. Raises ConfigWriteError; the file
     is written only when the new text parses to the old configuration with
     exactly the change applied. Returns the new parsed configuration.
+
+    change-fede76db: a parent key the line model cannot find is refused
+    (FR-03); the file is compared with the bytes read once more inside
+    write_atomic, immediately before the rename (FR-04).
     """
     path = Path(project_root) / CONFIG_REL
     with writer.LOCK:
@@ -602,6 +627,7 @@ def apply(project_root: str | Path, change: dict,
                                        "context.model_context_windows", 400, "window")
         else:
             raise ConfigWriteError(f"unknown change kind {kind!r}", "ai/config.yaml", 400)
+        _refuse_unfound_parent(text, old, kind)  # change-fede76db FR-03: before _intended
         change, intended = _intended(old, change)
         if kind == "role":
             try:
@@ -621,7 +647,14 @@ def apply(project_root: str | Path, change: dict,
             check()
         if path.read_bytes() != raw:  # a hand edit between the read and the write
             raise ConfigWriteError(CONCURRENT, _key_of(change))
-        write_atomic(path, new_text.encode("utf-8"))
+        key = _key_of(change)
+
+        def unchanged() -> None:
+            """change-fede76db FR-04: the file still holds the bytes read, immediately before the rename."""
+            if path.read_bytes() != raw:
+                raise ConfigWriteError(CONCURRENT, key)
+
+        write_atomic(path, new_text.encode("utf-8"), check=unchanged)
         return new
 
 

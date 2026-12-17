@@ -23,6 +23,9 @@
            the provider's state with the time of its check and Refresh. A
            state event of area config re-renders an open Model tab
            (configChanged).
+           change-fede76db (FR-01, FR-02): chat.js also calls configChanged
+           for a state event of area engine and for a reply of the open
+           session; Load is disabled while the load state is unknown.
   Chat     the tools offered to the planner and the session's tool round limit.
 
   ctx: {get, post, host, session(), modelKey(), currentProfile(), profiles(),
@@ -387,7 +390,9 @@ export function createSettings(ctx) {
     function drawLoad(state) {
       const load = button('Load', 'b sm', () => run('load'));
       const unload = button('Unload', 'b sm', () => run('unload'));
-      load.disabled = state === 'loaded' || state === 'loading' || state === 'unloading';
+      load.disabled = state === 'loaded' || state === 'loading' || state === 'unloading' || state === 'unknown';
+      // change-fede76db (FR-02): no Load while oMLX cannot be reached or does not list the model
+      if (state === 'unknown') load.title = 'oMLX is not reachable or does not list this model';
       unload.disabled = state !== 'loaded';
       // the button for the current state (FR-07)
       actions.replaceChildren(state === 'loaded' ? unload : load);
