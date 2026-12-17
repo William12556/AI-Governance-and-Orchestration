@@ -5,7 +5,7 @@ change_info:
   id: "change-fede76db"
   title: "Web GUI defect bundle: Model tab redraws, Load disabled while unknown, config writer refuses unmatched parents and late hand edits, credential-free DEBUG URLs, audit test gaps"
   date: "2026-12-17"
-  status: "proposed"
+  status: "approved"  # operator approval 2026-12-17
   priority: "low"
   iteration: 1
   coupled_docs:
@@ -148,6 +148,9 @@ version_history:
   - version: "1.0"
     date: "2026-12-17"
     changes: ["Initial change record"]
+  - version: "1.1"
+    date: "2026-12-17"
+    changes: ["Status approved (operator, 2026-12-17)"]
 
 metadata:
   copyright: "Copyright (c) 2026 William Watson. MIT License."
