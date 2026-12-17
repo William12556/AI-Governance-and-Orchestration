@@ -215,10 +215,13 @@ def test_t7_context_for_item_session(tmp_path):
     assert messages[0] == {"role": "system", "content": "SYSTEM PROMPT"}
     assert messages[1] == {"role": "system", "content": block}
     summary = messages[2]["content"].splitlines()[1:]
+    # change-c618f79d (FR-01): the cut stops only on an operator message, so it
+    # passes "Second answer" (the request no longer continues with it)
     assert messages[2]["role"] == "system" and summary == [
         "user 2026-12-04T10:00:00+00:00: First question.",
         "assistant 2026-12-04T10:01:00+00:00: First answer.",
-        "user 2026-12-04T10:02:00+00:00: Second question."][:len(summary)]
+        "user 2026-12-04T10:02:00+00:00: Second question.",
+        "assistant 2026-12-04T10:03:00+00:00: Second answer."][:len(summary)]
     assert built["summarised"] == len(summary) >= 1
     assert built["estimate"] == context.estimate_tokens(messages) <= 0.8 * 1000 < context.estimate_tokens(
         context.build("SYSTEM PROMPT", block, events, 10 ** 9)["messages"])
@@ -541,10 +544,13 @@ def test_e7_tool_message_prevents_merge():
               _m("assistant", "", 1, tool_calls=[{"id": "c1", "name": "work_status", "arguments": {}}]),
               _m("tool", "status", 2, tool_call_id="c1", name="work_status"),
               _m("user", "next", 3)]
-    # change-16b7d8f8 (FR-01): the NO_REPLY assistant message precedes the operator message
+    # change-16b7d8f8 (FR-01): the NO_REPLY assistant message precedes the operator message.
+    # change-c618f79d (FR-02): in the request, that NO_REPLY message is what separates the
+    # two operator messages; _merged's own tool-round rule is tested directly by R6
+    # (test_webui_chat_alternation.py)
     roles = [m["role"] for m in context.build(None, "B", events, 100000)["messages"]]
     assert roles == ["system", "user", "assistant", "tool", "assistant", "user"]
-    # an interrupted call: its placeholder result also separates the two operator messages
+    # an interrupted call: MISSING_RESULT, then NO_REPLY, which separates the two operator messages
     roles = [m["role"] for m in context.build(None, "B", events[:2] + events[3:], 100000)["messages"]]
     assert roles == ["system", "user", "assistant", "tool", "assistant", "user"]
 

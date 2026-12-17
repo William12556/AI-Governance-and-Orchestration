@@ -83,6 +83,12 @@ is followed in the request by one assistant message, NO_REPLY, because
 chat templates of the Mistral family check alternation without tool calls
 and results. The placeholder is summarised together with its tool round
 and gives no summary line. The session file is unchanged.
+
+change-c618f79d (FR-01; audit-16b7d8f8 F-01, O-07): the summarisation cut
+stops only on an operator message (role user, a merged entry included), so
+a summarised request continues with an operator message and never with an
+assistant message, a tool call or a NO_REPLY placeholder. The last operator
+message and everything after it are still never replaced.
 """
 
 from __future__ import annotations
@@ -487,10 +493,12 @@ def build(system_prompt: str | None, block: str, events: list[dict], window: int
     messages = assemble(cut)
     while estimate_tokens(messages) + tool_tokens > LIMIT * window and cut < last_user:
         cut += 1
-        # a tool result is replaced with the call that produced it; change-16b7d8f8
-        # (FR-02): so is a NO_REPLY placeholder (the cut never stops on it)
-        while cut < last_user and (history[cut][0].get("role") == "tool"
-                                   or history[cut][0].get(NO_REPLY_MARK)):
+        # change-c618f79d (FR-01): the cut stops only on an operator message, so
+        # the request continues with one (Mistral alternation starts with user);
+        # a tool result is replaced with its call and a NO_REPLY placeholder with
+        # its tool round, as before. The message role is checked, so a merged
+        # operator entry counts as an operator entry.
+        while cut < last_user and history[cut][1].get("role") != "user":
             cut += 1
         messages = assemble(cut)
     return {"messages": messages, "estimate": estimate_tokens(messages) + tool_tokens, "window": window,
