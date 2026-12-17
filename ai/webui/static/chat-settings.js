@@ -26,6 +26,11 @@
            change-fede76db (FR-01, FR-02): chat.js also calls configChanged
            for a state event of area engine and for a reply of the open
            session; Load is disabled while the load state is unknown.
+           change-e7d4d183 (FR-02; audit-fede76db F-01, O-01): Load and Unload
+           run through runBusy, so a redraw waits for the action; a failed
+           action's message is kept in view.loadErrors[<model key>], the tab
+           is redrawn, and later draws show it until a new Load or Unload of
+           that model.
   Chat     the tools offered to the planner and the session's tool round limit.
 
   ctx: {get, post, host, session(), modelKey(), currentProfile(), profiles(),
@@ -87,7 +92,7 @@ export function createSettings(ctx) {
   drawer.append(head, body);
   host.append(drawer);
 
-  const view = { tab: 'profile', selected: null, busy: false, seq: 0 };
+  const view = { tab: 'profile', selected: null, busy: false, seq: 0, loadErrors: {} };  // loadErrors: change-e7d4d183 FR-02
   const TABS = [['profile', 'Profile'], ['model', 'Model'], ['chat', 'Chat']];
   const tabButtons = TABS.map(([id, label]) => {
     const b = button(label, '', () => { view.tab = id; render(); });
@@ -383,13 +388,16 @@ export function createSettings(ctx) {
       actions.replaceChildren();
       if (!m.load) return;
       row('Load state', m.load.state);
-      if (m.load.error) err.textContent = m.load.error;
+      // change-e7d4d183 FR-02: the kept Load or Unload error first; another error text stays when neither is set
+      const loadError = view.loadErrors[key] || m.load.error;
+      if (loadError) err.textContent = loadError;
       drawLoad(m.load.state);
     }
 
     function drawLoad(state) {
-      const load = button('Load', 'b sm', () => run('load'));
-      const unload = button('Unload', 'b sm', () => run('unload'));
+      // change-e7d4d183 FR-02: under runBusy, so interacting() holds redraws while the request runs
+      const load = button('Load', 'b sm', () => runBusy(load, () => run('load')));
+      const unload = button('Unload', 'b sm', () => runBusy(unload, () => run('unload')));
       load.disabled = state === 'loaded' || state === 'loading' || state === 'unloading' || state === 'unknown';
       // change-fede76db (FR-02): no Load while oMLX cannot be reached or does not list the model
       if (state === 'unknown') load.title = 'oMLX is not reachable or does not list this model';
@@ -399,7 +407,10 @@ export function createSettings(ctx) {
       if (state === 'loading' || state === 'unloading') actions.append(el('span', 'muted small', `${state}…`));
     }
 
+    /* change-e7d4d183 FR-02: a failure is kept in view.loadErrors[key] and the open tab redrawn;
+       the captured buttons are not re-enabled */
     async function run(action) {
+      delete view.loadErrors[key];
       err.textContent = '';
       const loadBtns = actions.querySelectorAll('button');
       loadBtns.forEach(b => { b.disabled = true; });
@@ -409,9 +420,12 @@ export function createSettings(ctx) {
         if (view.tab === 'model' && !drawer.hidden) render();
         ctx.changed('model');
       } catch (e) {
-        err.textContent = e.message;
-        actions.lastChild.remove();
-        loadBtns.forEach(b => { b.disabled = false; });
+        view.loadErrors[key] = e.message;
+        if (view.tab === 'model' && !drawer.hidden) render();
+        else {
+          err.textContent = e.message;
+          actions.lastChild.remove();
+        }
       }
     }
   }
