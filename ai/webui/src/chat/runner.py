@@ -96,6 +96,10 @@ it is called after _check_idle in _begin (start, regenerate, and the replies
 of reject and open_review), in _act (delete_event, edit, accept,
 edit_proposal, reject, approve) and in settings. archive() and remove() do
 not call it.
+
+change-ed2e387d (FR-01; audit-dc05ba17 F-01): open_review() calls
+_check_writable on the session open_item() returns, before any read or write
+of reviews, so no review or supersede enters an archived session.
 """
 
 from __future__ import annotations
@@ -1273,6 +1277,8 @@ class ChatService:
         change-81d5b289 (FR-04 (b), FR-07 (c)): an open review whose content
         changed is superseded and a new review opened (201); the request
         message carries origin 'review'.
+        change-ed2e387d (FR-01): an archived session gives 409 before any
+        read or write of reviews; nothing is appended and no reply starts.
         """
         uuid, stage = self._uuid_stage(body)
 
@@ -1285,6 +1291,7 @@ class ChatService:
                 raise RequestError(400, f"{uuid} {stage}: the stage does not need approval; "
                                         f"stages that do: {', '.join(found['approvals']) or 'none'}", "stage")
             entry, _ = self.open_item(uuid)
+            self._check_writable(entry)  # change-ed2e387d (FR-01): archived: 409, nothing appended
             with self.store._lock:
                 events, _ = self.store.visible(entry["id"])
                 existing = reviews.open_review(events, uuid, stage)

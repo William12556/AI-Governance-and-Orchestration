@@ -7,6 +7,7 @@
    change-b5ecda1f: FR-08 the chat's model picker takes the width of its longest option within the
    composer row; FR-06 the Model tab's sections.
    change-d94195f2: FR-05 the conversation header actions (.cact) and the Archived toggle's pressed state.
+   change-ed2e387d: FR-03 the composer text area and pickers' disabled style.
    Copyright (c) 2026 William Watson. MIT License. */
 :root{color-scheme:light dark;
  --bg:light-dark(#ffffff,#161618);--fg:light-dark(#1d1d1f,#e8e8ea);--muted:light-dark(#6e6e73,#9a9aa0);
@@ -147,6 +148,7 @@ details.tool{font-family:var(--mono);border-left:2px solid var(--border);padding
 .composer{border-top:1px solid var(--border);padding:8px 12px 10px;display:flex;flex-direction:column;gap:6px;flex:none}
 .composer textarea{font:inherit;color:var(--fg);background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:6px 8px;resize:vertical;min-height:44px}
 .composer textarea:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.composer textarea:disabled,.ctool select:disabled{opacity:.65;cursor:not-allowed}
 .ctool{display:flex;gap:6px;align-items:center;flex-wrap:wrap}.ctool select{font-size:12.5px;padding:3px 6px;min-width:0;max-width:100%}
 .ring{font-size:11.5px;color:var(--muted);margin-left:auto}
 button.p{background:var(--accent);color:var(--accent-fg);border-color:var(--accent)}
