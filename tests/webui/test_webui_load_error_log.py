@@ -7,11 +7,10 @@ P1, P2  the oMLX admin query's WARNING line: exception type name and HTTP
 P3      static check of the Model tab's Load and Unload in chat-settings.js
         (FR-02; audit-fede76db F-01, O-01)
 
-P1 deviation (operator decision 2026-12-17): for the scheme-less base_url
-'user:s3cret@127.0.0.1/v1' the existing DEBUG line (_log_url, change-fede76db
-FR-05) holds the userinfo, because urlsplit reads 'user' as the scheme; that
-line is outside this change, so for that input only the WARNING records are
-checked.
+change-ed2e387d (FR-04; audit-dc05ba17 O-05): since change-dc05ba17 and
+change-ed2e387d, _log_url removes the userinfo of a base_url without '//', so
+P1 checks every record, at every level, for every input; the earlier
+WARNING-only exception for 'user:s3cret@127.0.0.1/v1' is removed.
 
 Copyright (c) 2026 William Watson. MIT License.
 """
@@ -49,8 +48,7 @@ def test_p1_warning_without_credentials(caplog, base):
     warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
     assert len(warnings) == 1
     assert re.fullmatch(re.escape(PREFIX) + r"[A-Za-z_][A-Za-z0-9_]*( \(HTTP \d+\))?", warnings[0]), warnings[0]
-    checked = warnings if base == SCHEMELESS_USERINFO else [r.getMessage() for r in caplog.records]
-    for text in checked:
+    for text in [r.getMessage() for r in caplog.records]:  # change-ed2e387d (FR-04): all records
         for secret in SECRETS:
             assert secret not in text, (secret, text)
 
