@@ -144,7 +144,7 @@ grep -c "LIVE" "$(ls -t ai/state/engine_*.LOG | head -1)"
 grep -h "oMLX admin query failed\|querying" "$(ls -t ai/state/engine_*.LOG | head -1)"
 ```
 
-The second command shows the lines for a visual check: `oMLX admin query failed for '…': <ExceptionType>` and DEBUG lines with `127.0.0.1:8000/…` only.
+The second command shows the lines for a visual check: `oMLX admin query failed for '…': <ExceptionType>` and DEBUG lines `querying …: <url>` for both base_url values (change-ad2cccfe).
 
 - [ ] **C4 Restore base_url.**
 
@@ -197,6 +197,7 @@ git status -sb
 |---|---|---|
 | 1.0 | 2026-12-18 | Initial checklist for the combined live check of five changes |
 | 1.1 | 2026-12-18 | C1: second base_url with '@' in the query (change-ad2cccfe; audit-ed2e387d F-01) |
+| 1.2 | 2026-12-18 | C3: expected DEBUG lines read `<url>` (audit-ad2cccfe O-02) |
 
 ---
 
