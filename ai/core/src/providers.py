@@ -41,6 +41,10 @@ netloc.
 change-ed2e387d (FR-02; audit-dc05ba17 O-01): in that no-netloc case _log_url
 keeps only the text after the last '@' of the whole URL before it cuts query
 and fragment, so a '/', '?' or '#' in the userinfo leaves no credential.
+
+change-ad2cccfe (FR-01; audit-ed2e387d F-01): in that no-netloc case _log_url
+returns '<url>' when the first '?' or '#' comes before the last '@', so an
+'@' in the query or fragment leaves no credential.
 """
 
 from __future__ import annotations
@@ -180,10 +184,18 @@ def _log_url(url: str) -> str:
     change-ed2e387d FR-02: in that case the text after the last '@' of the
     whole URL is kept first, then the query and fragment are cut, so userinfo
     holding '/', '?' or '#' is removed too.
+
+    change-ad2cccfe FR-01: in that case '<url>' is returned when the first '?'
+    or '#' comes before the last '@' ('@' in the query or fragment).
     """
     try:
         parts = urllib.parse.urlsplit(url)
         if not parts.netloc:
+            # change-ad2cccfe FR-01: '?' or '#' before the last '@' gives '<url>'.
+            at = url.rfind("@")
+            cuts = [i for i in (url.find("?"), url.find("#")) if i != -1]
+            if at != -1 and cuts and min(cuts) < at:
+                return "<url>"
             # change-ed2e387d FR-02: no netloc; the last '@' first, then '#' and '?'.
             s = url.rsplit("@", 1)[-1]
             s = s.split("#", 1)[0].split("?", 1)[0]
