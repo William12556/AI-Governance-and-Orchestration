@@ -114,6 +114,13 @@
   (archived=1) instead of the others; the search applies to the list shown.
   loadList draws only the response of its latest request, so an earlier
   request of the other list cannot replace the list shown.
+  change-dc05ba17 (FR-04; audit-d94195f2 O-03): an archived open session is
+  shown read-only (isArchived): syncSend also disables Send, the text area and
+  the model and profile pickers; renderNotices shows 'This session is archived.
+  Restore it to continue.' first; renderEvents draws no Edit, Delete or
+  Regenerate (Copy stays) and the proposal and review cards no actions, as
+  while a reply runs. The drawn-data comparison holds the session view with
+  its archived flag, so Restore, which reloads the session, redraws.
   Copyright (c) 2026 William Watson. MIT License.
 */
 
@@ -473,13 +480,24 @@ export function initChat(api) {
      change-347c1afe (FR-01): also while a picker save runs (and while Send's own action runs, so
      that a busy 'Send…' is never enabled); the picker is disabled during a save or Send's action */
   function syncSend() {
+    const archived = isArchived();  // change-dc05ba17 (FR-04): read-only until restored
     send.disabled = Boolean(send.dataset.busy) || Boolean(state.view && state.view.reply)
       || Boolean(state.unavailable) || Boolean(state.saving);
     modelSel.disabled = Boolean(state.saving) || Boolean(send.dataset.busy);
+    send.disabled ||= archived;  // change-dc05ba17 (FR-04), in addition to the conditions above
+    modelSel.disabled ||= archived;
+    profileSel.disabled = archived;
+    input.disabled = archived;
+  }
+
+  /* change-dc05ba17 (FR-04): the open session is archived */
+  function isArchived() {
+    return Boolean(state.view && state.view.session && state.view.session.archived);
   }
 
   function renderNotices() {
     const texts = [];
+    if (isArchived()) texts.push('This session is archived. Restore it to continue.');  // change-dc05ba17 (FR-04)
     if (state.unavailable) {  // change-94f50b11 (FR-07 (b))
       texts.push(`The session's model ${state.unavailable.key} is unavailable: ${state.unavailable.reason}. Choose a model or refresh the list.`);
     }
@@ -908,15 +926,18 @@ export function initChat(api) {
     return row;
   }
 
+  /* change-dc05ba17 (FR-04): archived, as running, draws no card actions and, of the message
+     actions, only Copy */
   function renderEvents(events, running) {
+    const archived = isArchived();
     const results = new Map();
     for (const e of events) if (e.type === 'message' && e.role === 'tool') results.set(e.tool_call_id, e.content || '');
     const nodes = [];
     // change-fba779c0 (FR-07): reply groups of the shown events
     const shown = [];     // {e, node}
     for (const e of events) {
-      if (e.type === 'proposal') { nodes.push(proposalCard(e, running)); continue; }  // change-22173e83
-      if (e.type === 'review') { nodes.push(reviewCard(e, running)); continue; }  // change-6e97d1c0
+      if (e.type === 'proposal') { nodes.push(proposalCard(e, running || archived)); continue; }  // change-22173e83, change-dc05ba17
+      if (e.type === 'review') { nodes.push(reviewCard(e, running || archived)); continue; }  // change-6e97d1c0, change-dc05ba17
       if (e.type === 'error') {
         const n = el('div', 'alert notice small');
         n.append(el('div', '', e.text));
@@ -943,17 +964,18 @@ export function initChat(api) {
         const target = [...group].reverse().find(x => x.e.type === 'message') || group[group.length - 1];
         const buttons = [];
         if (target.e.type === 'message' && target.e.content) buttons.push(copyAction(target.e.content));
-        buttons.push(deleteAction(target.e, false));
-        if (last) buttons.push(regenerateAction());
-        target.node.append(actionRow(...buttons));
+        if (!archived) buttons.push(deleteAction(target.e, false));  // change-dc05ba17 (FR-04)
+        if (last && !archived) buttons.push(regenerateAction());
+        if (buttons.length) target.node.append(actionRow(...buttons));
         group = [];
       };
       shown.forEach((x, i) => {
         if (isUser(x.e)) {
           closeGroup(false);
           // change-81d5b289 (FR-07 (c)): the review request cannot be edited or deleted; Copy stays
+          if (archived && !isReviewRequest(x.e)) return;  // change-dc05ba17 (FR-04): no Edit, Delete or Regenerate
           const buttons = isReviewRequest(x.e) ? [copyAction(x.e.content || '')] : [editAction(x.e), deleteAction(x.e, true)];
-          if (i === lastUser && i === shown.length - 1) buttons.push(regenerateAction());
+          if (i === lastUser && i === shown.length - 1 && !archived) buttons.push(regenerateAction());
           x.node.append(actionRow(...buttons));
         } else group.push(x);
       });

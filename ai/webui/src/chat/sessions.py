@@ -70,6 +70,9 @@ change-d94195f2 (operator request R-07, design §9.1 v1.19):
                  gives only them; the file is kept
     remove(id)   deletes <id>.jsonl and the index entry of an archived
                  session (FR-02): the one exception to NFR-05
+
+change-dc05ba17 (FR-02; audit-d94195f2 O-02): ID_PATTERN and UUID_PATTERN end
+with \\Z instead of $, so an id with a trailing newline is not valid.
 """
 
 from __future__ import annotations
@@ -87,8 +90,9 @@ from atomic import write_atomic
 SESSIONS_REL = Path("ai") / "chat" / "sessions"
 INDEX = "index.json"
 PROJECT = "project"
-ID_PATTERN = re.compile(r"^(project|item-[0-9a-f]{8}|new-[0-9a-f]{8})$")
-UUID_PATTERN = re.compile(r"^[0-9a-f]{8}$")
+# change-dc05ba17 (FR-02): \Z, not $, so a trailing newline does not match
+ID_PATTERN = re.compile(r"^(project|item-[0-9a-f]{8}|new-[0-9a-f]{8})\Z")
+UUID_PATTERN = re.compile(r"^[0-9a-f]{8}\Z")
 TITLES = {"project": "Project", "new": "New session"}
 COUNTED_ROLES = ("user", "assistant")
 TITLE_CHARS = 60  # change-b6ea5352 (FR-09)

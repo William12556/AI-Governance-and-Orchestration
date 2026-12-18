@@ -89,6 +89,13 @@ running reply. The checks and the store write run in a worker thread; the
 state event of area chat is published on the event loop. list_sessions()
 lists the archived sessions with archived=True, without the Project
 placeholder; open_item() still finds an archived linked session.
+
+change-dc05ba17 (FR-03; audit-d94195f2 O-03): an archived session is read-only.
+_check_writable refuses with 409 'The session is archived; restore it first';
+it is called after _check_idle in _begin (start, regenerate, and the replies
+of reject and open_review), in _act (delete_event, edit, accept,
+edit_proposal, reject, approve) and in settings. archive() and remove() do
+not call it.
 """
 
 from __future__ import annotations
@@ -558,6 +565,7 @@ class ChatService:
         if entry is None:
             raise RequestError(404, f"session {session_id}: not found")
         self._check_idle(session_id)
+        self._check_writable(entry)  # change-dc05ba17 (FR-03)
         changes = self._validate_settings(body)
         if "model" in changes:
             key = changes["model"]
@@ -801,6 +809,15 @@ class ChatService:
             raise RequestError(409, f"session {session_id}: a reply is running")
 
     @staticmethod
+    def _check_writable(entry: dict) -> None:
+        """
+        RequestError 409 for a write to an archived session (change-dc05ba17,
+        FR-03): entry is the session's index entry.
+        """
+        if entry.get("archived") is True:
+            raise RequestError(409, "The session is archived; restore it first")
+
+    @staticmethod
     def _check_choice(model: Any, profile: Any) -> None:
         if model is not None and not isinstance(model, str):
             raise RequestError(400, "model: must be '<provider>/<model>'", "model")
@@ -883,6 +900,7 @@ class ChatService:
         if entry is None:
             raise RequestError(404, f"session {session_id}: not found")
         self._check_idle(session_id)
+        self._check_writable(entry)  # change-dc05ba17 (FR-03)
         reply = secrets.token_hex(4)
         self.running[session_id] = reply  # before any await: one reply per session
         try:
@@ -945,6 +963,7 @@ class ChatService:
         if entry is None or entry.get("created") is None:
             raise RequestError(404, f"session {session_id}: not found")
         self._check_idle(session_id)
+        self._check_writable(entry)  # change-dc05ba17 (FR-03)
         self._acting.add(session_id)
         try:
             return await asyncio.to_thread(work)
