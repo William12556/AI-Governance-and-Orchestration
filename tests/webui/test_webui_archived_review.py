@@ -25,7 +25,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import os
 from pathlib import Path
 
 import pytest
@@ -55,7 +54,6 @@ def post_headers() -> dict[str, str]:
 def root(tmp_path):
     """A fixture project whose work item U has a committed proposed change (stage change needs approval)."""
     r = proposal_project(tmp_path)
-    os.symlink(REPO / "ai" / "core", r / "ai" / "core")
     create(r, "change", U)
     fx.git(r, "add", "-A", "ai/workspace")
     fx.git(r, "commit", "-q", "-m", f"change {U}")
