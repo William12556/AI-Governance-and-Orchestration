@@ -5,7 +5,7 @@ issue_info:
   id: "issue-ed2e387d"
   title: "open_review writes to an archived session; _log_url residual for malformed base_url forms; composer disabled style; stale test docstring"
   date: "2026-12-18"
-  status: "open"
+  status: "closed"
   severity: "medium"  # O-01 is security-relevant
   type: "bug"
   iteration: 1
@@ -66,6 +66,9 @@ version_history:
   - version: "1.0"
     date: "2026-12-18"
     changes: ["Initial issue"]
+  - version: "1.1"
+    date: "2026-12-18"
+    changes: ["Closed: change-ed2e387d verified with its remediation round change-ad2cccfe (audit-ed2e387d, audit-ad2cccfe; live check report-7d400678-live-check-five-changes)"]
 
 metadata:
   copyright: "Copyright (c) 2026 William Watson. MIT License."

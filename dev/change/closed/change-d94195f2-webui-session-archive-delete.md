@@ -5,7 +5,7 @@ change_info:
   id: "change-d94195f2"
   title: "Archive, restore and permanently delete chat sessions in the web GUI"
   date: "2026-12-17"
-  status: "approved"
+  status: "verified"
   priority: "medium"
   iteration: 1
   coupled_docs:
@@ -156,6 +156,9 @@ version_history:
   - version: "1.1"
     date: "2026-12-17"
     changes: ["Status approved by the operator; implementation starts after the merge of change-fede76db"]
+  - version: "1.2"
+    date: "2026-12-18"
+    changes: ["Verified: merged ea2c167; audit-d94195f2-verification-2026-12-17; live check report-7d400678-live-check-five-changes"]
 
 metadata:
   copyright: "Copyright (c) 2026 William Watson. MIT License."

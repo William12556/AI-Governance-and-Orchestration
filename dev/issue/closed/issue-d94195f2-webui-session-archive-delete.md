@@ -5,7 +5,7 @@ issue_info:
   id: "issue-d94195f2"
   title: "Chat sessions cannot be archived or deleted in the web GUI"
   date: "2026-12-17"
-  status: "open"
+  status: "closed"
   severity: "medium"
   type: "enhancement"
   iteration: 1
@@ -64,6 +64,9 @@ version_history:
   - version: "1.0"
     date: "2026-12-17"
     changes: ["Initial issue"]
+  - version: "1.1"
+    date: "2026-12-18"
+    changes: ["Closed: change-d94195f2 verified (audit-d94195f2; live check report-7d400678-live-check-five-changes)"]
 
 metadata:
   copyright: "Copyright (c) 2026 William Watson. MIT License."

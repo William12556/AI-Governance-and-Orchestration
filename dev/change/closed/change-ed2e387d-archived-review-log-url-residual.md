@@ -5,7 +5,7 @@ change_info:
   id: "change-ed2e387d"
   title: "open_review refused for an archived session; _log_url cuts at the last '@' first; composer disabled style; test docstring"
   date: "2026-12-18"
-  status: "approved"
+  status: "verified"
   priority: "high"  # FR-02 closes a security-relevant item
   iteration: 1
   coupled_docs:
@@ -128,6 +128,9 @@ version_history:
   - version: "1.1"
     date: "2026-12-18"
     changes: ["Status approved by the operator"]
+  - version: "1.2"
+    date: "2026-12-18"
+    changes: ["Verified: merged 8e9c1d7; audit-ed2e387d-verification-2026-12-18 (F-01 remediated by change-ad2cccfe, audit-ad2cccfe-verification-2026-12-18); live check report-7d400678-live-check-five-changes"]
 
 metadata:
   copyright: "Copyright (c) 2026 William Watson. MIT License."

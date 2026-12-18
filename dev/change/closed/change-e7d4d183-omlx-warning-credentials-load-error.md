@@ -5,7 +5,7 @@ change_info:
   id: "change-e7d4d183"
   title: "oMLX WARNING line without exception text; Load and Unload under runBusy with a kept error"
   date: "2026-12-17"
-  status: "approved"
+  status: "verified"
   priority: "high"  # O-02 blocks a release (dev/README.md §7.0)
   iteration: 1
   coupled_docs:
@@ -109,6 +109,9 @@ version_history:
   - version: "1.1"
     date: "2026-12-17"
     changes: ["Status approved by the operator"]
+  - version: "1.2"
+    date: "2026-12-18"
+    changes: ["Verified: merged c93b5d2; audit-e7d4d183-verification-2026-12-17; live check report-7d400678-live-check-five-changes"]
 
 metadata:
   copyright: "Copyright (c) 2026 William Watson. MIT License."

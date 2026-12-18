@@ -5,7 +5,7 @@ issue_info:
   id: "issue-fede76db"
   title: "Web GUI defect bundle: stale Model tab, Load while oMLX is unreachable, config writer edge cases, base_url credentials in DEBUG logs, test gaps"
   date: "2026-12-17"
-  status: "open"
+  status: "closed"
   severity: "low"
   type: "defect"
   iteration: 1
@@ -77,6 +77,9 @@ version_history:
   - version: "1.0"
     date: "2026-12-17"
     changes: ["Initial issue"]
+  - version: "1.1"
+    date: "2026-12-18"
+    changes: ["Closed: change-fede76db verified (audit-fede76db; live check report-7d400678-live-check-five-changes)"]
 
 metadata:
   copyright: "Copyright (c) 2026 William Watson. MIT License."

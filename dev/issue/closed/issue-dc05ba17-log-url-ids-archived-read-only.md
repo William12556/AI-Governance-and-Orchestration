@@ -5,7 +5,7 @@ issue_info:
   id: "issue-dc05ba17"
   title: "_log_url keeps credentials of a base_url without '//'; id patterns accept a trailing newline; archived sessions accept messages"
   date: "2026-12-17"
-  status: "open"
+  status: "closed"
   severity: "medium"  # O-01 of audit-e7d4d183 is security-relevant
   type: "bug"
   iteration: 1
@@ -67,6 +67,9 @@ version_history:
   - version: "1.0"
     date: "2026-12-17"
     changes: ["Initial issue"]
+  - version: "1.1"
+    date: "2026-12-18"
+    changes: ["Closed: change-dc05ba17 verified (audit-dc05ba17; live check report-7d400678-live-check-five-changes)"]
 
 metadata:
   copyright: "Copyright (c) 2026 William Watson. MIT License."

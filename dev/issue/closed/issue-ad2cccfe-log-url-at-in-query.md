@@ -5,7 +5,7 @@ issue_info:
   id: "issue-ad2cccfe"
   title: "_log_url logs a query or fragment credential that follows an '@' (no-netloc base_url)"
   date: "2026-12-18"
-  status: "open"
+  status: "closed"
   severity: "medium"  # security-relevant low, treated as medium (P02.11)
   type: "bug"
   iteration: 1
@@ -59,6 +59,9 @@ version_history:
   - version: "1.0"
     date: "2026-12-18"
     changes: ["Initial issue"]
+  - version: "1.1"
+    date: "2026-12-18"
+    changes: ["Closed: change-ad2cccfe verified (audit-ad2cccfe; live check report-7d400678-live-check-five-changes)"]
 
 metadata:
   copyright: "Copyright (c) 2026 William Watson. MIT License."

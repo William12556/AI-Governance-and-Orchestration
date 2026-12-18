@@ -5,7 +5,7 @@ change_info:
   id: "change-dc05ba17"
   title: "_log_url for every base_url form; strict id patterns; archived sessions read-only"
   date: "2026-12-17"
-  status: "approved"
+  status: "verified"
   priority: "high"  # FR-01 closes a security-relevant item that blocks a release
   iteration: 1
   coupled_docs:
@@ -128,6 +128,9 @@ version_history:
   - version: "1.1"
     date: "2026-12-18"
     changes: ["Status approved by the operator"]
+  - version: "1.2"
+    date: "2026-12-18"
+    changes: ["Verified: merged a8b0c0b; audit-dc05ba17-verification-2026-12-18; live check report-7d400678-live-check-five-changes"]
 
 metadata:
   copyright: "Copyright (c) 2026 William Watson. MIT License."

@@ -5,7 +5,7 @@ change_info:
   id: "change-ad2cccfe"
   title: "_log_url returns '<url>' when a no-netloc URL has '?' or '#' before its last '@'"
   date: "2026-12-18"
-  status: "approved"
+  status: "verified"
   priority: "high"  # security-relevant; remediation round of change-ed2e387d
   iteration: 1
   coupled_docs:
@@ -99,6 +99,9 @@ version_history:
   - version: "1.1"
     date: "2026-12-18"
     changes: ["Status approved by the operator"]
+  - version: "1.2"
+    date: "2026-12-18"
+    changes: ["Verified: merged 555cb5a; audit-ad2cccfe-verification-2026-12-18; live check report-7d400678-live-check-five-changes"]
 
 metadata:
   copyright: "Copyright (c) 2026 William Watson. MIT License."

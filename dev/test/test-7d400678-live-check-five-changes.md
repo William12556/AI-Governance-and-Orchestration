@@ -26,6 +26,8 @@ One live check in solax-modbus closes five changes and the remediation round `ch
 - `change-dc05ba17`: `_log_url` for a base_url without `//`; strict id patterns; archived sessions read-only.
 - `change-ed2e387d`: opening a review refused for an archived session; `_log_url` residual; disabled composer style.
 
+Run 2026-12-18: every required step passed; S7 not run (optional); the six changes are closed (`report-7d400678-live-check-five-changes`).
+
 Rules:
 
 - Work through the sections in order; tick each step and note anything unexpected beside it.
@@ -180,12 +182,12 @@ git status -sb
 
 | Step | Result |
 |---|---|
-| P1–P5 | |
-| M1–M3 | |
-| L1–L5 | |
-| S1–S7 | |
-| C1–C4 | |
-| R1–R2 | |
+| P1–P5 | Pass. 11 framework files propagated; Devstral 8Bit used (the configured model) |
+| M1–M3 | Pass. M2 repeated with the drawer open (finding LC6-01: the drawer covers Send) |
+| L1–L5 | Pass. The kept error survived a redraw and a reopen; cleared by Unload and Load (observation LC6-02) |
+| S1–S7 | Pass; S7 not run (optional) |
+| C1–C4 | Pass. C2 stops at the provider readiness check, so C3 called both queries directly: `<url>` only, `grep -c LIVE` = 0 |
+| R1–R2 | Done. Live-check proposal rejected; solax-modbus commit 20fd956 |
 
 [Return to Table of Contents](#table-of-contents)
 
@@ -198,6 +200,7 @@ git status -sb
 | 1.0 | 2026-12-18 | Initial checklist for the combined live check of five changes |
 | 1.1 | 2026-12-18 | C1: second base_url with '@' in the query (change-ad2cccfe; audit-ed2e387d F-01) |
 | 1.2 | 2026-12-18 | C3: expected DEBUG lines read `<url>` (audit-ad2cccfe O-02) |
+| 1.3 | 2026-12-18 | Run note and results of the live check of 2026-12-18 |
 
 ---
 

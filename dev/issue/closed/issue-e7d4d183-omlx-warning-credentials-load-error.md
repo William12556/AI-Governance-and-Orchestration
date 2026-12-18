@@ -5,7 +5,7 @@ issue_info:
   id: "issue-e7d4d183"
   title: "oMLX WARNING line can log base_url credentials; Load or Unload failure text lost on a Model tab redraw"
   date: "2026-12-17"
-  status: "open"
+  status: "closed"
   severity: "medium"  # O-02 is security-relevant
   type: "bug"
   iteration: 1
@@ -65,6 +65,9 @@ version_history:
   - version: "1.0"
     date: "2026-12-17"
     changes: ["Initial issue"]
+  - version: "1.1"
+    date: "2026-12-18"
+    changes: ["Closed: change-e7d4d183 verified (audit-e7d4d183; live check report-7d400678-live-check-five-changes)"]
 
 metadata:
   copyright: "Copyright (c) 2026 William Watson. MIT License."
