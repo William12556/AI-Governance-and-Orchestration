@@ -37,6 +37,10 @@ never the exception text, so no base_url credential reaches the log.
 change-dc05ba17 (FR-01; audit-e7d4d183 O-01): _log_url also removes userinfo,
 query and fragment from a base_url without '//', for which urlsplit gives no
 netloc.
+
+change-ed2e387d (FR-02; audit-dc05ba17 O-01): in that no-netloc case _log_url
+keeps only the text after the last '@' of the whole URL before it cuts query
+and fragment, so a '/', '?' or '#' in the userinfo leaves no credential.
 """
 
 from __future__ import annotations
@@ -172,14 +176,18 @@ def _log_url(url: str) -> str:
     change-dc05ba17 FR-01: when urlsplit gives no netloc (a base_url without
     '//', e.g. 'user:s3cret@host/v1'), the query and fragment are removed and,
     before the first '/', only the text after the last '@' is kept.
+
+    change-ed2e387d FR-02: in that case the text after the last '@' of the
+    whole URL is kept first, then the query and fragment are cut, so userinfo
+    holding '/', '?' or '#' is removed too.
     """
     try:
         parts = urllib.parse.urlsplit(url)
         if not parts.netloc:
-            # change-dc05ba17 FR-01: no netloc; cut on the whole string.
-            s = url.split("#", 1)[0].split("?", 1)[0]
-            head, sep, tail = s.partition("/")
-            return head.rsplit("@", 1)[-1] + sep + tail
+            # change-ed2e387d FR-02: no netloc; the last '@' first, then '#' and '?'.
+            s = url.rsplit("@", 1)[-1]
+            s = s.split("#", 1)[0].split("?", 1)[0]
+            return s
         host = parts.hostname or ""
         if ":" in host:
             host = f"[{host}]"
