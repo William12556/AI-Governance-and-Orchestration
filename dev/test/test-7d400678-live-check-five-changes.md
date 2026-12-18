@@ -18,7 +18,7 @@ Created: 2026 December 18
 
 ## 1.0 Scope and Rules
 
-One live check in solax-modbus closes five changes:
+One live check in solax-modbus closes five changes and the remediation round `change-ad2cccfe` (`_log_url` with '@' in a query or fragment):
 
 - `change-fede76db`: Model tab redraws on engine and reply events; Load disabled while the load state is unknown.
 - `change-e7d4d183`: oMLX WARNING line without exception text; a failed Load keeps its error across redraws.
@@ -134,7 +134,7 @@ ls ai/chat/sessions/
 
 change-e7d4d183 FR-01, change-dc05ba17 FR-01, change-ed2e387d FR-02. The test value `LIVETEST` is not a credential.
 
-- [ ] **C1 Test base_url.** Stop the GUI. Note the oMLX provider's `base_url` in `ai/config.yaml`, then set it to `user:LIVE?TEST@127.0.0.1:8000/v1`.
+- [ ] **C1 Test base_url.** Stop the GUI. Note the oMLX provider's `base_url` in `ai/config.yaml`, then set it to `user:LIVE?TEST@127.0.0.1:8000/v1`. After C3, repeat C2 and C3 with `127.0.0.1:8000/v1?u=a@b&token=LIVETEST`.
 - [ ] **C2 Engine run.** Run the M1 command; it fails to reach oMLX.
 - [ ] **C3 No credential.** Expected: `0` and no output lines.
 
@@ -196,6 +196,7 @@ git status -sb
 | Version | Date | Description |
 |---|---|---|
 | 1.0 | 2026-12-18 | Initial checklist for the combined live check of five changes |
+| 1.1 | 2026-12-18 | C1: second base_url with '@' in the query (change-ad2cccfe; audit-ed2e387d F-01) |
 
 ---
 
