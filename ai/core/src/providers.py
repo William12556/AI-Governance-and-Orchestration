@@ -33,6 +33,10 @@ string and fragment; the request URL is unchanged.
 change-e7d4d183 (FR-01; audit-fede76db O-02): the oMLX admin query logs a
 failure at WARNING by exception type name and, for an HTTPError, its status,
 never the exception text, so no base_url credential reaches the log.
+
+change-dc05ba17 (FR-01; audit-e7d4d183 O-01): _log_url also removes userinfo,
+query and fragment from a base_url without '//', for which urlsplit gives no
+netloc.
 """
 
 from __future__ import annotations
@@ -164,9 +168,18 @@ def _log_url(url: str) -> str:
     url for a log line: scheme://host[:port]/path, without userinfo, query and
     fragment (change-fede76db FR-05). An IPv6 host is written in brackets;
     '<url>' when url cannot be parsed.
+
+    change-dc05ba17 FR-01: when urlsplit gives no netloc (a base_url without
+    '//', e.g. 'user:s3cret@host/v1'), the query and fragment are removed and,
+    before the first '/', only the text after the last '@' is kept.
     """
     try:
         parts = urllib.parse.urlsplit(url)
+        if not parts.netloc:
+            # change-dc05ba17 FR-01: no netloc; cut on the whole string.
+            s = url.split("#", 1)[0].split("?", 1)[0]
+            head, sep, tail = s.partition("/")
+            return head.rsplit("@", 1)[-1] + sep + tail
         host = parts.hostname or ""
         if ":" in host:
             host = f"[{host}]"
