@@ -3,7 +3,7 @@
 Created: 2026 November 30
 
 **UUID:** `7d400678`
-**Status:** Approved 2026-11-30 (v1.0); amended 2026-12-03 (v1.1 to v1.3) and 2026-12-04 (v1.4 to v1.6) and 2026-12-07 (v1.7 and v1.8) and 2026-12-08 (v1.9) and 2026-12-11 (v1.10 and v1.11) and 2026-12-12 (v1.12 and v1.13) and 2026-12-16 (v1.14 and v1.15) and 2026-12-17 (v1.16 to v1.19).
+**Status:** Approved 2026-11-30 (v1.0); amended 2026-12-03 (v1.1 to v1.3) and 2026-12-04 (v1.4 to v1.6) and 2026-12-07 (v1.7 and v1.8) and 2026-12-08 (v1.9) and 2026-12-11 (v1.10 and v1.11) and 2026-12-12 (v1.12 and v1.13) and 2026-12-16 (v1.14 and v1.15) and 2026-12-17 (v1.16 to v1.20).
 **Requirements:** `dev/requirements/requirements-7d400678-web-gui.md` v1.0 (approved 2026-11-30)
 **Prototype:** `dev/mockups/webui-prototype.html`
 
@@ -337,9 +337,9 @@ The GUI validates a proposal against the template metadata before showing it; an
 | `ai/chat/sessions/index.json` | Session id, kind (`project`, `item`, `new`), work item, title, profile, model, last use | Ignored |
 
 - Sessions are append-only: a decision on a proposal is a new event, so a crash never corrupts earlier content (NFR-05).
-- A `delete` event hides events; a `settings` event records changes of Custom Parameters, the tool round limit, the profile and the title, so a rebuilt `index.json` keeps them (v1.7). Deleted text leaves the file only when the session is archived. A session can be archived (a settings event archived: true; hidden from the session list, its file kept) and restored (archived: null). An archived session can be deleted permanently: its file and index entry are removed; this is the one exception to NFR-05. Archive and delete are refused for the Project session, a session linked to an open work item, a session with a pending proposal or an open review, and while a reply runs (change-d94195f2).
+- A `delete` event hides events; a `settings` event records changes of Custom Parameters, the tool round limit, the profile and the title, so a rebuilt `index.json` keeps them (v1.7). Deleted text leaves the file only when the session is deleted permanently or rendered to the trace (FR-13-05). A session can be archived (a settings event archived: true; hidden from the session list, its file kept) and restored (archived: null). An archived session can be deleted permanently: its file and index entry are removed; this is the one exception to NFR-05. Archive and delete are refused for the Project session, a session linked to an open work item, a session with a pending proposal or an open review, and while a reply runs (change-d94195f2).
 - Propagation (DEP-03): `ai/chat/` is added to the declared project-owned paths; `bin/propagate.sh` never writes it; `.gitignore` gains `ai/chat/sessions/`.
-- Archive (FR-13-05): a session is rendered once to `ai/workspace/trace/session-<uuid>.md` (Markdown, with the document conventions) and removed from `sessions/`.
+- Trace rendering (FR-13-05; not implemented): a session is rendered once to `ai/workspace/trace/session-<uuid>.md` (Markdown, with the document conventions) and removed from `sessions/`.
 
 ### 9.2 `ai/config.yaml` Additions
 
@@ -615,6 +615,7 @@ Internal documents only:
 | 1.17 | 2026-12-17 | §8.2 the summary ends before an operator message (change-c618f79d; audit-16b7d8f8 F-01) |
 | 1.18 | 2026-12-17 | §7.11 writer refusals and the remaining race; §8.1 Model tab redraws and Load while unknown (change-fede76db) |
 | 1.19 | 2026-12-17 | §8.0, §9.1 session archive, restore and permanent delete (change-d94195f2; operator request R-07) |
+| 1.20 | 2026-12-17 | §9.1 wording: deleted text leaves the file on permanent delete or trace rendering; the FR-13-05 rendering is named trace rendering, not archive (audit-d94195f2 F-01) |
 
 ---
 
