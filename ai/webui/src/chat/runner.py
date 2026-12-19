@@ -118,6 +118,16 @@ sends 'Propose a commit message with propose_commit_message for exactly
 these paths:' with the review's uncommitted stage documents. approve()
 with commit_message (NFR-06: no usable planner model) commits those
 documents with that message and no trailer, then approves.
+
+change-4ada53af (FR-07; audit-81d5b289 F-01, report-81d5b289 O-06, O-07):
+the supersede checks of a session view and of open_review are skipped while
+writer.LOCK is held (a non-blocking acquire; the check then runs holding the
+lock), so a view during an approval's status write does not supersede its
+review. A session view with an open review scans the stages once: the
+report is passed to the binding, the approvals are derived from it
+(items.approval_stages, as items() does) and the view's status comes from
+it. The 409 for a stage that no longer needs approval does not suggest
+Review and approve.
 """
 
 from __future__ import annotations
@@ -335,12 +345,18 @@ class ChatService:
         entry = self.entry(session_id)
         if entry is None:
             return None
-        self._supersede_changed(session_id)  # change-81d5b289 (FR-04 (a))
+        scanned = self._supersede_changed(session_id)  # change-81d5b289 (FR-04 (a))
         events, warnings = self.store.visible(session_id)  # change-fba779c0 (FR-02)
         events = proposals.annotate(events)  # change-22173e83 (FR-03)
         events = reviews.annotate(events)  # change-6e97d1c0 (FR-06)
         status = None
-        if entry.get("uuid"):  # an item session or a linked session (change-22173e83, FR-08)
+        if entry.get("uuid") and scanned is not None:  # change-4ada53af (FR-07, O-07): the same scan
+            manifest, report = scanned
+            work_item, approvals = self._approvals_of(manifest, report, entry["uuid"])
+            status = ({"current_stage": work_item.current_stage,
+                       "next_action": items_service._next_action(manifest, work_item, approvals)}
+                      if work_item else None)
+        elif entry.get("uuid"):  # an item session or a linked session (change-22173e83, FR-08)
             found = (context.item_status(self.project_root, self.manifest(), entry["uuid"]) if fresh
                      else self.item_status(entry["uuid"]))
             status = ({"current_stage": found["current_stage"], "next_action": found["next_action"]}
@@ -1372,11 +1388,44 @@ class ChatService:
         Blocking.
         """
         uuid, stage = review.get("uuid"), review.get("stage")
+        if work is None and report is not None:  # change-4ada53af (FR-07, O-07): no second scan
+            work_item, approvals = self._approvals_of(manifest, report, uuid)
+            if work_item is None or stage not in approvals:
+                return reviews.NOT_NEEDED
+            return reviews.changed(review, reviews.binding_of(self.project_root, manifest, {"uuid": uuid},
+                                                              stage, report))
         work = work if work is not None else items_service.items(self.project_root, manifest)
         found = items_service.find(work, uuid) if isinstance(uuid, str) else None
         if found is None or stage not in found["approvals"]:
             return reviews.NOT_NEEDED
         return reviews.changed(review, reviews.binding_of(self.project_root, manifest, found, stage, report))
+
+    def _approvals_of(self, manifest: Any, report: Any, uuid: Any) -> tuple[Any, list[str]]:
+        """
+        (stages WorkItem, approvals) of uuid from a stages.scan report, as
+        items() computes them (change-4ada53af, FR-07, O-07); (None, []) for
+        an unknown item. Blocking.
+        """
+        work_item = report.work_items.get(uuid) if isinstance(uuid, str) else None
+        if work_item is None:
+            return None, []
+        closed = bool(work_item.documents) and all(d.closed for d in work_item.documents)
+        engine = engine_control.engine_state(paths.state_dir(self.project_root))
+        return work_item, items_service.approval_stages(manifest, work_item, closed, engine)
+
+    @staticmethod
+    def _unless_locked(fn: Callable[[], Any], default: Any = None) -> Any:
+        """
+        fn() holding writer.LOCK when it is free; default, without calling
+        fn, while an approval or a write holds it (change-4ada53af, FR-07,
+        audit-81d5b289 F-01).
+        """
+        if not writer.LOCK.acquire(blocking=False):
+            return default
+        try:
+            return fn()
+        finally:
+            writer.LOCK.release()
 
     def _supersede(self, session_id: str, review_id: str, reason: str) -> None:
         """Append a supersede event unless the review is no longer open (under the store lock)."""
@@ -1385,24 +1434,31 @@ class ChatService:
             if reviews.state(events, review_id) == reviews.OPEN:
                 reviews.supersede(self.store, session_id, review_id, reason)
 
-    def _supersede_changed(self, session_id: str) -> None:
+    def _supersede_changed(self, session_id: str) -> tuple[Any, Any] | None:
         """
         FR-04 (a): supersede each open review of the session whose content
-        changed or whose stage no longer needs approval. Fresh work items, one
-        scan; nothing is read when the session has no open review. Blocking.
+        changed or whose stage no longer needs approval. Nothing is read when
+        the session has no open review. Blocking.
+        change-4ada53af (FR-07): skipped (None) while writer.LOCK is held;
+        otherwise one stages.scan, whose (manifest, report) is returned for
+        the view's status (O-07).
         """
         events, _ = self.store.visible(session_id)
         pending = [r for rid, r in reviews.reviews_by_id(events).items()
                    if reviews.state(events, rid) == reviews.OPEN]
         if not pending:
-            return
-        manifest = self.manifest()
-        work = items_service.items(self.project_root, manifest)
-        report = stages.scan(str(self.project_root), manifest)
-        for review in pending:
-            reason = self._stale_reason(manifest, review, work, report)
-            if reason:
-                self._supersede(session_id, review["id"], reason)
+            return None
+
+        def check() -> tuple[Any, Any]:
+            manifest = self.manifest()
+            report = stages.scan(str(self.project_root), manifest)
+            for review in pending:
+                reason = self._stale_reason(manifest, review, None, report)
+                if reason:
+                    self._supersede(session_id, review["id"], reason)
+            return manifest, report
+
+        return self._unless_locked(check)
 
     @staticmethod
     def _uuid_stage(body: dict) -> tuple[str, str]:
@@ -1445,10 +1501,15 @@ class ChatService:
                 existing = reviews.open_review(events, uuid, stage)
             if existing is not None:
                 # change-81d5b289 (FR-04 (b)): a changed open review is superseded and a new one opened
-                reason = self._stale_reason(manifest, existing)
+                # change-4ada53af (FR-07, F-01): not while writer.LOCK is held (an approval runs)
+                def stale() -> str | None:
+                    found_reason = self._stale_reason(manifest, existing)
+                    if found_reason:
+                        self._supersede(entry["id"], existing["id"], found_reason)
+                    return found_reason
+                reason = self._unless_locked(stale)
                 if reason is None:
                     return 200, {"session": entry, "review": existing}
-                self._supersede(entry["id"], existing["id"], reason)
             saved = entry.get("model") or self.providers.planner()[0]
             review = reviews.build_review(self.project_root, manifest, found, stage, planner=bool(saved))
             with self.store._lock:  # a second request for the same stage meanwhile
@@ -1549,6 +1610,8 @@ class ChatService:
             reason = self._stale_reason(manifest, review)
             if reason:
                 self._supersede(session_id, review_id, reason)
+                if reason == reviews.NOT_NEEDED:  # change-4ada53af (FR-07, O-06): nothing to review again
+                    raise RequestError(409, f"review {review_id} is superseded: {reason}", "review")
                 raise RequestError(409, f"review {review_id} is superseded: {reason}; "
                                         f"open a new review with Review and approve", "review")
 

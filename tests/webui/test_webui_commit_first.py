@@ -314,3 +314,104 @@ def test_v22_chat_js_static():
     assert "`docs(${r.uuid}): ${r.stage} documents`" in text
     assert "/api/reviews/commit-first" in text and "commit_message: msg.value" in text
     assert "'Edit message'" in text and "Committed: " in text
+
+
+# --- V23 (FR-07) -----------------------------------------------------------------------------
+
+import stages  # noqa: E402
+from chat import reviews  # noqa: E402
+from services import writer  # noqa: E402
+
+
+def _setup(server, root):
+    """The committed change of U (its stage needs approval) and an app without a planner."""
+    change = create(root, "change", U)["path"]
+    fx.git(root, "add", "-A", "ai/workspace")
+    fx.git(root, "commit", "-q", "-m", "change")
+    app, svc = make_app(server, root, planner=False)
+    return app, svc, change
+
+
+async def _open_review(client) -> tuple[str, str]:
+    _, body = await post(client, "/api/reviews", {"uuid": U, "stage": "change"})
+    return body["review"]["id"], body["session"]["id"]
+
+
+def test_v23_no_supersede_while_the_lock_is_held(server, root):
+    app, svc, change = _setup(server, root)
+
+    async def go(client):
+        rid, sid = await _open_review(client)
+        (root / change).write_text((root / change).read_text() + "\nEdited.\n")  # as a status write would
+        with writer.LOCK:
+            view = svc.view(sid)
+            card = next(e for e in view["events"] if e["type"] == "review")
+            assert card["review"]["state"] == "open"
+            status, body = await post(client, "/api/reviews", {"uuid": U, "stage": "change"})
+            assert status == 200 and body["review"]["id"] == rid  # the open review, not superseded
+            assert [e for e in events_of(root, sid) if e["type"] == "supersede"] == []
+        return sid
+
+    sid = with_client(app, go)
+    view = svc.view(sid)  # the lock is free: the changed review is superseded now
+    card = next(e for e in view["events"] if e["type"] == "review")
+    assert card["review"]["state"] == "superseded"
+
+
+@pytest.mark.parametrize("order", ["approved first", "superseded first"])
+def test_v23_approved_wins_over_superseded(order):
+    rid = "r-0000000a"
+    approval = {"type": "approval", "review": rid, "state": "approved"}
+    supersede = {"type": "supersede", "review": rid, "reason": "changed: x"}
+    review = {"type": "review", "review": {"id": rid, "uuid": U, "stage": "change"}}
+    events = [review, approval, supersede] if order == "approved first" else [review, supersede, approval]
+    assert reviews.state(events, rid) == reviews.APPROVED
+    card = reviews.annotate(events)[0]
+    assert card["review"]["state"] == "approved" and card["superseded"] is None
+
+
+def test_v23_closed_proposed_change_of_an_open_item(root):
+    issue = create(root, "issue", U)["path"]
+    change = create(root, "change", U)["path"]
+    assert "change" in items_service.item(root, MANIFEST, U)["approvals"]  # rule (iii): proposed, open
+    closed = root / Path(change).parent / "closed" / Path(change).name
+    closed.parent.mkdir(exist_ok=True)
+    (root / change).rename(closed)
+    found = items_service.item(root, MANIFEST, U)
+    assert found is not None and not found["closed"] and (root / issue).exists()
+    assert "change" not in found["approvals"]  # a closed document is not approved again
+
+
+def test_v23_not_needed_409_text(server, root, monkeypatch):
+    app, svc, change = _setup(server, root)
+
+    async def go(client):
+        rid, sid = await _open_review(client)
+        monkeypatch.setattr(svc, "_stale_reason", lambda *a, **k: reviews.NOT_NEEDED)
+        return rid, *(await post(client, "/api/approvals", {"uuid": U, "stage": "change", "session": sid,
+                                                             "review": rid}))
+
+    rid, status, body = with_client(app, go)
+    assert status == 409
+    assert body["error"] == f"review {rid} is superseded: the stage no longer needs approval"
+    assert "Review and approve" not in body["error"]
+
+
+def test_v23_view_scans_once(server, root, monkeypatch):
+    app, svc, change = _setup(server, root)
+    rid, sid = with_client(app, _open_review)
+    real = stages.scan
+    calls = []
+
+    def counting(*a, **k):
+        calls.append(a)
+        return real(*a, **k)
+
+    monkeypatch.setattr(stages, "scan", counting)
+    for fresh in (False, True):
+        calls.clear()
+        view = svc.view(sid, fresh=fresh)
+        assert len(calls) == 1, (fresh, len(calls))
+        assert view["status"]["current_stage"] == items_service.item(root, MANIFEST, U)["current_stage"]
+        assert view["status"]["next_action"] == items_service.item(root, MANIFEST, U)["next_action"]
+    assert next(e for e in view["events"] if e["type"] == "review")["review"]["state"] == "open"
