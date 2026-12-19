@@ -3032,6 +3032,9 @@ async def main_async(args: argparse.Namespace) -> int:
              state_dir)
     if _log_archive_dir:
         log.info("log archive dir: %s", _log_archive_dir)
+    # change-4ada53af (FR-02): the task, for the run history of engine_control.runs()
+    log.info("engine task=%s", (args.task or "").strip().splitlines()[0][:300]
+             if (args.task or "").strip() else "-")
     # change-4ada53af (FR-01; FR-09-02): one-run model overrides
     if getattr(args, "worker_model", None):
         log.info("model override: worker=%s", args.worker_model)
