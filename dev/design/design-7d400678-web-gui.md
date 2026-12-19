@@ -3,8 +3,8 @@
 Created: 2026 November 30
 
 **UUID:** `7d400678`
-**Status:** Approved 2026-11-30 (v1.0); amended 2026-12-03 (v1.1 to v1.3) and 2026-12-04 (v1.4 to v1.6) and 2026-12-07 (v1.7 and v1.8) and 2026-12-08 (v1.9) and 2026-12-11 (v1.10 and v1.11) and 2026-12-12 (v1.12 and v1.13) and 2026-12-16 (v1.14 and v1.15) and 2026-12-17 (v1.16 to v1.21) and 2026-12-18 (v1.22).
-**Requirements:** `dev/requirements/requirements-7d400678-web-gui.md` v1.0 (approved 2026-11-30)
+**Status:** Approved 2026-11-30 (v1.0); amended 2026-12-03 (v1.1 to v1.3) and 2026-12-04 (v1.4 to v1.6) and 2026-12-07 (v1.7 and v1.8) and 2026-12-08 (v1.9) and 2026-12-11 (v1.10 and v1.11) and 2026-12-12 (v1.12 and v1.13) and 2026-12-16 (v1.14 and v1.15) and 2026-12-17 (v1.16 to v1.21) and 2026-12-18 (v1.22); v1.23 of 2026-12-19 proposed for operator approval.
+**Requirements:** `dev/requirements/requirements-7d400678-web-gui.md` v1.1 (v1.0 approved 2026-11-30)
 **Prototype:** `dev/mockups/webui-prototype.html`
 
 ---
@@ -46,7 +46,7 @@ Requirement identifiers (CON-, FR-, NFR-, DEP-, V-) refer to the requirements do
 
 In scope: everything in the requirements' functional and non-functional groups, the manifest additions DEP-02, DEP-04, DEP-05 and DEP-10, the engine Stop (DEP-01), the shared-code move (DEP-06) and the delivery plan.
 
-Separate work items, not designed here: the guides (DEP-08, DEP-09), the `ai-local/` to `ai/deprecated/` change (`dev/task.md`), the declaration of `ai/chat/` in propagation (DEP-03; specified in §9.1, implemented with `bin/propagate.sh`), and the removal of Overwatch (DEP-11; done in increment 5).
+Separate work items, not designed here: the guides (DEP-08, DEP-09), the `ai-local/` to `ai/deprecated/` change (`dev/task.md`), the declaration of `ai/chat/` in propagation (DEP-03; specified in §9.1, implemented with `bin/propagate.sh`), and the removal of Overwatch (DEP-11; done in batch C, §14.1).
 
 [Return to Table of Contents](#table-of-contents)
 
@@ -211,14 +211,14 @@ Sequence for `POST /api/approvals` (FR-07):
 3. Run `approve.py <uuid> <stage>` as a subprocess from the project root (v1.9; the GUI imports no engine code, operator decision 2026-12-04); it records the blob hashes and commits `ai/approvals.yaml` with `approve: <uuid> <stage>`.
 4. On failure in step 3, the status change of step 1 is reverted.
 
-Review cards (v1.9, FR-07-01): Review and approve opens a review event in the work item's planner session with the stage's documents, their commit state and the linter findings, and asks the planner for an assessment, which the recording-only tool `assess_approval` adds. The card's Approve is the only approval path; it runs under the writer lock. Until increment 3 brings commit-first, Approve is allowed with uncommitted documents: the approval records them as they are, and the card says so (operator decision 2026-12-08).
+Review cards (v1.9, FR-07-01): Review and approve opens a review event in the work item's planner session with the stage's documents, their commit state and the linter findings, and asks the planner for an assessment, which the recording-only tool `assess_approval` adds. The card's Approve is the only approval path; it runs under the writer lock. Until batch A (§14.1) brings commit-first, Approve is allowed with uncommitted documents: the approval records them as they are, and the card says so (operator decision 2026-12-08).
 
 Review binding (v1.10, operator decisions 2026-12-11): a review records the content it was opened on: the blob hashes of the stage's documents (the rule `approve.py` uses) or, for a stage without evidence, the engine result and the blob hashes of `work-summary.txt` and `awaiting-approval.md`. When that content changes, the review is superseded: a `supersede` event records the reason, the card loses Approve, Review and approve opens a new review, and an Approve on the superseded review is refused (409). A review recorded before v1.10 has no binding and counts as superseded. A failed approval reports an undone status change only when one was made.
 
 ### 7.5 Engine Control
 
 - Start: through `ai/core/engine_control.py`, extracted from `engine-mcp`'s `start_engine` (detached `orchestrator.py`, `run.json`); `engine-mcp` uses the same module. Per-run model overrides pass `--worker-model` and `--reviewer-model` (FR-09-02). A paused or not-ready item is refused (FR-10-05).
-- Monitor: watches `run.json`, `iteration.txt`, `BLOCKED.md`, `context-budget.md` and the current `engine_*.LOG`; new log lines go out as `engine.log` events; gate results are parsed from the log's gate lines.
+- Monitor: watches `run.json`, `iteration.txt`, `BLOCKED.md`, `context-budget.md` and the current `engine_*.LOG`; new log lines go out as `engine.log` events; gate results are parsed from the log's gate lines (DP-03, decided v1.23: no gate record file; a gate line that cannot be parsed is shown as unknown, not hidden).
 - Stop: §12.0. Reset: `orchestrator.py --mode reset`.
 - History: archived logs in `ai/logs/` plus `run.json` records.
 - Audit runs (FR-11-01): the same start path with the audit task (the `audit-index.md` in the state directory selects the audit recipes, as today).
@@ -260,6 +260,31 @@ Review binding (v1.10, operator decisions 2026-12-11): a review records the cont
 ### 7.12 Help
 
 - Serves the help catalogue (§10.3 plus the GUI's own texts) and the guides found in `ai/webui/doc/`, `ai/engine/doc/` and `ai/governance/<name>/doc/` (FR-17).
+
+### 7.13 Screens (v1.23)
+
+The prototype `dev/mockups/webui-prototype.html` is the reference for each screen's layout, controls, labels and their order wherever the requirements and this design say nothing (V-10). Where they differ, the requirements and this design apply. A session that departs from the prototype records the departure and its reason as a deviation in its implementation report.
+
+| Screen | Prototype render function | Plugin id | Order | Batch |
+|---|---|---|---|---|
+| Dashboard | `vDashboard` | `dashboard` | 10 | C (parity) |
+| Work items | `vItems` | `items` | 20 | C (parity) |
+| Documents | `vDocuments` | `docs` | 30 | C (parity) |
+| Task register | `vTasks` | `tasks` | 40 | B |
+| Engine | `vEngine` | `engine` | 50 | A |
+| Tests | `vTests` | `tests` | 60 | C |
+| Audits | `vAudits` | `audits` | 70 | B |
+| Logs | `vLogs` | `logs` | 80 | C |
+| Git | `vGit` | `git` | 90 | A |
+| Settings | `vSettings` | `settings` | 100 | B |
+| Help | `vHelp` | `help` | 110 | C |
+
+Not taken from the prototype:
+
+- Prototype controls and simulated data: "Simulated outcome" on Engine and Tests, "simulate a conflict on pull" on Git, and texts marked "(simulated)"; the screens show real state only.
+- The prototype's `ai/local/chat/` paths and its "Archiving" wording in the Settings Stored data tab; the paths are those of §9.1, and the action is trace rendering (FR-13-05).
+- The prototype's note that Stop needs engine support that does not exist; batch A provides it (§12.0).
+- Content the requirements defer (§8.0 of the requirements), for example the composer's reasoning level.
 
 [Return to Table of Contents](#table-of-contents)
 
@@ -339,7 +364,7 @@ The GUI validates a proposal against the template metadata before showing it; an
 - Sessions are append-only: a decision on a proposal is a new event, so a crash never corrupts earlier content (NFR-05).
 - A `delete` event hides events; a `settings` event records changes of Custom Parameters, the tool round limit, the profile and the title, so a rebuilt `index.json` keeps them (v1.7). Deleted text leaves the file only when the session is deleted permanently or rendered to the trace (FR-13-05). A session can be archived (a settings event archived: true; hidden from the session list, its file kept) and restored (archived: null). An archived session can be deleted permanently: its file and index entry are removed; this is the one exception to NFR-05. Archive and delete are refused for the Project session, a session linked to an open work item, a session with a pending proposal or an open review, and while a reply runs (change-d94195f2). Requests that write to an archived session are refused with 409, opening a review included; the exceptions are archive, restore and permanent delete, and a rename or delete of the session's profile, which keeps its profile reference valid (change-dc05ba17, change-ed2e387d).
 - Propagation (DEP-03): `ai/chat/` is added to the declared project-owned paths; `bin/propagate.sh` never writes it; `.gitignore` gains `ai/chat/sessions/`.
-- Trace rendering (FR-13-05; not implemented): a session is rendered once to `ai/workspace/trace/session-<uuid>.md` (Markdown, with the document conventions) and removed from `sessions/`.
+- Trace rendering (FR-13-05; batch B): a session is rendered once to `ai/workspace/trace/session-<uuid>.md` (Markdown, with the document conventions) and removed from `sessions/`. The name is checked against `linter.py` in batch B; if the linter's trace rule refuses it, the name is adjusted, not the linter (DP-01).
 
 ### 9.2 `ai/config.yaml` Additions
 
@@ -467,7 +492,7 @@ Requirement FR-09-03, DEP-01: end a run and keep its state.
 | Fallback | If the process has not exited 60 seconds after `STOP`, the GUI sends `SIGTERM` to the process group and records `stopped (forced)` |
 | Reset | `--mode reset` also removes `STOP` and `STOPPED.md` |
 
-Changes to `orchestrator.py`, the state-file list and `engine-mcp` (a `stop_engine` tool) are part of increment 3.
+Changes to `orchestrator.py`, the state-file list and `engine-mcp` (a `stop_engine` tool) are part of batch A (§14.1).
 
 [Return to Table of Contents](#table-of-contents)
 
@@ -503,7 +528,7 @@ Amendment v1.1 (operator decision 2026-12-03):
 
 ## 14.0 Delivery Plan
 
-Each increment is one work item (issue, change, prompt) with a verification audit; Overwatch stays in use until increment 5.
+Increments 1 and 2 were delivered as planned below. Increment 3 as delivered (changes 81d5b289, 94f50b11, 9796bd57 with their remediations; v1.10 to v1.13) was approval, review and live-check fixes; Engine control, Stop, run history and Git were not built. From v1.23 the remaining scope of increments 3 to 5 is delivered as the RC1 batches of §14.1; the table keeps the original plan for traceability. Overwatch stays in use until batch C.
 
 | Increment | Content | Requirements | Dependencies done here |
 |---|---|---|---|
@@ -523,6 +548,34 @@ Amendment v1.4 (operator decisions 2026-12-04):
 - Approvals (§7.4) run `approve.py <uuid> <stage>` as a subprocess with the engine's interpreter; the GUI does not import engine code.
 - "Commit documents, then approve" (FR-07-03) and `propose_commit_message` come with the Git service in increment 3; until then the review card approves only committed documents and otherwise says that the documents must be committed first.
 - Template metadata (§10.1) follows one rule, checked by a test against the templates: each top-level key of a template's YAML other than the root, `version_history` and `metadata` is a group, holding that key's sub-keys; `fields` are the root's keys other than the generated ones.
+
+### 14.1 RC1 Batches (v1.23)
+
+RC1 is the full requirements scope (FR-01 to FR-17; operator decision 2026-12-18). It is delivered in four batches, each one work item (issue, change, prompt) under the RC1 rules of `dev/README.md` §7.1.
+
+| Batch | Content | Requirements | Dependencies done here |
+|---|---|---|---|
+| A | Engine screen (status, start with run type and model overrides, Stop, Reset, SHIP and BLOCKED with Return to stage, current run with gate table and filtered log, run history); engine Stop in `orchestrator.py` and `engine-mcp` (§12.0); Git screen (§7.7); commit-first approvals and `propose_commit_message` (§7.4, FR-07-03); the approval-flow row of `dev/task.md` (audit-81d5b289 F-01, F-02; report-81d5b289 O-06, O-07) | FR-07-03, FR-09, FR-12 | DEP-01 |
+| B | Task register screen and service with the manifest rules (§7.6, §10.2); Audits screen (§7.9); Settings screen with all ten tabs and the config writer for the remaining keys (§7.11, DP-02), including trace rendering (§9.1) | FR-10, FR-11, FR-13 | DEP-04 |
+| C | Tests (§7.8), Logs (§7.10), Help and tips (§7.12, §10.3); guides; removal of Overwatch; parity of Dashboard, Work items and Documents with the prototype (§7.13) | FR-14, FR-15, FR-16, FR-17 | DEP-08, DEP-09, DEP-10, DEP-11 |
+| Hardening | All open low findings, observations and usability items of the web GUI in `dev/task.md`, including FR-01-10 (LC6-01), and those recorded during batches A to C | All | — |
+
+Order: A first. B and C start after A is merged and may run in parallel (§14.2). Hardening follows B and C. One combined live check against the prototype (V-10) follows hardening, then the release gate of `dev/README.md` §7.0.
+
+### 14.2 Shared Touch Points (v1.23)
+
+Files that B and C both change, and how each batch may change them:
+
+| File | Rule |
+|---|---|
+| `plugin.yaml` of each plugin | `id` and `order` as in §7.13; no other plugin's file is changed |
+| `ai/webui/static/app.css` | Additions only, in a section headed by the plugin id; existing rules are not changed except by batch C's parity work |
+| `ai/webui/static/app.js` | Not changed by B; changed by C only for tips and the help button (FR-17-01, FR-17-04) |
+| `ai/webui/src/services/status.py` (Waiting for you, notices) | Each batch adds its own entries in separate functions; existing entries are not changed |
+| `ai/governance/<name>/manifest.yaml` | B adds `task_register:` (§10.2); C adds `help:` (§10.3); neither changes other keys |
+| `dev/task.md`, `dev/design/`, `dev/requirements/` | Not changed by a session; deviations go in the implementation report |
+
+The second of two parallel branches to merge is merged with `--no-ff` (CLAUDE.md §4.0).
 
 [Return to Table of Contents](#table-of-contents)
 
@@ -547,7 +600,7 @@ Amendment v1.4 (operator decisions 2026-12-04):
 | FR-11 | §7.9 |
 | FR-12 | §7.7 |
 | FR-13 | §7.11, §9.2 |
-| FR-14 | §14.0 increment 5 |
+| FR-14 | §14.1 batch C |
 | FR-15, FR-16 | §7.8, §7.10, §9.2 |
 | FR-17 | §7.12, §10.3, §11.0 |
 | NFR-01, NFR-02 | §6.0 |
@@ -557,7 +610,8 @@ Amendment v1.4 (operator decisions 2026-12-04):
 | NFR-06 | §7.1, §8.2 |
 | NFR-07 | §13.0 |
 | NFR-08 | §4.0 |
-| NFR-09 | §14.0 (tests per increment) |
+| NFR-09 | §14.0, §14.1 (tests per increment and batch) |
+| V-10 | §7.13, §14.1 |
 
 [Return to Table of Contents](#table-of-contents)
 
@@ -567,11 +621,11 @@ Amendment v1.4 (operator decisions 2026-12-04):
 
 | ID | Point | Proposed handling |
 |---|---|---|
-| DP-01 | Session archives in `ai/workspace/trace/` must pass `linter.py`; the trace folder's naming rules are not checked yet | Check in increment 2; adjust the archive name or the linter's trace rule |
-| DP-02 | Writing `ai/config.yaml` without losing its comments (§7.11) | Line-based update with a semantic check, built for roles, `webui.planner` and `context.model_context_windows` in v1.15 (change-b5ecda1f); other keys with the Settings screen in increment 4; if insufficient, a round-trip YAML library is considered (a new dependency) |
-| DP-03 | Gate results are parsed from log lines (§7.5) | A machine-readable gate record in the state directory would be more robust; decide in increment 3 |
+| DP-01 | Rendered sessions in `ai/workspace/trace/` must pass `linter.py`; the trace folder's naming rules are not checked yet | Batch B; the name is adjusted to the linter (§9.1, v1.23) |
+| DP-02 | Writing `ai/config.yaml` without losing its comments (§7.11) | Line-based update with a semantic check, built for roles, `webui.planner` and `context.model_context_windows` in v1.15 (change-b5ecda1f); other keys with the Settings screen in batch B; a key the writer cannot place is reported, and a round-trip YAML library is considered only after RC1 (a new dependency) |
+| DP-03 | Gate results are parsed from log lines (§7.5) | **Decided v1.23 (operator decision 2026-12-18):** parse the log's gate lines; no gate record file |
 | DP-04 | Location of project-owned plugins | Decided with the first concrete plugin |
-| DP-05 | Mistral API sampling parameters (requirements OQ-02) | Resolved in increment 2 testing; profile fields follow the result |
+| DP-05 | Mistral API sampling parameters (requirements OQ-02) | **Resolved:** requirements v1.1 OQ-02; confirmed in the RC1 live check |
 
 [Return to Table of Contents](#table-of-contents)
 
@@ -581,7 +635,7 @@ Amendment v1.4 (operator decisions 2026-12-04):
 
 Internal documents only:
 
-- `dev/requirements/requirements-7d400678-web-gui.md` v1.0
+- `dev/requirements/requirements-7d400678-web-gui.md` v1.1
 - `dev/proposals/proposal-5bcd46ad-ai-go-pivot.md` v0.12
 - `dev/design/design-14e05e35-engine-generalisation.md` (manifest, providers, stage tracking)
 - `dev/mockups/webui-prototype.html`
@@ -618,6 +672,7 @@ Internal documents only:
 | 1.20 | 2026-12-17 | §9.1 wording: deleted text leaves the file on permanent delete or trace rendering; the FR-13-05 rendering is named trace rendering, not archive (audit-d94195f2 F-01) |
 | 1.21 | 2026-12-17 | §8.0, §9.1 archived sessions read-only (change-dc05ba17; audit-d94195f2 O-03) |
 | 1.22 | 2026-12-18 | §9.1 archived-session write refusal: opening a review included; the stated exceptions (change-ed2e387d; audit-dc05ba17 F-01) |
+| 1.23 | 2026-12-19 | RC1 plan (operator decisions 2026-12-18): §7.13 Screens (prototype as reference, plugin ids and order, exclusions); §14.0 increment 3 as delivered; §14.1 RC1 batches A, B, C and hardening; §14.2 shared touch points; §7.4, §12.0 and §2.0 point to the batches; §7.5 and DP-03 gate results from the log; §9.1 and DP-01 trace naming in batch B; DP-02 in batch B; DP-05 resolved; requirements v1.1; traceability FR-14, V-10 |
 
 ---
 

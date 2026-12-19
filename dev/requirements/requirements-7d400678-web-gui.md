@@ -3,7 +3,7 @@
 Created: 2026 November 30
 
 **UUID:** `7d400678`
-**Status:** Approved 2026-11-30 (v1.0). OQ-02 is resolved in testing.
+**Status:** Approved 2026-11-30 (v1.0). v1.1 of 2026-12-19 proposed for operator approval.
 **Proposal:** `dev/proposals/proposal-5bcd46ad-ai-go-pivot.md` v0.12, §7.0 Phase 3 (D-17)
 **Prototype:** `dev/mockups/webui-prototype.html` (interactive, simulated data)
 **Superseded for the GUI:** `dev/requirements/requirements-0c6aedee-project-overwatch.md` CON-07 (read-only) and the static-HTML, no-server architecture (D-17)
@@ -95,6 +95,7 @@ The GUI serves downstream projects only. Development of AI-G&O itself continues 
 | FR-01-07 | The conversation drives the context panel: when the planner proposes a document change, the context panel opens it; the operator can still navigate freely. |
 | FR-01-08 | Lists that can grow (work items, task register) take the space available in the context panel and scroll within it; the elements below a list stay directly beneath it and remain visible when the panel is resized. |
 | FR-01-09 | The GUI follows the operating system's light or dark appearance. |
+| FR-01-10 | An open drawer or panel does not cover the chat composer or its Send button. |
 
 ### 4.2 FR-02 Start, Stop and Address
 
@@ -110,13 +111,13 @@ The GUI serves downstream projects only. Development of AI-G&O itself continues 
 |---|---|
 | FR-03-01 | The chat is a client of the GUI's own, built on the engine's provider and MCP client code (CON-09). It is designed to be extended. |
 | FR-03-02 | Providers: oMLX and the Mistral API. The Anthropic API is listed but not usable until an API key exists (§8.0). |
-| FR-03-03 | Sessions: one project session, one session per work item, and new sessions. The session list shows last use and message count and can be searched. |
+| FR-03-03 | Sessions: one project session, one session per work item, and new sessions. The session list shows last use and message count and can be searched. A session can be archived (hidden from the list, restorable) or deleted permanently after confirmation. An archived session is read-only: sending, regenerating, editing, settings changes and reviews are refused until it is restored. |
 | FR-03-04 | Each work-item session shows a status line computed from the stage report without a model call: current stage and next action. |
-| FR-03-05 | The composer offers a model picker grouped by provider, a profile picker, a reasoning level and a context-usage indicator. |
+| FR-03-05 | The composer offers a model picker grouped by provider, a profile picker and a context-usage indicator. A reasoning level is deferred (§8.0). |
 | FR-03-06 | Messages show the model's reasoning (collapsible), tool calls and statistics (prompt tokens, generated tokens, tokens per second, duration). Operator messages can be edited and deleted; planner messages can be copied, regenerated and deleted. Editing a message removes it and the messages after it and returns its text to the input. |
 | FR-03-07 | A settings drawer has three tabs: Profile, Model and Chat. |
 | FR-03-08 | Profile tab: the profiles System Default (model settings), the governance model's planner profile (one per governance model; read-only), project profiles (add, rename, delete) and Custom Parameters (this session only). A profile holds a system prompt and sampling values. Only the sampling fields the selected provider accepts are shown. Save is enabled only when there are unsaved edits. |
-| FR-03-09 | Model tab: provider, endpoint, key source, model, context window and its source, the session's context use and whether the model is bound to an engine role. For oMLX models it shows the load state with Load and Unload; Unload is refused while a running engine uses the model. Per-model settings remain in the oMLX admin pages. |
+| FR-03-09 | Model tab: three sections, Planner, Worker and Reviewer. Each shows provider, endpoint, key source, model and context window with its source; the Planner section also shows the session's context use. The provider's reported context window takes precedence; a fallback value from `ai/config.yaml` is used when the provider reports none. The tab writes the worker and reviewer roles, the default planner and the context-window fallbacks to `ai/config.yaml` with the same writer as Settings (FR-13-03); role changes are refused while an engine run is in progress. For oMLX models it shows the load state with Load and Unload; Unload is refused while a running engine uses the model. Per-model settings remain in the oMLX admin pages. |
 | FR-03-10 | Chat tab: the read-only tools offered to the planner and the maximum number of tool rounds. |
 | FR-03-11 | New sessions start with the default planner model from Settings (FR-13-03). |
 | FR-03-12 | Project profiles are stored in `ai/chat/profiles.yaml` (committed); each session in its own file in `ai/chat/sessions/` (ignored by git). |
@@ -228,9 +229,9 @@ The GUI serves downstream projects only. Development of AI-G&O itself continues 
 |---|---|
 | FR-13-01 | Tabs: Providers, Roles, Gates, Loop, Access, Testing, Web GUI, Stored data, Release, Screens. |
 | FR-13-02 | Settings are edited directly, not through the planner. Changes are kept as a draft across tabs; Save validates all values together and writes `ai/config.yaml` once, or lists every error and writes nothing; Discard drops the draft. |
-| FR-13-03 | Roles: worker, reviewer and default planner, each a provider and model. Planner profiles are managed only in the chat drawer. |
+| FR-13-03 | Roles: worker, reviewer and default planner, each a provider and model. The Roles tab and the chat drawer's Model tab (FR-03-09) edit the same values. Planner profiles are managed only in the chat drawer. |
 | FR-13-04 | Validation covers at least: each role's provider is configured and offers the model; loop values are whole numbers of at least 1; the port is between 1024 and 65535; gate commands contain `{targets}`; readable paths are relative, inside the project and outside `ai/`. |
-| FR-13-05 | Stored data: the files in `ai/chat/` with their sizes and last use. Sessions of completed work items can be archived, one at a time or all at once, to `ai/workspace/trace/`. |
+| FR-13-05 | Stored data: the files in `ai/chat/` with their sizes and last use. Sessions of completed work items can be rendered to the trace (`ai/workspace/trace/`), one at a time or all at once. Trace rendering is distinct from session archive (FR-03-03). |
 | FR-13-06 | Release: the installed version, a release check and the update command to run in a terminal (CON-11). |
 | FR-13-07 | Screens: the screen registry. |
 | FR-13-08 | Access also holds the log patterns (FR-16-01); Testing holds the test targets (FR-15-04); Web GUI holds the tips switch (FR-17-02), which applies at once and is not part of the draft. |
@@ -332,6 +333,7 @@ Changes outside the GUI that these requirements need. Each is raised as its own 
 | V-07 | Status, summaries and Waiting for you are correct with no provider reachable | Test with providers stopped | NFR-06 |
 | V-08 | A test run on a device target runs the project's prepare, run and collect commands and lists the collected logs | Manual test with GTach on its Raspberry Pi | FR-15-04, FR-15-05, FR-16-03 |
 | V-09 | Tips and help texts for stages and statuses change with the manifest without a GUI code change | Test with a modified manifest | FR-17-01 |
+| V-10 | Each screen matches its mockup view in layout and controls, except the prototype-only controls listed in the design | Manual live check against `dev/mockups/webui-prototype.html` (RC1) | FR-01 to FR-17 |
 
 [Return to Table of Contents](#table-of-contents)
 
@@ -355,6 +357,8 @@ Deferred items are to be considered for later phases.
 | Testing as a stage of the SE manifest | Deferred: T04 and T05 are linked to the work item and shown at acceptance (FR-15-08) |
 | Multiple projects in one GUI | Excluded (CON-02) |
 | LM Studio as a provider | Excluded for now (proposal OQ-06) |
+| Reasoning level in the composer | Deferred (FR-03-05) |
+| Chat slash commands or quick actions (for example `/help`, `/status`) | Deferred after RC1; operator guidance is provided by Help and the guides (FR-17, DEP-08) |
 
 [Return to Table of Contents](#table-of-contents)
 
@@ -365,7 +369,7 @@ Deferred items are to be considered for later phases.
 | ID | Question | Bearing |
 |---|---|---|
 | OQ-01 | Confirm the protection of state-changing requests (NFR-01). **Resolved 2026-11-30:** confirmed. | Resolved |
-| OQ-02 | Which sampling parameters does the Mistral API accept? The prototype assumes temperature, max_tokens, top_p and presence_penalty; not verified. To be resolved in testing. | FR-03-08 |
+| OQ-02 | Which sampling parameters does the Mistral API accept? **Resolved 2026-12-19:** the offered fields are those defined in `ai/webui/src/chat/profiles.py` and `ai/core/src/providers.py` (`SAMPLING_KEYS`); the RC1 live check confirms them against the Mistral API, and a rejected field is treated as a defect. | Resolved |
 | OQ-03 | Git treatment of the GUI's project data. **Resolved 2026-11-30:** the quarantine folder (`ai-local/`, to become `ai/deprecated/`) and the GUI's data are separated; the data goes to `ai/chat/` with profiles committed and sessions ignored (CON-10, DEP-03). | Resolved |
 | OQ-04 | Running tests outside an engine run, and viewing the downstream application's logs. **Resolved 2026-11-30:** Tests and Logs screens (FR-15, FR-16) with test targets; narrow CON-06 exception for test runs. | Resolved |
 | OQ-05 | Disposition of `ai/webui/src/overwatch.py`, `overwatch.html` and `ai/dashboard-alerts.md` once the GUI replaces Overwatch. **Resolved 2026-11-30:** deleted when the GUI is delivered (FR-14-03, DEP-11). | Resolved |
@@ -444,6 +448,7 @@ Design, test and code traceability entries are added when those documents exist.
 
 | Version | Date | Description |
 |---|---|---|
+| 1.1 | 2026-12-19 | RC1 alignment (operator decisions 2026-12-18): FR-01-10 (composer not covered, LC6-01); FR-03-03 session archive, delete and read-only (R-07); FR-03-05 reasoning level deferred; FR-03-09 Model tab with Planner, Worker and Reviewer sections and its writes; FR-13-03 roles edited in two places; FR-13-05 trace rendering renamed; OQ-02 resolved; V-10 mockup check; out-of-scope rows for reasoning level and slash commands (R-09). |
 | 1.0 | 2026-11-30 | Approved by the operator. Prototype checked in Safari by the operator (cursory). |
 | 0.3 | 2026-11-30 | OQ-05 resolved: Overwatch removed when the GUI is delivered; FR-14-03 and DEP-11 added. All open questions resolved except OQ-02 (to be resolved in testing). |
 | 0.2 | 2026-11-30 | OQ-01, OQ-03, OQ-04, OQ-06 and OQ-07 resolved; OQ-02 left to testing. CON-06 exception for test runs; CON-10, FR-03-12, FR-13-05 and DEP-03: GUI data in `ai/chat/`, quarantine separated (`ai/deprecated/`); DEP-05 one planner profile in the governance model folder. Added FR-15 Tests, FR-16 Logs, FR-17 Help and Tips, FR-13-08, DEP-08 to DEP-10, V-08, V-09, out-of-scope row for a testing stage, glossary terms; traceability for block 6 and Overwatch FR-02. |
