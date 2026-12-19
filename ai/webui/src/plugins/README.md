@@ -62,6 +62,8 @@ help: {}             # optional; not used yet
 | `dashboard` | Dashboard | 10 | `GET /api/dashboard/` | Engine, context budget and git cards; Waiting for you; pipeline counts; notices (read-only) |
 | `items` | Work items | 20 | `GET /api/items/`, `GET /api/items/{uuid}` | Work items table with search, stage filter and Show closed; details panel with document links (read-only) |
 | `docs` | Documents | 30 | `GET /api/docs/`, `GET /api/docs/view?path=` | Governance documents of the manifest's `documents:` kinds with search, kind filter and Show closed; structured view of one document (read-only; change-b82c3087) |
+| `tests` | Tests | 60 | `GET /api/tests/?uuid=`, `GET /api/tests/runs/{id}`, `POST /api/tests/run`, `POST /api/tests/cancel` | Test targets of `webui.test_targets` (built-in `local` target when none); the five testing steps of a work item; runs of a target's prepare, run and collect commands without a shell, streamed as `tests.output`; run records in `<state_dir>/tests/`; planner actions for T04, T05 and failures (change-c33c9452) |
+| `logs` | Logs | 80 | `GET /api/logs/`, `GET /api/logs/read?path=&offset=`, `POST /api/logs/collect` | Engine logs and the files of `webui.log_patterns` below `ai/` or the readable paths; filter, Follow, Collect from a test target, Ask planner about the filtered lines (change-c33c9452) |
 
 All use the services in `ai/webui/src/services/` (change-1577d969, change-b82c3087).
 
@@ -76,6 +78,7 @@ All use the services in `ai/webui/src/services/` (change-1577d969, change-b82c30
 | 1.0 | 2026-12-03 | Initial document (change-12dc7ae4) |
 | 1.1 | 2026-12-03 | §2.0 api.open, api.params, ctx.hub; §3.0 reserved ids; §4.0 core plugins (change-1577d969) |
 | 1.2 | 2026-12-04 | §4.0 core plugin docs (change-b82c3087) |
+| 1.3 | 2026-12-19 | §4.0 core plugins tests and logs (change-c33c9452) |
 
 ---
 
