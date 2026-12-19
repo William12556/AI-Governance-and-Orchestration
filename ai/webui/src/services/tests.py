@@ -258,7 +258,7 @@ def runs_dir(project_root: str | Path) -> Path:
 
 
 def _now() -> str:
-    return datetime.datetime.now().astimezone().isoformat(timespec="seconds")
+    return datetime.datetime.now().astimezone().isoformat(timespec="milliseconds")  # orders runs of one second
 
 
 def _write_record(project_root: str | Path, record: dict[str, Any]) -> None:
