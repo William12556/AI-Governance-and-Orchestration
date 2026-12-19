@@ -20,7 +20,10 @@ The operator's accept writes the document (services/writer.py). No command is ru
 model. Results are truncated to MAX_RESULT_CHARS. change-6e97d1c0: assess_approval records the planner's
 assessment of an open review of the calling session (chat/reviews.py)
 through the ToolSet's assess callable; it never approves (CON-08) and
-writes no project file. A reply uses at most
+writes no project file. change-4ada53af (FR-05): propose_commit_message
+validates a commit proposal {paths, message} (proposals.validate_commit)
+and records it through the same record callable; it runs no git command
+and writes nothing (CON-09). The operator's accept commits. A reply uses at most
 MAX_ROUNDS tool rounds (runner.py). When mcp_servers is absent or fails to
 connect, only the GUI tools are offered and the failure is reported once.
 """
@@ -43,7 +46,9 @@ MAX_RESULT_CHARS = 20000
 DEFAULT_MCP_TIMEOUT = 120.0
 PLACEHOLDER = "{PROJECT_ROOT}"
 # change-22173e83; change-6e97d1c0: assess_approval directly before propose_document, which stays last
-GUI_TOOL_NAMES = ("work_status", "read_template", "read_guide", "assess_approval", "propose_document")
+# change-4ada53af (FR-05): propose_commit_message before assess_approval
+GUI_TOOL_NAMES = ("work_status", "read_template", "read_guide", "propose_commit_message", "assess_approval",
+                  "propose_document")
 
 
 def truncate(text: str, limit: int = MAX_RESULT_CHARS) -> str:
@@ -225,6 +230,20 @@ class ToolSet:
             tool("read_guide",
                  f"One guide by exact file name. Available: {guides}.",
                  _schema({"name": _choice(list(self.guides))}, ["name"])),
+            # change-4ada53af (FR-05)
+            tool("propose_commit_message",
+                 "Record a commit proposal for the operator, who accepts, edits or rejects it in the "
+                 "chat. This tool runs no git command and writes nothing; an accepted proposal commits "
+                 "exactly these paths with a Co-Authored-By line naming you. paths: changed files as "
+                 "the Git screen lists them (repository-relative), all in the current git status; "
+                 "message: a Conventional Commits message whose first line is at most "
+                 f"{proposals.COMMIT_SUBJECT_MAX} characters, '<type>[(scope)]: <description>' with type "
+                 "feat, fix, docs, test, refactor, chore, style, perf, build or ci, optionally followed "
+                 "by a blank line and a body. An invalid proposal returns an error listing every problem.",
+                 _schema({"paths": {"type": "array", "items": {"type": "string"},
+                                    "description": "the changed files to commit"},
+                          "message": {"type": "string", "description": "the commit message"}},
+                         ["paths", "message"])),
             # change-6e97d1c0 (FR-03)
             tool("assess_approval",
                  "Record your assessment of an open review for the operator, who decides on the "
@@ -277,6 +296,8 @@ class ToolSet:
                 text = await asyncio.to_thread(self._read_guide, arguments.get("name"))
             elif name == "propose_document":  # change-22173e83
                 text = await asyncio.to_thread(self._propose, arguments)
+            elif name == "propose_commit_message":  # change-4ada53af (FR-05)
+                text = await asyncio.to_thread(self._propose_commit, arguments)
             elif name == "assess_approval":  # change-6e97d1c0 (FR-03)
                 text = await asyncio.to_thread(self._assess, arguments)
             else:
@@ -322,6 +343,19 @@ class ToolSet:
             return "Error: " + "; ".join(problems)
         if self.record is None:
             return "Error: propose_document: a proposal is recorded only in a chat reply"
+        pid = self.record(proposal)
+        return f"Proposal {pid} recorded for the operator's decision."
+
+    def _propose_commit(self, arguments: dict) -> str:
+        """
+        Validate and record a commit proposal (change-4ada53af, FR-05): the
+        same result texts as _propose. No git command runs.
+        """
+        proposal, problems = proposals.validate_commit(self.project_root, arguments)
+        if problems:
+            return "Error: " + "; ".join(problems)
+        if self.record is None:
+            return "Error: propose_commit_message: a proposal is recorded only in a chat reply"
         pid = self.record(proposal)
         return f"Proposal {pid} recorded for the operator's decision."
 

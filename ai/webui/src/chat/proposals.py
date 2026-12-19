@@ -45,6 +45,23 @@ change-b93e1a9b (work item 2c2):
                          pending proposals recorded in it (REMOVED_REASON).
     context_line()       FR-05: the decision line now goes into the next
                          operator message (context.py), not a system message.
+
+change-4ada53af (FR-05): commit proposals.
+
+    validate_commit()    {kind: commit, paths, message}: paths a non-empty
+                         list, all in the current git status (services/git.py
+                         check_paths); message non-empty, first line at most
+                         COMMIT_SUBJECT_MAX characters and matching
+                         COMMIT_SUBJECT (Conventional Commits). Every problem
+                         is listed, as validate() does.
+    record()             a commit proposal is stored as {id, kind: commit,
+                         paths, message, summary, state, review?} (review:
+                         the r-id of the commit-first request it answers,
+                         FR-06) and supersedes the earlier pending commit
+                         proposals of the same paths.
+    decide(hash=)        the accepted decision of a commit proposal records
+                         the commit's hash; annotate() passes it on and
+                         context_line() names it.
 """
 
 from __future__ import annotations
@@ -60,6 +77,7 @@ import yaml
 from chat import sessions
 from manifest import _template_block
 from services import documents
+from services import git as git_service
 
 OPS = ("create", "group")
 GENERATED_GROUPS = documents.GENERATED_GROUPS        # version_history, metadata
@@ -71,6 +89,9 @@ _SCHEMA_HEADING = re.compile(r"^## Schema[ \t]*$")
 ORIGINS = ("planner", "operator")                    # change-b93e1a9b (FR-02, FR-03)
 EDITED_PREFIX = "Edited by the operator: "           # change-b93e1a9b (FR-03)
 REMOVED_REASON = "Its reply was removed."            # change-b93e1a9b (FR-06)
+COMMIT_KIND = "commit"                               # change-4ada53af (FR-05)
+COMMIT_SUBJECT = re.compile(r"^(feat|fix|docs|test|refactor|chore|style|perf|build|ci)(\([^)]+\))?!?: .+$")
+COMMIT_SUBJECT_MAX = 72
 
 
 # --- template ---
@@ -371,6 +392,8 @@ def new_proposal_id() -> str:
 
 
 def _key(proposal: dict) -> tuple:
+    if proposal.get("kind") == COMMIT_KIND:  # change-4ada53af (FR-05): one pending proposal per path set
+        return (COMMIT_KIND, tuple(sorted(proposal.get("paths") or [])))
     group = next(iter(proposal.get("groups") or {}), None) if proposal.get("op") == "group" else None
     return (proposal.get("op"), proposal.get("uuid"), proposal.get("doc"), group)
 
@@ -396,11 +419,16 @@ def state(events: list[dict], proposal_id: str) -> str:
 
 
 def decide(store: Any, session_id: str, proposal_id: str, state_: str, *, reason: str | None = None,
-           path: str | None = None, warnings: list[str] | None = None) -> dict:
-    """Append a decision event (design §8.4); returns it."""
-    return store.append(session_id, {
-        "type": "decision", "id": _event_id(), "proposal": proposal_id, "state": state_,
-        "reason": reason, "path": path, "warnings": list(warnings or [])})
+           path: str | None = None, warnings: list[str] | None = None, hash: str | None = None) -> dict:
+    """
+    Append a decision event (design §8.4); returns it. change-4ada53af
+    (FR-05): hash, the commit of an accepted commit proposal, only when given.
+    """
+    event = {"type": "decision", "id": _event_id(), "proposal": proposal_id, "state": state_,
+             "reason": reason, "path": path, "warnings": list(warnings or [])}
+    if hash:
+        event["hash"] = hash
+    return store.append(session_id, event)
 
 
 def _event_id() -> str:
@@ -424,9 +452,16 @@ def record(store: Any, session_id: str, proposal: dict, *, origin: str | None = 
                    if e.get("type") == "proposal" and isinstance(e.get("proposal"), dict)
                    and (_key(e["proposal"]) == _key(proposal) or e["proposal"].get("id") in (supersedes or []))
                    and e["proposal"].get("id") not in decided]
-        stored = {"id": pid, "kind": "document", "op": proposal["op"], "uuid": proposal["uuid"],
-                  "doc": proposal["doc"], "fields": proposal["fields"], "groups": proposal["groups"],
-                  "summary": proposal["summary"], "state": "pending"}
+        if proposal.get("kind") == COMMIT_KIND:  # change-4ada53af (FR-05)
+            stored = {"id": pid, "kind": COMMIT_KIND, "paths": list(proposal["paths"]),
+                      "message": proposal["message"], "summary": proposal.get("summary") or "",
+                      "state": "pending"}
+            if proposal.get("review"):
+                stored["review"] = proposal["review"]  # change-4ada53af (FR-06): commit-first
+        else:
+            stored = {"id": pid, "kind": "document", "op": proposal["op"], "uuid": proposal["uuid"],
+                      "doc": proposal["doc"], "fields": proposal["fields"], "groups": proposal["groups"],
+                      "summary": proposal["summary"], "state": "pending"}
         if origin is not None:
             stored["origin"] = origin  # change-b93e1a9b (FR-03)
         store.append(session_id, {"type": "proposal", "id": _event_id(), "proposal": stored})
@@ -445,9 +480,12 @@ def annotate(events: list[dict]) -> list[dict]:
     for e in events:
         if e.get("type") == "proposal" and isinstance(e.get("proposal"), dict):
             d = decided.get(e["proposal"].get("id"))
+            decision = ({k: d.get(k) for k in ("state", "reason", "path", "warnings", "time")}
+                        if d else None)
+            if d and d.get("hash"):
+                decision["hash"] = d["hash"]  # change-4ada53af (FR-05)
             e = {**e, "proposal": {**e["proposal"], "state": d["state"] if d else "pending"},
-                 "decision": ({k: d.get(k) for k in ("state", "reason", "path", "warnings", "time")}
-                              if d else None)}
+                 "decision": decision}
         out.append(e)
     return out
 
@@ -460,6 +498,8 @@ def context_line(event: dict) -> str | None:
     if event.get("type") != "decision":
         return None
     pid, state_ = event.get("proposal"), event.get("state")
+    if state_ == "accepted" and event.get("hash"):  # change-4ada53af (FR-05)
+        return f"Proposal {pid} accepted: commit {event['hash'][:12]}"
     if state_ == "accepted":
         return f"Proposal {pid} accepted: {event.get('path') or ''}".rstrip()
     if state_ == "rejected":
@@ -525,6 +565,39 @@ def pending_all(store: Any, project_root: str | Path, manifest: Any, *, uuid: st
     for x in out:
         del x["_n"]
     return out
+
+
+# --- commit proposals (change-4ada53af, FR-05) ---
+
+def validate_commit(project_root: str | Path, args: Any) -> tuple[dict | None, list[str]]:
+    """
+    (proposal, problems) of a propose_commit_message call: proposal is
+    {kind: commit, paths, message, summary} when problems is empty.
+    """
+    if not isinstance(args, dict):
+        return None, ["the arguments must be an object"]
+    problems: list[str] = []
+    paths_, message = args.get("paths"), args.get("message")
+    if not isinstance(paths_, list) or not paths_ or not all(isinstance(p, str) for p in paths_):
+        problems.append("paths: a non-empty list of changed file paths is required")
+    else:
+        try:
+            git_service.check_paths(project_root, paths_)
+        except git_service.GitError as e:
+            problems.append(f"paths: {e}")
+    if not isinstance(message, str) or not message.strip():
+        problems.append("message: a non-empty commit message is required")
+    else:
+        subject = message.strip().splitlines()[0]
+        if len(subject) > COMMIT_SUBJECT_MAX:
+            problems.append(f"message: the first line has {len(subject)} characters; at most {COMMIT_SUBJECT_MAX}")
+        if not COMMIT_SUBJECT.match(subject):
+            problems.append("message: the first line must be '<type>[(scope)][!]: <description>' with type one "
+                            "of feat, fix, docs, test, refactor, chore, style, perf, build, ci")
+    if problems:
+        return None, problems
+    return {"kind": COMMIT_KIND, "paths": list(dict.fromkeys(paths_)), "message": message.strip(),
+            "summary": message.strip().splitlines()[0]}, []
 
 
 def _is_user(event: dict) -> bool:

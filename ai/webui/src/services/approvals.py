@@ -24,6 +24,14 @@ validation to the end of approve.py or the undo:
 
 Nothing here is offered to the planner (CON-08): only the operator's
 POST /api/approvals reaches it.
+
+change-4ada53af (FR-06, design §7.4 step 2): commit_first=(paths, message,
+trailer) commits those paths (services/git.py commit_locked) after the
+check and the re-scan and before step 2, under the same hold of
+writer.LOCK, so the approval follows the commit with no write between them.
+A failed commit raises ApprovalError 422 with git's first error line and
+nothing is approved or written. The commit changes no blob hash, so the
+review stays bound. The result then carries hash, the new commit.
 """
 
 from __future__ import annotations
@@ -33,6 +41,7 @@ import sys
 from pathlib import Path
 from typing import Any, Callable
 
+from services import git as git_service
 from services import items as items_service
 from services import writer
 
@@ -78,10 +87,12 @@ def run_approve(project_root: str | Path, uuid: str, stage: str, python: str | N
 
 def approve(project_root: str | Path, manifest: Any, uuid: str, stage: str, *,
             check: Callable[[], None] | None = None, python: str | None = None,
-            timeout: float | None = None, linter_timeout: float = writer.LINTER_TIMEOUT) -> dict[str, Any]:
+            timeout: float | None = None, linter_timeout: float = writer.LINTER_TIMEOUT,
+            commit_first: tuple[list[str], str, str | None] | None = None) -> dict[str, Any]:
     """
     Run one approval (module docstring). Returns {state, message, status_set,
-    status_undone} (change-81d5b289, FR-08).
+    status_undone} (change-81d5b289, FR-08), and hash with commit_first
+    (change-4ada53af, FR-06).
     Raises ApprovalError (409: the stage no longer needs approval; 404:
     unknown work item) or WriteError (422: linter ERROR on the status
     change), with nothing written.
@@ -95,6 +106,14 @@ def approve(project_root: str | Path, manifest: Any, uuid: str, stage: str, *,
             raise ApprovalError(404, f"work item {uuid}: not found")
         if stage not in found["approvals"]:
             raise ApprovalError(409, f"{uuid} {stage}: the stage no longer needs approval")
+        committed = None
+        if commit_first is not None:  # change-4ada53af (FR-06): the commit, then the approval
+            paths, message, trailer = commit_first
+            try:
+                committed = git_service.commit_locked(root, paths, message, trailer)
+            except git_service.GitError as e:
+                raise ApprovalError(422, f"commit failed: {e}") from e
+        extra = {"hash": committed} if committed else {}
         kind = stage_kind(manifest, stage)
         completed = (writer.complete_status_locked(root, manifest, kind, uuid, timeout=linter_timeout)
                      if kind else None)
@@ -106,8 +125,9 @@ def approve(project_root: str | Path, manifest: Any, uuid: str, stage: str, *,
                 writer.restore(root, status_set["path"], before)
             raise
         if ok:
-            return {"state": "approved", "message": text, "status_set": status_set, "status_undone": False}
+            return {"state": "approved", "message": text, "status_set": status_set, "status_undone": False,
+                    **extra}
         if status_set is not None:
             writer.restore(root, status_set["path"], before)
         return {"state": "failed", "message": text, "status_set": None,
-                "status_undone": status_set is not None}  # change-81d5b289 (FR-08)
+                "status_undone": status_set is not None, **extra}  # change-81d5b289 (FR-08)

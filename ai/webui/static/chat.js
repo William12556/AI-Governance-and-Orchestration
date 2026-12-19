@@ -125,6 +125,14 @@
   session when uuid is null, and with focus {send: text} sends text as an
   operator message in the opened session (sendText; the session's own model
   and profile), so the Engine and Git screens can ask the planner.
+  change-4ada53af (FR-05, FR-06): a commit proposal card shows the paths and
+  the message with Accept, Edit message and Reject; accepted, it shows the
+  commit's hash (and the approval when it answered a commit-first request).
+  A review card with uncommitted documents offers 'Commit documents, then
+  approve' (POST /api/reviews/commit-first) besides Approve; without a
+  usable planner model it offers the editable message 'docs(<uuid>):
+  <stage> documents' with 'Commit and approve' (POST /api/approvals with
+  commit_message, NFR-06).
   Copyright (c) 2026 William Watson. MIT License.
 */
 
@@ -746,8 +754,59 @@ export function initChat(api) {
     return String(v);
   }
 
+  /* change-4ada53af (FR-05): commit proposals */
+  function commitCard(e, running) {
+    const p = e.proposal || {};
+    const d = e.decision || null;
+    const st = p.state || 'pending';
+    const card = el('div', `msg prop ${st}`);
+    if (p.id) card.dataset.proposal = p.id;
+    const head = el('div', 'prophead');
+    head.append(el('strong', '', 'Proposal: commit'), el('span', `chip pstate ${st}`, st));
+    card.append(head, el('div', 'small muted',
+      `${(p.paths || []).length} file(s)${p.review ? ` · commit-first for review ${p.review}` : ''} · ${p.id || ''}`));
+    card.append(el('pre', 'code', p.message || ''));
+    const files = el('details', 'propbody');
+    files.append(el('summary', '', 'Paths'), el('pre', 'code', (p.paths || []).join('\n')));
+    card.append(files);
+    const note = state.cardNotes.get(p.id) || {};
+    if (d && st === 'accepted') {
+      const ok = el('div', 'small');
+      ok.append(document.createTextNode('Committed: '), el('code', '', d.hash || ''));
+      card.append(ok);
+    } else if (d && d.reason) {
+      card.append(el('div', 'small muted', `${st === 'rejected' ? 'Reason' : 'Note'}: ${d.reason}`));
+    }
+    const err = el('div', 'err small', note.error || '');
+    if (note.error) card.append(err);
+    if (st !== 'pending' || running) return card;
+    const actions = proposalActions(p, card, err);
+    const editBox = el('div', 'mact');
+    const text = el('textarea', 'preason');
+    text.rows = 3;
+    text.value = p.message || '';
+    text.setAttribute('aria-label', 'Commit message');
+    const save = button('Save message', 'b sm p', () => runBusy(save, () => act('Edit', async () => {
+      try {
+        const out = await post(`/api/proposals/${encodeURIComponent(p.id)}/edit`, { session: state.current, message: text.value });
+        showView(out.view);
+      } catch (x) {
+        state.cardNotes.set(p.id, { error: `Edit: ${x.message}` });
+        await loadSession();
+      }
+    })));
+    const cancel = button('Cancel', 'b sm', () => { editBox.hidden = true; actions.hidden = false; });
+    editBox.append(text, save, cancel);
+    editBox.hidden = true;
+    const edit = button('Edit message', 'b sm', () => { actions.hidden = true; editBox.hidden = false; text.focus(); });
+    actions.firstChild.append(edit);
+    card.append(actions, editBox);
+    return card;
+  }
+
   function proposalCard(e, running) {
     const p = e.proposal || {};
+    if (p.kind === 'commit') return commitCard(e, running);  // change-4ada53af (FR-05)
     const d = e.decision || null;
     const st = p.state || 'pending';
     const card = el('div', `msg prop ${st}`);
@@ -789,6 +848,7 @@ export function initChat(api) {
       try {
         const out = await post(`/api/proposals/${encodeURIComponent(p.id)}/accept`, { session: state.current });
         if (out.status_reset) state.cardNotes.set(p.id, { reset: out.status_reset });
+        if (out.hash && p.review) state.reviewNotes.delete(p.review);  // change-4ada53af (FR-06)
         showView(out.view);
       } catch (e) {
         state.cardNotes.set(p.id, { error: e.message });
@@ -919,7 +979,44 @@ export function initChat(api) {
         }
         keepInView('review', r.id);  // change-94f50b11 (FR-04)
       }));
-      card.append(actionRow(approve));
+      const row = actionRow(approve);
+      // change-4ada53af (FR-06): commit the uncommitted stage documents first
+      if (docs.some(d => !d.committed)) {
+        if (r.planner === false || state.unavailable) {
+          const msg = el('input', 'preason');
+          msg.type = 'text';
+          msg.value = `docs(${r.uuid}): ${r.stage} documents`;
+          msg.setAttribute('aria-label', 'Commit message');
+          const both = busyButton('Commit and approve', 'b sm', () => act('Commit and approve', async () => {
+            try {
+              const out = await post('/api/approvals', { uuid: r.uuid, stage: r.stage, session: state.current,
+                review: r.id, commit_message: msg.value });
+              state.reviewNotes.delete(r.id);
+              showView(out.view);
+            } catch (err) {
+              state.reviewNotes.set(r.id, { error: `Commit and approve: ${err.message}` });
+              await loadSession();
+            }
+            keepInView('review', r.id);
+          }));
+          row.append(msg, both);
+        } else {
+          const first = busyButton('Commit documents, then approve', 'b sm', () => act('Commit documents', async () => {
+            const body = { session: state.current, review: r.id };
+            if (modelKey()) body.model = modelKey();
+            if (profileSel.value) body.profile = profileSel.value;
+            try {
+              await post('/api/reviews/commit-first', body);
+              state.reviewNotes.delete(r.id);
+            } catch (err) {
+              state.reviewNotes.set(r.id, { error: `Commit documents: ${err.message}` });
+            }
+            await loadSession();
+          }));
+          row.append(first);
+        }
+      }
+      card.append(row);
     }
     return card;
   }

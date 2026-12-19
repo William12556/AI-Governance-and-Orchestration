@@ -100,6 +100,24 @@ not call it.
 change-ed2e387d (FR-01; audit-dc05ba17 F-01): open_review() calls
 _check_writable on the session open_item() returns, before any read or write
 of reviews, so no review or supersede enters an archived session.
+
+change-4ada53af (FR-05, FR-06): commit proposals and commit-first.
+accept() of a commit proposal validates it again and commits its paths
+(services/git.py) with the trailer 'Co-Authored-By: planner
+(<provider>:<model>)', the model of the reply that recorded it (else the
+session's model); the accepted decision records the hash. A commit
+proposal recorded in reply to a commit-first request (origin
+'commit-first', its review id on the message) carries that review; while
+the review is open, its accept commits and approves in one request through
+approvals.approve(commit_first=...), which holds writer.LOCK across both,
+and appends the approval event. A failed commit leaves the proposal
+pending, approves nothing and answers 422 with git's first error line.
+edit_proposal() of a commit proposal replaces the message only.
+commit_first_request() (POST /api/reviews/commit-first {session, review})
+sends 'Propose a commit message with propose_commit_message for exactly
+these paths:' with the review's uncommitted stage documents. approve()
+with commit_message (NFR-06: no usable planner model) commits those
+documents with that message and no trailer, then approves.
 """
 
 from __future__ import annotations
@@ -117,6 +135,7 @@ import stages
 from manifest import load_manifest, locate_manifest
 from providers import ROLES, ConfigError
 from services import approvals as approvals_service
+from services import git as git_service  # change-4ada53af (FR-05, FR-06)
 from services import config_writer  # change-b5ecda1f (FR-03 to FR-05)
 from services import items as items_service
 from services import writer
@@ -128,6 +147,11 @@ WINDOW_TTL = 60.0
 MAX_ROUNDS_LIMIT = 32  # change-b6ea5352 (FR-03): the largest tool round limit of a session
 ROUND_LIMIT_NOTE = ("\n\n[The tool round limit of {n} is reached. Give your final answer now; "
                     "no tools are available.]")
+
+
+# change-4ada53af (FR-06): the commit-first request of a review card
+COMMIT_FIRST = "commit-first"
+COMMIT_FIRST_TEXT = "Propose a commit message with propose_commit_message for exactly these paths:"
 
 
 class RequestError(Exception):
@@ -829,11 +853,14 @@ class ChatService:
             raise RequestError(400, "profile: must be a profile name", "profile")
 
     async def start(self, session_id: str, content: Any, model: str | None = None,
-                    profile: str | None = None, origin: str | None = None) -> str:
+                    profile: str | None = None, origin: str | None = None,
+                    review: str | None = None) -> str:
         """
         Validate, append the user message and start the reply. Returns the
         reply id. origin (change-81d5b289, FR-07 (c)): recorded on the
         message event when given ('review' for the review request).
+        change-4ada53af (FR-06): review, the r-id of a commit-first request,
+        recorded on the message event when given.
         """
         if not isinstance(content, str) or not content.strip():
             raise RequestError(400, "content: must be a non-empty string", "content")
@@ -845,6 +872,8 @@ class ChatService:
                      "profile": chosen.name, "time": _now()}
             if origin:
                 event["origin"] = origin
+            if review:
+                event["review"] = review  # change-4ada53af (FR-06)
             self.store.append(session_id, event)
 
         return await self._begin(session_id, model, profile, prepare)
@@ -1016,8 +1045,19 @@ class ChatService:
     # --- proposals (change-22173e83, FR-03, FR-08) ---
 
     def _recorder(self, session_id: str) -> Callable[[dict], str]:
-        """The record callable of a reply's ToolSet: stores a valid proposal in the session."""
-        return lambda proposal: proposals.record(self.store, session_id, proposal)
+        """
+        The record callable of a reply's ToolSet: stores a valid proposal in the session.
+        change-4ada53af (FR-06): a commit proposal made in reply to a
+        commit-first request carries the request's review id.
+        """
+        def record(proposal: dict) -> str:
+            if proposal.get("kind") == proposals.COMMIT_KIND:
+                events, _ = self.store.visible(session_id)
+                request = next((e for e in reversed(events) if _is_user(e)), None)
+                if request is not None and request.get("origin") == COMMIT_FIRST and request.get("review"):
+                    proposal = {**proposal, "review": request["review"]}
+            return proposals.record(self.store, session_id, proposal)
+        return record
 
     @staticmethod
     def _proposal_id(proposal_id: Any) -> str:
@@ -1065,7 +1105,8 @@ class ChatService:
         session_id = self._session_of(body)
 
         def work() -> dict:
-            self._pending(session_id, proposal_id)
+            if self._pending(session_id, proposal_id)["proposal"].get("kind") == proposals.COMMIT_KIND:
+                return self._accept_commit(session_id, proposal_id)  # change-4ada53af (FR-05, FR-06)
             manifest = self.manifest()
             raw: dict = {}
 
@@ -1091,6 +1132,101 @@ class ChatService:
                     "view": self.view(session_id, fresh=True)}
 
         return await self._act(session_id, work)
+
+    # --- commit proposals (change-4ada53af, FR-05, FR-06) ---
+
+    def _proposal_model(self, session_id: str, proposal_id: str) -> str:
+        """'<provider>:<model>' of the reply that recorded the proposal, else of the session."""
+        events, _ = self.store.visible(session_id)
+        index = next((i for i, e in enumerate(events) if e.get("type") == "proposal"
+                      and isinstance(e.get("proposal"), dict) and e["proposal"].get("id") == proposal_id), None)
+        model = None
+        for e in reversed(events[:index] if index is not None else events):
+            if isinstance(e.get("model"), dict) and e["model"].get("model"):
+                model = e["model"]
+                break
+        if model is None:
+            entry = self.store.get(session_id) or {}
+            model = entry.get("model") if isinstance(entry.get("model"), dict) else None
+        if not model:
+            return "unknown"
+        return f"{model.get('provider') or 'unknown'}:{model.get('model')}"
+
+    def _accept_commit(self, session_id: str, proposal_id: str) -> dict:
+        """
+        Accept a commit proposal (FR-05): validate again, commit with the
+        planner trailer and record the hash; with an open linked review,
+        commit and approve under one hold of writer.LOCK (FR-06). Blocking.
+        Returns {hash, approved, view}.
+        """
+        raw = self._pending(session_id, proposal_id)["proposal"]
+        proposal, problems = proposals.validate_commit(self.project_root, {
+            "paths": raw.get("paths"), "message": raw.get("message")})
+        if problems:
+            raise RequestError(422, "Proposal no longer valid: " + "; ".join(problems))
+        trailer = f"Co-Authored-By: planner ({self._proposal_model(session_id, proposal_id)})"
+        review_id = raw.get("review")
+        events, _ = self.store.visible(session_id)
+        review = reviews.find(events, review_id) if isinstance(review_id, str) else None
+        approved = False
+        if review is not None and reviews.state(events, review_id) == reviews.OPEN:
+            result = self._approve_locked(session_id, review_id, review["uuid"], review["stage"],
+                                          commit_first=(proposal["paths"], proposal["message"], trailer),
+                                          proposal_id=proposal_id)
+            h = result.get("hash")
+            approved = result["state"] == "approved"
+        else:
+            try:
+                h = git_service.commit(self.project_root, proposal["paths"], proposal["message"], trailer)
+            except git_service.GitError as e:
+                raise RequestError(422, f"commit failed: {e}") from None
+            proposals.decide(self.store, session_id, proposal_id, "accepted", hash=h)
+        self.publish("state", {"areas": ["git"]})
+        return {"hash": h, "approved": approved, "view": self.view(session_id, fresh=True)}
+
+    def _review_paths(self, uuid: str, stage: str) -> list[str]:
+        """The uncommitted stage documents of uuid as repository-relative paths (FR-06). Blocking."""
+        root = self.project_root
+        manifest = self.manifest()
+        found = items_service.item(root, manifest, uuid)
+        if found is None:
+            raise RequestError(404, f"work item {uuid}: not found", "uuid")
+        prefix = items_service._git_prefix(root)
+        if prefix is None:
+            raise RequestError(409, "the project is not in a git repository")
+        dirty = items_service.dirty_paths(root, prefix)
+        docs = [d["path"].replace("\\", "/") for d in found.get("documents") or [] if d.get("stage") == stage]
+        return [prefix + p for p in docs if p in dirty]
+
+    async def commit_first_request(self, body: dict) -> dict:
+        """
+        POST /api/reviews/commit-first {session, review} (FR-06): sends, in
+        the review's session, the request for a commit proposal of exactly
+        the review's uncommitted stage documents, with origin 'commit-first'
+        and the review id. 404 unknown session or review, 409 review not
+        open, no uncommitted stage document, or while a reply runs. Returns
+        {reply}.
+        """
+        session_id = self._session_of(body)
+        review_id = body.get("review")
+
+        def work() -> list[str]:
+            events, _ = self.store.visible(session_id)
+            review = reviews.find(events, review_id) if isinstance(review_id, str) else None
+            if review is None:
+                raise RequestError(404, f"review {review_id}: not found in session {session_id}", "review")
+            if reviews.state(events, review_id) != reviews.OPEN:
+                raise RequestError(409, f"review {review_id} is {reviews.state(events, review_id)}, not open",
+                                   "review")
+            found = self._review_paths(review["uuid"], review["stage"])
+            if not found:
+                raise RequestError(409, "the stage documents are committed; use Approve", "review")
+            return found
+
+        found = await self._act(session_id, work)
+        text = "\n".join([COMMIT_FIRST_TEXT, *[f"- {p}" for p in found]])
+        return {"reply": await self.start(session_id, text, body.get("model"), body.get("profile"),
+                                          origin=COMMIT_FIRST, review=review_id)}
 
     def list_proposals(self, query: Any) -> dict:
         """
@@ -1156,6 +1292,18 @@ class ChatService:
 
         def work() -> dict:
             raw = self._pending(session_id, proposal_id)["proposal"]
+            if raw.get("kind") == proposals.COMMIT_KIND:  # change-4ada53af (FR-05): the message only
+                proposal, problems = proposals.validate_commit(self.project_root, {
+                    "paths": raw.get("paths"), "message": body.get("message")})
+                if problems:
+                    raise RequestError(400, "Edit not valid: " + "; ".join(problems), "message")
+                if raw.get("review"):
+                    proposal["review"] = raw["review"]
+                pid = proposals.record(self.store, session_id, proposal, origin="operator",
+                                       supersedes=[proposal_id])
+                view = self.view(session_id)
+                found = proposals.find(view["events"], pid) if view else None
+                return {"proposal": found["proposal"] if found else None, "view": view}
             args = {key: raw.get(key) for key in ("op", "uuid", "doc", "fields", "groups")}
             for key in ("fields", "groups"):
                 if body.get(key) is not None:
@@ -1355,28 +1503,27 @@ class ChatService:
         uuid, stage = self._uuid_stage(body)
         session_id = self._session_of(body)
         review_id = body.get("review")
+        commit_message = body.get("commit_message")  # change-4ada53af (FR-06, NFR-06)
+        if commit_message is not None and (not isinstance(commit_message, str) or not commit_message.strip()):
+            raise RequestError(400, "commit_message: a non-empty commit message is required", "commit_message")
 
         def work() -> dict:
             self._open_review_of(session_id, review_id, uuid, stage)
-            manifest = self.manifest()
-
-            def check() -> None:
-                """Inside writer.LOCK: the review is open and its content unchanged (change-81d5b289, FR-04 (c))."""
-                review = self._open_review_of(session_id, review_id, uuid, stage)
-                reason = self._stale_reason(manifest, review)
-                if reason:
-                    self._supersede(session_id, review_id, reason)
-                    raise RequestError(409, f"review {review_id} is superseded: {reason}; "
-                                            f"open a new review with Review and approve", "review")
-
-            result = approvals_service.approve(self.project_root, manifest, uuid, stage, check=check)
-            reviews.record_approval(self.store, session_id, review_id, result["state"], result["message"],
-                                    result["status_set"], result["status_undone"])  # change-81d5b289 (FR-08)
+            commit_first = None
+            if commit_message is not None:
+                found = self._review_paths(uuid, stage)
+                if not found:
+                    raise RequestError(409, "the stage documents are committed; use Approve", "review")
+                commit_first = (found, commit_message.strip(), None)
+            result = self._approve_locked(session_id, review_id, uuid, stage, commit_first=commit_first)
             if result["state"] != "approved":
                 raise approvals_service.ApprovalError(
                     422, reviews.first_line(result["message"]) or "approve.py failed", result["message"])
-            return {"message": result["message"], "status_set": result["status_set"],
-                    "view": self.view(session_id, fresh=True)}
+            out = {"message": result["message"], "status_set": result["status_set"],
+                   "view": self.view(session_id, fresh=True)}
+            if result.get("hash"):
+                out["hash"] = result["hash"]
+            return out
 
         out = await self._act(session_id, work)
         # change-6e97d1c0 amendment 1: ai/approvals.yaml is outside the hub's
@@ -1385,6 +1532,35 @@ class ChatService:
         # cached work items and dashboard and refreshes the open screens.
         self.publish("state", {"areas": ["workspace"]})
         return out
+
+    def _approve_locked(self, session_id: str, review_id: str, uuid: str, stage: str, *,
+                        commit_first: tuple | None = None, proposal_id: str | None = None) -> dict:
+        """
+        approvals.approve with the review check (change-81d5b289, FR-04 (c))
+        and the approval event; change-4ada53af (FR-06): commit_first is
+        passed on, and the accepted decision of proposal_id is appended as
+        soon as the commit exists. Blocking. Returns approve()'s result.
+        """
+        manifest = self.manifest()
+
+        def check() -> None:
+            """Inside writer.LOCK: the review is open and its content unchanged (change-81d5b289, FR-04 (c))."""
+            review = self._open_review_of(session_id, review_id, uuid, stage)
+            reason = self._stale_reason(manifest, review)
+            if reason:
+                self._supersede(session_id, review_id, reason)
+                raise RequestError(409, f"review {review_id} is superseded: {reason}; "
+                                        f"open a new review with Review and approve", "review")
+
+        result = approvals_service.approve(self.project_root, manifest, uuid, stage, check=check,
+                                           commit_first=commit_first)
+        if proposal_id is not None and result.get("hash"):
+            proposals.decide(self.store, session_id, proposal_id, "accepted", hash=result["hash"])
+        reviews.record_approval(self.store, session_id, review_id, result["state"], result["message"],
+                                result["status_set"], result["status_undone"])  # change-81d5b289 (FR-08)
+        if commit_first is not None:
+            self.publish("state", {"areas": ["git"]})
+        return result
 
     async def _append(self, session_id: str, event: dict) -> None:
         await asyncio.to_thread(self.store.append, session_id, event)
