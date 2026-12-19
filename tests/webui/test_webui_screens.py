@@ -55,7 +55,8 @@ def test_t10_routes(server, fixture_root):
     screens = [(s["id"], s["label"], s["order"]) for s in got["/api/shell"][2]["screens"]]
     assert screens == [("dashboard", "Dashboard", 10), ("items", "Work items", 20),
                        ("docs", "Documents", 30),  # docs: change-b82c3087 (amendment 2)
-                       ("engine", "Engine", 50)]  # change-4ada53af (operator decision 2026-12-19)
+                       ("engine", "Engine", 50),  # change-4ada53af (operator decision 2026-12-19)
+                       ("git", "Git", 90)]  # change-4ada53af (operator decision 2026-12-19)
 
     status, ctype, body = got["/api/dashboard/"]
     assert status == 200 and ctype.startswith("application/json")

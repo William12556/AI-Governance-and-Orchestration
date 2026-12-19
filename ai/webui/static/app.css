@@ -254,3 +254,19 @@ tr.prow:not(.sel){background:light-dark(#f2f7ff,#18202c)}
 .engine-screen .engine-runhead h2{margin:0}
 .engine-screen .engine-text{white-space:pre-wrap;max-height:240px;overflow:auto}
 .engine-screen .engine-log{font-family:var(--mono);font-size:12px;background:var(--panel);border:1px solid var(--border);border-radius:6px;padding:8px 10px;height:300px;overflow:auto;white-space:pre-wrap;margin:0}
+/* git */
+/* change-4ada53af (FR-04): Git screen, after the prototype's vGit; scoped to .git-screen */
+.git-screen .git-check{width:28px}
+.git-screen .git-status{width:28px}
+.git-screen .git-message{width:100%;margin-top:10px;font-family:inherit;box-sizing:border-box}
+.git-screen .git-actions{margin-top:8px}
+.git-screen .git-alert{margin-top:8px}
+.git-screen .git-alert .row{margin-top:6px}
+.git-screen .diff{font-family:var(--mono);font-size:12px;white-space:pre;background:var(--panel);border-radius:6px;padding:8px 10px;overflow:auto;min-height:120px;max-height:420px}
+.git-screen .diff .add{color:var(--ok)}
+.git-screen .diff .del{color:var(--err)}
+.git-screen .diff .hdr{color:var(--muted)}
+.git-screen .alert.error{border-color:var(--err)}
+.git-screen .alert.warn{border-color:var(--warn)}
+.git-screen tr.grp td{background:var(--panel);font-weight:600;font-size:12px;padding:5px 8px}
+.git-screen .s-await{border-color:var(--warn);color:var(--warn)}
