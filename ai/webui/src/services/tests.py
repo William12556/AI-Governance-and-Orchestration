@@ -1,0 +1,560 @@
+"""
+Test runner service of the web GUI (design-7d400678 §6.0, §7.8, §9.2;
+requirements FR-15-04 to FR-15-08; change-c33c9452 FR-01, FR-02).
+
+Test targets (FR-01) come from webui.test_targets in ai/config.yaml. A
+target entry has name (non-empty, unique), location (optional text, shown
+only), prepare, run and collect (strings; run required), levels (non-empty
+list of strings) and timeout_seconds (optional positive integer, default
+DEFAULT_TIMEOUT). An entry breaking these rules is listed in errors as
+'<name or index>: <field>: <reason>' and not offered. With the key absent or
+empty, the built-in target BUILTIN applies. A configured list replaces it.
+
+A test run (FR-02) uses one target, one level and a targets list. Its
+commands are taken from the target only, never from the browser:
+{python} is webui.python (a leading ~/ expanded), else the GUI's interpreter
+(the rule of approvals.run_approve); {targets} is the targets list, each
+entry shlex.quote'd and joined by spaces; the whole command is then split
+with shlex.split and run without a shell, in the project root, in its own
+process group, stdout and stderr merged. Order prepare, run, collect; an
+empty command is skipped. prepare failing ends the run with error; run
+failing gives fail but collect still runs; collect failing after a pass
+gives error. The timeout applies per command; a command that times out or
+cannot start gives error with the reason in the record's message (after
+run, collect still runs). Output lines are published
+as tests.output {run, lines} at most every PUBLISH_INTERVAL s; the last
+event also carries ended: true and the status.
+
+Only one test run at a time per GUI process, and none while the engine
+runs (engine_control.engine_state). cancel() sends SIGTERM to the process
+group, SIGKILL after KILL_GRACE s; the status is cancelled.
+
+The record <state_dir>/tests/<run-id>.json (run-id 't-' plus 8 hex) is
+written atomically at the start (ended null) and at the end. A record whose
+ended is null and which is not the active run is listed with status
+'interrupted' (the GUI stopped during the run). The engine's reset removes
+listed state files only, so the tests/ folder stays.
+
+No model call (NFR-06); nothing here is offered to the planner.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import datetime
+import json
+import os
+import re
+import secrets
+import shlex
+import signal
+import sys
+import time
+import weakref
+from pathlib import Path
+from typing import Any, Callable
+
+import yaml
+
+import engine_control
+import paths
+from atomic import write_atomic
+
+CONFIG_REL = "ai/config.yaml"
+RUNS_DIR = "tests"
+STEPS = ("prepare", "run", "collect")
+DEFAULT_TIMEOUT = 3600
+PUBLISH_INTERVAL = 0.2
+KILL_GRACE = 5.0
+OUTPUT_KEEP = 2000
+TARGETED, INTEGRATION, FULL = "targeted", "integration", "full suite"
+INTEGRATION_DIR = "tests/integration"
+BUILTIN = {"name": "local", "location": "", "prepare": "", "run": "{python} -m pytest -q {targets}",
+           "collect": "", "levels": [TARGETED, INTEGRATION, FULL], "timeout_seconds": DEFAULT_TIMEOUT}
+# The argument shown in place of the targets list in commands() (FR-03 display)
+TARGETS_MARK = "\x00targets\x00"
+_RUN_ID = re.compile(r"^t-[0-9a-f]{8}$")
+_COUNT = re.compile(r"(\d+) (passed|failed|errors?|skipped)\b")
+
+
+class TestRunError(Exception):
+    """A refused test run (change-c33c9452 FR-02): HTTP status, message and the field at fault."""
+
+    __test__ = False  # not a pytest class
+
+    def __init__(self, message: str, status: int = 409, field: str | None = None) -> None:
+        super().__init__(message)
+        self.message = message
+        self.status = status
+        self.field = field
+
+
+# --- configuration (FR-01) ---
+
+def read_config(project_root: str | Path) -> dict[str, Any]:
+    """ai/config.yaml as a mapping; {} when missing or not readable."""
+    try:
+        data = yaml.safe_load((Path(project_root) / CONFIG_REL).read_text(encoding="utf-8"))
+    except Exception:  # noqa: BLE001 - a missing or broken file means defaults
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def webui_config(project_root: str | Path) -> dict[str, Any]:
+    """The webui: block of ai/config.yaml; {} when absent or not a mapping."""
+    webui = read_config(project_root).get("webui")
+    return webui if isinstance(webui, dict) else {}
+
+
+def python(project_root: str | Path) -> str:
+    """webui.python (a leading ~/ expanded), else the GUI's interpreter (change-c33c9452 FR-02)."""
+    value = webui_config(project_root).get("python")
+    if isinstance(value, str) and value.strip():
+        value = value.strip()
+        return os.path.expanduser(value) if value.startswith("~/") else value
+    return sys.executable
+
+
+def _check_target(entry: Any) -> tuple[dict[str, Any] | None, list[tuple[str, str]]]:
+    """(the normalised target or None, [(field, reason)]) for one configured entry (FR-01)."""
+    if not isinstance(entry, dict):
+        return None, [("entry", "must be a mapping")]
+    problems: list[tuple[str, str]] = []
+    name = entry.get("name")
+    if not isinstance(name, str) or not name.strip():
+        problems.append(("name", "must be a non-empty string"))
+    location = entry.get("location")
+    if location is not None and not isinstance(location, str):
+        problems.append(("location", "must be a string"))
+    for step in STEPS:
+        value = entry.get(step)
+        if step == "run":
+            if not isinstance(value, str) or not value.strip():
+                problems.append(("run", "required: a non-empty command"))
+        elif value is not None and not isinstance(value, str):
+            problems.append((step, "must be a string"))
+    for step in STEPS:
+        value = entry.get(step)
+        if isinstance(value, str) and value.strip():
+            try:
+                shlex.split(value)
+            except ValueError as e:
+                problems.append((step, f"cannot be split: {e}"))
+    levels = entry.get("levels")
+    if (not isinstance(levels, list) or not levels
+            or not all(isinstance(lv, str) and lv.strip() for lv in levels)):
+        problems.append(("levels", "must be a non-empty list of strings"))
+    timeout = entry.get("timeout_seconds")
+    if timeout is not None and (not isinstance(timeout, int) or isinstance(timeout, bool) or timeout <= 0):
+        problems.append(("timeout_seconds", "must be a positive integer"))
+    if problems:
+        return None, problems
+    return {"name": name.strip(), "location": location or "",
+            "prepare": entry.get("prepare") or "", "run": entry["run"],
+            "collect": entry.get("collect") or "", "levels": [lv.strip() for lv in levels],
+            "timeout_seconds": timeout or DEFAULT_TIMEOUT}, []
+
+
+def targets(project_root: str | Path) -> dict[str, Any]:
+    """
+    {targets, errors, builtin} (change-c33c9452 FR-01). Absent or empty
+    webui.test_targets: the built-in target and builtin True. A configured
+    list replaces it; invalid entries are only listed in errors.
+    """
+    configured = webui_config(project_root).get("test_targets")
+    if configured is None or configured == [] or configured == "":
+        return {"targets": [dict(BUILTIN, levels=list(BUILTIN["levels"]))], "errors": [], "builtin": True}
+    if not isinstance(configured, list):
+        return {"targets": [], "errors": ["webui.test_targets: must be a list"], "builtin": False}
+    found: list[dict[str, Any]] = []
+    errors: list[str] = []
+    for index, entry in enumerate(configured):
+        target, problems = _check_target(entry)
+        label = (entry.get("name") if isinstance(entry, dict) and isinstance(entry.get("name"), str)
+                 and entry.get("name").strip() else str(index))
+        if target is not None and any(t["name"] == target["name"] for t in found):
+            problems = [("name", "used by an earlier target")]
+            target = None
+        errors.extend(f"{label}: {field}: {reason}" for field, reason in problems)
+        if target is not None:
+            found.append(target)
+    return {"targets": found, "errors": errors, "builtin": False}
+
+
+def find_target(project_root: str | Path, name: str) -> dict[str, Any] | None:
+    """The valid target with this name, or None."""
+    return next((t for t in targets(project_root)["targets"] if t["name"] == name), None)
+
+
+# --- commands (FR-02) ---
+
+def substitute(template: str, python_path: str, target_list: list[str]) -> list[str]:
+    """
+    One command as an argument list (change-c33c9452 FR-02): {python} and
+    {targets} (each target shlex.quote'd, joined by spaces) replaced in the
+    text, then shlex.split. An empty template gives [].
+    """
+    if not template or not template.strip():
+        return []
+    text = template.replace("{python}", shlex.quote(python_path))
+    text = text.replace("{targets}", " ".join(shlex.quote(t) for t in target_list))
+    return shlex.split(text)
+
+
+def commands(target: dict[str, Any], python_path: str, target_list: list[str]) -> dict[str, list[str]]:
+    """{prepare, run, collect}: the argument lists of the target's commands."""
+    return {step: substitute(target.get(step) or "", python_path, target_list) for step in STEPS}
+
+
+def validate_targets(project_root: str | Path, value: Any) -> list[str]:
+    """
+    The targets list of a run (change-c33c9452 FR-02): relative paths inside
+    the project that exist, with no '..' segment and no leading '-'.
+    Raises TestRunError(400, field targets) otherwise.
+    """
+    if value is None:
+        return []
+    if not isinstance(value, list) or not all(isinstance(t, str) for t in value):
+        raise TestRunError("targets: must be a list of paths", 400, "targets")
+    root = Path(project_root).resolve()
+    out: list[str] = []
+    for raw in value:
+        t = raw.strip()
+        if not t:
+            continue
+        if t.startswith("-"):
+            raise TestRunError(f"targets: {t}: must not start with '-'", 400, "targets")
+        if os.path.isabs(t) or t.startswith("~"):
+            raise TestRunError(f"targets: {t}: must be a path relative to the project", 400, "targets")
+        if ".." in re.split(r"[\\/]", t):
+            raise TestRunError(f"targets: {t}: must not contain '..'", 400, "targets")
+        full = (root / t).resolve()
+        if full != root and root not in full.parents:
+            raise TestRunError(f"targets: {t}: outside the project", 400, "targets")
+        if not full.exists():
+            raise TestRunError(f"targets: {t}: not found", 400, "targets")
+        out.append(t)
+    return out
+
+
+# --- output and records ---
+
+def parse_counts(lines: list[str]) -> dict[str, int] | None:
+    """{passed, failed, errors, skipped} from the last pytest summary line, else None (FR-02)."""
+    for line in reversed(lines):
+        found = _COUNT.findall(line)
+        if not found:
+            continue
+        counts = {"passed": 0, "failed": 0, "errors": 0, "skipped": 0}
+        for number, word in found:
+            key = "errors" if word.startswith("error") else word
+            counts[key] += int(number)
+        return counts
+    return None
+
+
+def runs_dir(project_root: str | Path) -> Path:
+    """<state_dir>/tests (change-c33c9452 FR-02)."""
+    return paths.state_dir(project_root) / RUNS_DIR
+
+
+def _now() -> str:
+    return datetime.datetime.now().astimezone().isoformat(timespec="seconds")
+
+
+def _write_record(project_root: str | Path, record: dict[str, Any]) -> None:
+    folder = runs_dir(project_root)
+    folder.mkdir(parents=True, exist_ok=True)
+    write_atomic(folder / f"{record['id']}.json", json.dumps(record, indent=1))
+
+
+def _shown(record: dict[str, Any], active_id: str | None) -> dict[str, Any]:
+    """A record as listed: status 'interrupted' when ended is null and it is not the active run (FR-02)."""
+    if record.get("ended") is None and record.get("id") != active_id:
+        record = dict(record, status="interrupted")
+    return record
+
+
+def read_run(project_root: str | Path, run_id: str, active_id: str | None = None) -> dict[str, Any] | None:
+    """One run record, or None for an unknown or malformed id."""
+    if not isinstance(run_id, str) or not _RUN_ID.match(run_id):
+        return None
+    try:
+        record = json.loads((runs_dir(project_root) / f"{run_id}.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return _shown(record, active_id) if isinstance(record, dict) else None
+
+
+def runs(project_root: str | Path, uuid: str | None = None, active_id: str | None = None,
+         with_output: bool = False) -> list[dict[str, Any]]:
+    """
+    Run records, newest first; uuid given: only that work item's runs. The
+    output lines are left out unless with_output (change-c33c9452 FR-02).
+    """
+    folder = runs_dir(project_root)
+    out: list[dict[str, Any]] = []
+    try:
+        names = [n for n in os.listdir(folder) if n.endswith(".json") and _RUN_ID.match(n[:-5])]
+    except OSError:
+        return []
+    for name in names:
+        record = read_run(project_root, name[:-5], active_id)
+        if record is None or (uuid is not None and record.get("uuid") != uuid):
+            continue
+        if not with_output:
+            record = {k: v for k, v in record.items() if k != "output"}
+        out.append(record)
+    out.sort(key=lambda r: (str(r.get("started") or ""), str(r.get("id"))), reverse=True)
+    return out
+
+
+# --- prefilled targets (FR-02 per level) ---
+
+def _deliverable_tests(view: dict[str, Any]) -> list[str]:
+    """The paths under tests/ in a prompt view's deliverable files (comma-separated entries split)."""
+    group = next((g for g in view.get("groups") or [] if g.get("name") == "deliverable"), None)
+    files = (group or {}).get("value")
+    files = files.get("files") if isinstance(files, dict) else None
+    out: list[str] = []
+    for entry in files if isinstance(files, list) else []:
+        path = entry.get("path") if isinstance(entry, dict) else entry
+        if not isinstance(path, str):
+            continue
+        for part in path.split(","):
+            part = part.strip()
+            if part.startswith("tests/") and part not in out:
+                out.append(part)
+    return out
+
+
+def targeted_paths(project_root: str | Path, manifest: Any, uuid: str | None,
+                   listed: list[dict[str, Any]] | None = None) -> list[str]:
+    """The tests/ paths of the item's active prompt document (documents service), else []."""
+    from services import documents  # local: documents imports nothing from here
+    if not uuid:
+        return []
+    entries = documents.list_documents(project_root, manifest) if listed is None else listed
+    for doc in entries:
+        if doc["kind"] == "prompt" and doc["uuid"] == uuid and not doc["closed"]:
+            view = documents.view(project_root, manifest, doc["path"], entries)
+            if view is not None:
+                return _deliverable_tests(view)
+    return []
+
+
+def prefill(project_root: str | Path, manifest: Any, uuid: str | None, level: str,
+            listed: list[dict[str, Any]] | None = None) -> list[str]:
+    """
+    Targets prefilled for a level (change-c33c9452 FR-02): targeted -> the
+    prompt's tests/ paths; integration -> tests/integration when it exists;
+    any other level -> [].
+    """
+    if level == TARGETED:
+        return targeted_paths(project_root, manifest, uuid, listed)
+    if level == INTEGRATION:
+        return [INTEGRATION_DIR] if (Path(project_root) / INTEGRATION_DIR).is_dir() else []
+    return []
+
+
+# --- the runner (FR-02) ---
+
+def engine_running(project_root: str | Path) -> bool:
+    """True while an engine run is in progress (read-only engine status)."""
+    return engine_control.engine_state(paths.state_dir(project_root)).get("status") == "running"
+
+
+class Runner:
+    """
+    The one test run of a GUI process (change-c33c9452 FR-02). start()
+    validates and starts a run as a task; cancel() ends it.
+    """
+
+    def __init__(self, project_root: str | Path, publish: Callable[[str, Any], None]) -> None:
+        self.project_root = Path(project_root)
+        self.publish = publish
+        self.record: dict[str, Any] | None = None
+        self.output: list[str] = []
+        self.task: asyncio.Task | None = None
+        self._proc: asyncio.subprocess.Process | None = None
+        self._cancelled = False
+        self._pending: list[str] = []
+        self._last_publish = 0.0
+
+    @property
+    def active(self) -> dict[str, Any] | None:
+        """The running record with its output so far, or None."""
+        if self.record is None or self.record.get("ended") is not None:
+            return None
+        return dict(self.record, output=list(self.output[-OUTPUT_KEEP:]))
+
+    def active_id(self) -> str | None:
+        active = self.active
+        return active["id"] if active else None
+
+    def check(self, target_name: Any, level: Any = None, *, step: str | None = None) -> dict[str, Any]:
+        """The target, or TestRunError: a run is active, the engine runs, unknown target or level."""
+        if self.active is not None:
+            raise TestRunError("a test run is in progress")
+        if engine_running(self.project_root):
+            raise TestRunError("an engine run is in progress; test runs wait until it ends")
+        target = find_target(self.project_root, target_name) if isinstance(target_name, str) else None
+        if target is None:
+            raise TestRunError(f"unknown test target: {target_name}", 409, "target")
+        if step is None and level not in target["levels"]:
+            raise TestRunError(f"unknown level for {target['name']}: {level}", 409, "level")
+        if step is not None and not (target.get(step) or "").strip():
+            raise TestRunError(f"test target {target['name']} has no {step} command", 409, "target")
+        return target
+
+    def start(self, uuid: str | None, target_name: Any, level: Any, target_list: Any,
+              *, only: str | None = None) -> dict[str, Any]:
+        """
+        Validate and start a run; returns the record (status running).
+        only='collect' runs the target's collect command alone (Logs, FR-05).
+        """
+        target = self.check(target_name, level, step=only)
+        checked = validate_targets(self.project_root, target_list)
+        py = python(self.project_root)
+        argv = commands(target, py, checked)
+        steps = [only] if only else list(STEPS)
+        record = {"id": "t-" + secrets.token_hex(4), "uuid": uuid if isinstance(uuid, str) and uuid else None,
+                  "target": target["name"], "level": level if only is None else None,
+                  "targets": checked, "commands": {s: argv[s] for s in steps if argv[s]},
+                  "started": _now(), "ended": None, "status": "running", "exit_codes": {},
+                  "counts": None, "message": None, "output": []}
+        if only:
+            record["kind"] = only
+        self.record, self.output, self._pending, self._cancelled = record, [], [], False
+        _write_record(self.project_root, record)
+        self.task = asyncio.create_task(self._run(record, steps, target["timeout_seconds"]))
+        return dict(record)
+
+    async def run(self, uuid: str | None, target_name: Any, level: Any, target_list: Any,
+                  *, only: str | None = None) -> dict[str, Any]:
+        """start() and wait for the end; returns the final record."""
+        self.start(uuid, target_name, level, target_list, only=only)
+        assert self.task is not None
+        return await self.task
+
+    async def cancel(self) -> dict[str, Any] | None:
+        """End the active run's process group (SIGTERM, SIGKILL after KILL_GRACE s); None when idle."""
+        if self.active is None or self.task is None:
+            return None
+        self._cancelled = True
+        await self._terminate()
+        return await self.task
+
+    async def _terminate(self) -> None:
+        proc = self._proc
+        if proc is None or proc.returncode is not None:
+            return
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(proc.pid, signal.SIGTERM)
+        try:
+            await asyncio.wait_for(proc.wait(), KILL_GRACE)
+        except asyncio.TimeoutError:
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.killpg(proc.pid, signal.SIGKILL)
+            await proc.wait()
+
+    def _line(self, record: dict[str, Any], line: str) -> None:
+        self.output.append(line)
+        self._pending.append(line)
+        now = time.monotonic()
+        if now - self._last_publish >= PUBLISH_INTERVAL:
+            self._flush(record)
+
+    def _flush(self, record: dict[str, Any], **extra: Any) -> None:
+        if self._pending or extra:
+            self.publish("tests.output", {"run": record["id"], "lines": self._pending, **extra})
+            self._pending = []
+            self._last_publish = time.monotonic()
+
+    async def _command(self, record: dict[str, Any], step: str, argv: list[str],
+                       timeout: float) -> tuple[int | None, str | None]:
+        """(exit code, problem) of one command; problem is 'timeout', a start failure or None."""
+        self._line(record, f"$ {' '.join(shlex.quote(a) for a in argv)}")
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                *argv, cwd=str(self.project_root), stdin=asyncio.subprocess.DEVNULL,
+                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT, start_new_session=True)
+        except OSError as e:
+            return None, f"{step}: could not start: {e.strerror or e}"
+        self._proc = proc
+
+        async def pump() -> None:
+            assert proc.stdout is not None
+            while True:
+                raw = await proc.stdout.readline()
+                if not raw:
+                    break
+                self._line(record, raw.decode("utf-8", errors="replace").rstrip("\r\n"))
+            await proc.wait()
+
+        try:
+            await asyncio.wait_for(pump(), timeout)
+        except asyncio.TimeoutError:
+            await self._terminate()
+            return proc.returncode, f"{step}: timeout after {timeout:g} s"
+        finally:
+            self._proc = None
+        return proc.returncode, None
+
+    async def _run(self, record: dict[str, Any], steps: list[str], timeout: float) -> dict[str, Any]:
+        status = "pass"
+        try:
+            for step in steps:
+                argv = record["commands"].get(step)
+                if not argv:
+                    continue
+                if self._cancelled:
+                    break
+                rc, problem = await self._command(record, step, argv, timeout)
+                record["exit_codes"][step] = rc
+                if self._cancelled:
+                    break
+                if problem is not None:
+                    record["message"] = problem
+                    self._line(record, problem)
+                    status = "error"
+                    if step != "run":
+                        break
+                    continue
+                if rc != 0:
+                    if step == "prepare":
+                        status = "error"
+                        record["message"] = f"prepare: exit status {rc}"
+                        break
+                    if step == "run":
+                        status = "fail"
+                    elif status == "pass":
+                        status = "error"
+                        record["message"] = f"{step}: exit status {rc}"
+            if self._cancelled:
+                status = "cancelled"
+        except asyncio.CancelledError:
+            status = "cancelled"
+            await self._terminate()
+            raise
+        finally:
+            record["status"] = status
+            record["ended"] = _now()
+            record["counts"] = parse_counts(self.output)
+            record["output"] = self.output[-OUTPUT_KEEP:]
+            with contextlib.suppress(OSError):
+                _write_record(self.project_root, record)
+            self._flush(record, ended=True, status=status)
+        return dict(record)
+
+
+_runners: "weakref.WeakKeyDictionary[Any, Runner]" = weakref.WeakKeyDictionary()
+
+
+def runner(ctx: Any) -> Runner:
+    """The Runner of a plugin context (one per GUI process), shared by the tests and logs plugins."""
+    found = _runners.get(ctx)
+    if found is None:
+        found = _runners[ctx] = Runner(ctx.project_root, ctx.publish)
+    return found
