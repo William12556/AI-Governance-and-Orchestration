@@ -3,7 +3,7 @@
 Created: 2026 November 30
 
 **UUID:** `7d400678`
-**Status:** Approved 2026-11-30 (v1.0); amended 2026-12-03 (v1.1 to v1.3) and 2026-12-04 (v1.4 to v1.6) and 2026-12-07 (v1.7 and v1.8) and 2026-12-08 (v1.9) and 2026-12-11 (v1.10 and v1.11) and 2026-12-12 (v1.12 and v1.13) and 2026-12-16 (v1.14 and v1.15) and 2026-12-17 (v1.16 to v1.21) and 2026-12-18 (v1.22); 2026-12-19 (v1.23 and v1.24, approved by the operator).
+**Status:** Approved 2026-11-30 (v1.0); amended 2026-12-03 (v1.1 to v1.3) and 2026-12-04 (v1.4 to v1.6) and 2026-12-07 (v1.7 and v1.8) and 2026-12-08 (v1.9) and 2026-12-11 (v1.10 and v1.11) and 2026-12-12 (v1.12 and v1.13) and 2026-12-16 (v1.14 and v1.15) and 2026-12-17 (v1.16 to v1.21) and 2026-12-18 (v1.22); 2026-12-19 (v1.23 to v1.25, approved by the operator).
 **Requirements:** `dev/requirements/requirements-7d400678-web-gui.md` v1.1 (v1.0 approved 2026-11-30)
 **Prototype:** `dev/mockups/webui-prototype.html`
 
@@ -556,9 +556,9 @@ RC1 is the full requirements scope (FR-01 to FR-17; operator decision 2026-12-18
 | Batch | Content | Requirements | Dependencies done here |
 |---|---|---|---|
 | A | Engine screen (status, start with run type and model overrides, Stop, Reset, SHIP and BLOCKED with Return to stage, current run with gate table and filtered log, run history); engine Stop in `orchestrator.py` and `engine-mcp` (§12.0); Git screen (§7.7); commit-first approvals and `propose_commit_message` (§7.4, FR-07-03); the approval-flow row of `dev/task.md` (audit-81d5b289 F-01, F-02; report-81d5b289 O-06, O-07) | FR-07-03, FR-09, FR-12 | DEP-01 |
-| C1 | Tests (§7.8) and Logs (§7.10), using the existing read-only engine status for the refusal during a run (FR-15-06) | FR-15, FR-16 | — |
+| C1 | Tests (§7.8) and Logs (§7.10), using the existing read-only engine status for the refusal during a run (FR-15-06); test targets and log patterns read from `ai/config.yaml`, with a built-in local target `{python} -m pytest -q {targets}` (levels targeted, integration, full suite) and the engine logs as defaults when none are configured (v1.25) | FR-15 (except the second sentence of FR-15-08), FR-16 | — |
 | B | Task register screen and service with the manifest rules (§7.6, §10.2), including the refusal of engine runs for paused items in A's start path (FR-10-05); Audits screen (§7.9); Settings screen with all ten tabs and the config writer for the remaining keys (§7.11, DP-02), including trace rendering (§9.1) | FR-10, FR-11, FR-13 | DEP-04 |
-| C2 | Help and tips (§7.12, §10.3) for all screens; guides; removal of Overwatch; parity of Dashboard, Work items and Documents with the prototype (§7.13) | FR-14, FR-17 | DEP-08, DEP-09, DEP-10, DEP-11 |
+| C2 | Help and tips (§7.12, §10.3) for all screens; guides; removal of Overwatch; parity of Dashboard, Work items and Documents with the prototype (§7.13), including engine runs, audit reports and test runs in the work item details (FR-06-04) and the latest test result on the acceptance review card (FR-15-08, v1.25) | FR-06-04, FR-14, FR-15-08, FR-17 | DEP-08, DEP-09, DEP-10, DEP-11 |
 | Hardening | All open low findings, observations and usability items of the web GUI in `dev/task.md`, including FR-01-10 (LC6-01), and those recorded during batches A to C2 | All | — |
 
 Order (v1.24): wave 1 runs A and C1 in parallel. Wave 2 runs B and C2 in parallel and starts when both wave 1 batches are merged. Hardening follows wave 2. One combined live check against the prototype (V-10) follows hardening, then the release gate of `dev/README.md` §7.0.
@@ -676,6 +676,7 @@ Internal documents only:
 | 1.22 | 2026-12-18 | §9.1 archived-session write refusal: opening a review included; the stated exceptions (change-ed2e387d; audit-dc05ba17 F-01) |
 | 1.23 | 2026-12-19 | Approved by the operator 2026-12-19. RC1 plan (operator decisions 2026-12-18): §7.13 Screens (prototype as reference, plugin ids and order, exclusions); §14.0 increment 3 as delivered; §14.1 RC1 batches A, B, C and hardening; §14.2 shared touch points; §7.4, §12.0 and §2.0 point to the batches; §7.5 and DP-03 gate results from the log; §9.1 and DP-01 trace naming in batch B; DP-02 in batch B; DP-05 resolved; requirements v1.1; traceability FR-14, V-10 |
 | 1.24 | 2026-12-19 | Approved by the operator 2026-12-19. §14.1 two sessions at a time: batch C split into C1 (Tests, Logs) and C2 (Help and tips, guides, Overwatch removal, parity); wave 1 A and C1, wave 2 B and C2; pause refusal (FR-10-05) moved to B; §14.2 per wave, `engine_control.py` row; §2.0, §7.13, traceability updated |
+| 1.25 | 2026-12-19 | Operator decisions 2026-12-19: §14.1 C1 defaults (built-in local test target, engine logs); the FR-15-08 review-card line and the FR-06-04 details entries moved to C2, because A changes the review code |
 
 ---
 
