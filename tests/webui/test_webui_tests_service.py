@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import signal
 import sys
 import time
 from pathlib import Path
@@ -260,7 +261,8 @@ def test_v6_cancel_ends_the_process_group(root):
     # the child starts a grandchild in the same process group and records its pid
     (root / "tree.py").write_text(
         "import subprocess, sys, time\n"
-        "p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+        "p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(600)'],\n"
+        "                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n"
         "open('grandchild.pid', 'w').write(str(p.pid))\n"
         "print('started', flush=True)\n"
         "time.sleep(60)\n")
@@ -276,18 +278,26 @@ def test_v6_cancel_ends_the_process_group(root):
         rec = await runner.cancel()
         return rec, runner.active
 
+    t0 = time.monotonic()
     rec, active = asyncio.run(go())
-    assert rec["status"] == "cancelled" and active is None
-    assert "collect" not in rec["exit_codes"]
     pid = int((root / "grandchild.pid").read_text())
-    for _ in range(100):
+    try:
+        assert rec["status"] == "cancelled" and active is None
+        assert "collect" not in rec["exit_codes"]
+        assert time.monotonic() - t0 < 20
+        for _ in range(100):  # the grandchild has the same process group: it is ended too
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                break
+            time.sleep(0.05)
+        else:
+            pytest.fail("the grandchild survived the cancel")
+    finally:
         try:
-            os.kill(pid, 0)
+            os.kill(pid, signal.SIGKILL)
         except ProcessLookupError:
-            break
-        time.sleep(0.05)
-    else:
-        pytest.fail("the grandchild survived the cancel")
+            pass
 
 
 def test_v6_timeout(root):
@@ -358,6 +368,7 @@ def test_v8_targets_validation(root):
     (root / "tests").mkdir()
     (root / "tests" / "test_a.py").write_text("")
     assert tests_service.validate_targets(root, ["tests/test_a.py", " ", "tests"]) == ["tests/test_a.py", "tests"]
+    (root / "-k").write_text("")  # exists: refused for its leading '-'
     for bad in ("../x", "/etc", "-k", "tests/missing.py", "tests/../tests"):
         with pytest.raises(TestRunError) as e:
             tests_service.validate_targets(root, [bad])

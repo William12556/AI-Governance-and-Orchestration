@@ -197,6 +197,7 @@ def test_v15_read_paths_and_targets(server, root, tmp_path):
     write(root, "logs/app.log", "a\n")
     os.symlink(outside, root / "logs" / "link.log")
     write(root, "tests/test_a.py", "")
+    write(root, "-k", "")  # exists: refused for its leading '-'
     write(root, "marker.py", "open('ran.txt', 'w').write('x')\n")
     write_config(root, {"webui": {"readable_paths": ["logs"], "log_patterns": ["logs/*.log"],
                                   "test_targets": [{"name": "m", "run": "{python} marker.py {targets}",
