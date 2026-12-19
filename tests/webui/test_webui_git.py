@@ -412,3 +412,54 @@ def test_v24_git_screen_static():
         assert route in code, route
     assert "Draft message with planner" in code and "Commit ${n} file(s)" in code
     assert "Pull (rebase), then push" in code
+
+
+# --- FR-08: Waiting for you entries and the Dashboard cards ------------------------------------
+
+import json  # noqa: E402
+
+from services import status as status_service  # noqa: E402
+
+DASH_JS = REPO / "ai" / "webui" / "src" / "plugins" / "dashboard" / "screen.js"
+
+
+def test_fr08_push_rejected_and_rebase_entries(repos):
+    work, other = repos
+    assert [e for e in status_service.rc1_entries(work) if e["kind"] == "git"] == []
+    _move_remote(other, "README.md", "readme from other\n")
+    write(work, "README.md", "readme from work\n")
+    git_service.commit(work, ["README.md"], "docs: readme")
+    git_service.fetch(work)
+    entries = [e for e in status_service.rc1_entries(work) if e["kind"] == "git"]
+    assert len(entries) == 1 and entries[0]["text"].startswith("Push rejected: origin/main has 1 commits")
+    git_service.pull_rebase(work)
+    entries = [e for e in status_service.rc1_entries(work) if e["kind"] == "git"]
+    assert entries == [{"kind": "git", "text": "Rebase stopped: conflict in README.md"}]
+    git_service.rebase_abort(work)
+
+
+def test_fr08_stopped_entry_and_placement(root):
+    state = root / "ai" / "state"
+    state.mkdir(parents=True, exist_ok=True)
+    (state / "run.json").write_text(json.dumps({
+        "mode": "loop", "task_file": f"ai/workspace/prompt/prompt-bbbbbbb2-beta.md", "pid": 999999,
+        "started": "2026-12-19T10:00:00", "ended": "2026-12-19T10:05:00", "rc": 4, "stopped": "requested"}))
+    (state / "STOPPED.md").write_text("# STOPPED\n\nPhase: work\n")
+    from proposal_support import MANIFEST
+    d = status_service.dashboard(root, MANIFEST)
+    kinds = [w["kind"] for w in d["waiting"]]
+    assert {"kind": "stopped", "text": "Engine run stopped: prompt-bbbbbbb2-beta.md"} in d["waiting"]
+    if "uncommitted" in kinds:
+        assert kinds.index("stopped") < kinds.index("uncommitted")
+    assert d["engine"]["status"] == "stopped"
+
+
+def test_v24_dashboard_cards_static():
+    text = DASH_JS.read_text()
+    code = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
+    assert "opens(api, engineCard(data.engine), 'engine')" in code
+    assert "opens(api, gitCard(data.git), 'git')" in code
+    assert "card.addEventListener('click', () => api.open(screen));" in code
+    assert "if (entry.kind === 'stopped') return () => api.open('engine');" in code
+    assert "if (entry.kind === 'git') return () => api.open('git');" in code
+    assert "innerHTML" not in code and ".style" not in code

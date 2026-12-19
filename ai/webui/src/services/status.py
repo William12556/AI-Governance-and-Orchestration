@@ -26,6 +26,14 @@ repository (git's first error line); a missing repository has no error.
 
 change-c797fb0f (FR-04): the rev-parse call runs with LC_ALL=C and
 LANGUAGE=C, so 'not a git repository' is git's English text in any locale.
+
+change-4ada53af (FR-08): rc1_entries() adds, before the uncommitted and
+unpushed entries, {kind: stopped, text: 'Engine run stopped: <task>'} when
+the engine state is stopped, and {kind: git, text: 'Rebase stopped: ...'}
+for a stopped rebase, else {kind: git, text: 'Push rejected: ...'} when the
+branch and its upstream have diverged (both ahead and behind after the last
+fetch), the state in which a push is rejected. They are computed on each
+call (git state is read with services/git.py), like the session entries.
 """
 
 from __future__ import annotations
@@ -39,6 +47,7 @@ import engine_control
 import paths
 from chat import proposals, reviews, sessions
 from services import Cache
+from services import git as git_service  # change-4ada53af (FR-08)
 from services import items as items_service
 
 BUDGET_NOTICE_PCT = 80
@@ -125,8 +134,9 @@ def dashboard(project_root: str | Path, manifest, work: dict[str, Any] | None = 
     review and proposal entries of the chat sessions are included.
     """
     work = items_service.items(project_root, manifest) if work is None else work
-    return with_session_entries(_dashboard(project_root, manifest, work, now),
-                                session_entries(project_root, manifest, work))
+    return with_rc1_entries(with_session_entries(_dashboard(project_root, manifest, work, now),
+                                                 session_entries(project_root, manifest, work)),
+                            rc1_entries(project_root))  # change-4ada53af (FR-08)
 
 
 def _dashboard(project_root: str | Path, manifest, work: dict[str, Any],
@@ -189,4 +199,43 @@ def cached_dashboard(project_root: str | Path, hub, manifest_fn) -> dict[str, An
     manifest = manifest_fn()
     work = items_service.cached_items(project_root, hub, lambda: manifest)
     base = _cache.get(project_root, hub, lambda: _dashboard(project_root, manifest, work))
-    return with_session_entries(base, session_entries(project_root, manifest, work))
+    return with_rc1_entries(with_session_entries(base, session_entries(project_root, manifest, work)),
+                            rc1_entries(project_root))  # change-4ada53af (FR-08)
+
+
+# --- change-4ada53af (FR-08): stopped engine run, push rejected, rebase stopped ---
+
+def rc1_entries(project_root: str | Path) -> list[dict[str, Any]]:
+    """
+    The stopped and git entries of Waiting for you (module docstring). No
+    entry outside a git repository or when git cannot run. Blocking.
+    """
+    out: list[dict[str, Any]] = []
+    engine = engine_control.engine_state(paths.state_dir(project_root))
+    if engine.get("status") == "stopped":
+        task = engine.get("task_ref")  # without a run record no task is named, as for blocked
+        out.append({"kind": "stopped", "text": f"Engine run stopped: {task}" if task else "Engine run stopped"})
+    try:
+        git_service.toplevel(project_root)
+        rebase = git_service.rebase_state(project_root)
+        if rebase["active"]:
+            files = ", ".join(rebase["conflicts"])
+            out.append({"kind": "git", "text": f"Rebase stopped: conflict in {files}" if files
+                        else "Rebase stopped"})
+        else:
+            remote = git_service.ahead_behind(project_root)
+            if remote["upstream"] and remote["ahead"] and remote["behind"]:
+                out.append({"kind": "git", "text": f"Push rejected: {remote['upstream']} has {remote['behind']} "
+                                                   f"commits this branch does not have; pull (rebase), then push"})
+    except git_service.GitError:
+        pass
+    return out
+
+
+def with_rc1_entries(result: dict[str, Any], entries: list[dict[str, Any]]) -> dict[str, Any]:
+    """result with entries inserted in waiting before the uncommitted and unpushed entries (FR-08)."""
+    if not entries:
+        return result
+    waiting = list(result["waiting"])
+    at = next((i for i, w in enumerate(waiting) if w["kind"] in ("uncommitted", "unpushed")), len(waiting))
+    return {**result, "waiting": waiting[:at] + entries + waiting[at:]}

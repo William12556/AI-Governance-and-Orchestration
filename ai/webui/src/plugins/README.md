@@ -62,6 +62,8 @@ help: {}             # optional; not used yet
 | `dashboard` | Dashboard | 10 | `GET /api/dashboard/` | Engine, context budget and git cards; Waiting for you; pipeline counts; notices (read-only) |
 | `items` | Work items | 20 | `GET /api/items/`, `GET /api/items/{uuid}` | Work items table with search, stage filter and Show closed; details panel with document links (read-only) |
 | `docs` | Documents | 30 | `GET /api/docs/`, `GET /api/docs/view?path=` | Governance documents of the manifest's `documents:` kinds with search, kind filter and Show closed; structured view of one document (read-only; change-b82c3087) |
+| `engine` | Engine | 50 | `GET /api/engine/`, `GET /api/engine/runs`, `GET /api/engine/runs/{id}`, `POST /api/engine/start`, `/stop`, `/reset`; SSE `engine.log` | Engine status, start of a loop run for a ready work item with worker and reviewer overrides, Stop (STOP marker, forced after 60 s) and Reset; outcome with Review and accept, Return to stage or the stop record; gate table, live log with filters and run history (change-4ada53af FR-03) |
+| `git` | Git | 90 | `GET /api/git/`, `GET /api/git/diff?path=`, `GET /api/git/diff-stat?path=`, `GET /api/git/log`, `POST /api/git/commit`, `/fetch`, `/push`, `/pull-rebase`, `/rebase-continue`, `/rebase-abort` | Changes grouped by work item, diff, commit of selected paths, Draft message with planner, remote ahead and behind, Fetch, Push, a rejected push with Pull (rebase), then push, a stopped rebase with Continue and Abort, history with chips (change-4ada53af FR-04) |
 
 All use the services in `ai/webui/src/services/` (change-1577d969, change-b82c3087).
 
@@ -76,6 +78,7 @@ All use the services in `ai/webui/src/services/` (change-1577d969, change-b82c30
 | 1.0 | 2026-12-03 | Initial document (change-12dc7ae4) |
 | 1.1 | 2026-12-03 | §2.0 api.open, api.params, ctx.hub; §3.0 reserved ids; §4.0 core plugins (change-1577d969) |
 | 1.2 | 2026-12-04 | §4.0 core plugin docs (change-b82c3087) |
+| 1.3 | 2026-12-19 | §4.0 core plugins engine and git (change-4ada53af FR-09) |
 
 ---
 

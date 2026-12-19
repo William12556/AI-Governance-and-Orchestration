@@ -59,6 +59,9 @@ change-4ada53af (FR-05): commit proposals.
                          the r-id of the commit-first request it answers,
                          FR-06) and supersedes the earlier pending commit
                          proposals of the same paths.
+    pending_all()        leaves commit proposals out: the list serves the
+                         document proposals of the Documents screen and the
+                         Dashboard; a commit proposal is decided on its card.
     decide(hash=)        the accepted decision of a commit proposal records
                          the commit's hash; annotate() passes it on and
                          context_line() names it.
@@ -544,6 +547,8 @@ def pending_all(store: Any, project_root: str | Path, manifest: Any, *, uuid: st
         for n, e in enumerate(events):
             p = e.get("proposal") if e.get("type") == "proposal" else None
             if not isinstance(p, dict) or p.get("id") in decided:
+                continue
+            if p.get("kind") == COMMIT_KIND:  # change-4ada53af (FR-05): decided on its chat card only
                 continue
             if uuid is not None and p.get("uuid") != uuid:
                 continue

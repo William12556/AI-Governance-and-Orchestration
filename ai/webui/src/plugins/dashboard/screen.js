@@ -16,6 +16,11 @@
   change-9796bd57: the Git card says 'Not a git repository' only without
   git.error, else 'Git unavailable: <error>' (FR-03); refresh's error branch
   draws nothing once another screen is shown (FR-09).
+  change-4ada53af (FR-08): the Engine card opens the Engine screen and the
+  Git card the Git screen (api.open('engine'), api.open('git'); click or
+  Enter); the stopped entry opens the Engine screen and the git entry
+  (push rejected, rebase stopped) the Git screen; a stopped engine shows
+  the chip 'stopped'.
   Copyright (c) 2026 William Watson. MIT License.
 */
 
@@ -32,8 +37,18 @@ function chip(text, className) {
   return el('span', `chip ${className || ''}`.trim(), text);
 }
 
-const ENGINE_CLASS = { running: 's-run', ship: 's-done', blocked: 's-blocked' };
+const ENGINE_CLASS = { running: 's-run', ship: 's-done', blocked: 's-blocked', stopped: 's-blocked' };  // stopped: change-4ada53af
 const ENGINE_LABEL = { ship: 'SHIP', blocked: 'BLOCKED' };
+
+/* change-4ada53af (FR-08): a card that opens a screen */
+function opens(api, card, screen) {
+  card.classList.add('dash-open');
+  card.tabIndex = 0;
+  card.setAttribute('role', 'button');
+  card.addEventListener('click', () => api.open(screen));
+  card.addEventListener('keydown', ev => { if (ev.key === 'Enter') api.open(screen); });
+  return card;
+}
 
 function engineCard(engine) {
   const card = el('div', 'card');
@@ -90,6 +105,8 @@ function entryAction(api, entry, err) {
       }
     });
   }
+  if (entry.kind === 'stopped') return () => api.open('engine');  // change-4ada53af (FR-08)
+  if (entry.kind === 'git') return () => api.open('git');
   if (entry.kind === 'proposal') {
     return () => api.open('docs', entry.path ? { path: entry.path } : (entry.proposal ? { proposal: entry.proposal } : undefined));
   }
@@ -172,7 +189,8 @@ export async function render(api) {
 
   function draw(data) {
     const cards = el('div', 'grid');
-    cards.append(engineCard(data.engine), budgetCard(data.budget), gitCard(data.git));
+    cards.append(opens(api, engineCard(data.engine), 'engine'), budgetCard(data.budget),
+      opens(api, gitCard(data.git), 'git'));  // change-4ada53af (FR-08)
     const waitingHead = el('h2', '', 'Waiting for you ');
     waitingHead.append(el('span', 'muted small', data.waiting.length));
     root.replaceChildren(
