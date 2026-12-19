@@ -381,7 +381,8 @@ def start(project_root: str | os.PathLike, *, mode: str, task: str,
     change-4ada53af (FR-02): start a detached engine run.
 
     Refused with EngineError when mode is not worker, reviewer or loop; when
-    the engine is running; when STOP exists while the launched run is live;
+    the engine is running (run.json) or the process of mcp-run.json is alive;
+    when STOP exists while that process is alive;
     or, in loop and worker mode, when task_error gives a reason. Removes a
     STOP and STOPPED.md left from an earlier run, launches orchestrator.py
     exactly as engine-mcp's start_engine did, writes mcp-run.json and returns
@@ -398,9 +399,13 @@ def start(project_root: str | os.PathLike, *, mode: str, task: str,
         raise EngineError("the engine is running; stop it or wait for the run to end")
     launched = read_launch_record(state_dir)
     launched_pid = launched.get("pid")
-    if ((state_dir / STOP_FILE).exists() and isinstance(launched_pid, int)
-            and not isinstance(launched_pid, bool) and pid_alive(launched_pid)):
+    launched_live = (isinstance(launched_pid, int) and not isinstance(launched_pid, bool)
+                     and pid_alive(launched_pid))
+    if launched_live and (state_dir / STOP_FILE).exists():
         raise EngineError("a stop is pending for the current run; wait for it to end")
+    if launched_live:
+        # the launched process has not written run.json yet, or does not name itself there
+        raise EngineError("the engine is running; stop it or wait for the run to end")
     if mode in TRACKED_MODES:
         reason = task_error(root, task, python)
         if reason:

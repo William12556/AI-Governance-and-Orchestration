@@ -121,6 +121,10 @@
   Regenerate (Copy stays) and the proposal and review cards no actions, as
   while a reply runs. The drawn-data comparison holds the session view with
   its archived flag, so Restore, which reloads the session, redraws.
+  change-4ada53af (FR-03, FR-05): openItem(uuid, focus) opens the Project
+  session when uuid is null, and with focus {send: text} sends text as an
+  operator message in the opened session (sendText; the session's own model
+  and profile), so the Engine and Git screens can ask the planner.
   Copyright (c) 2026 William Watson. MIT License.
 */
 
@@ -1118,11 +1122,26 @@ export function initChat(api) {
   /* change-b6ea5352 (FR-08): the Planner session control of Work items;
      change-94f50b11 (FR-04): focus {review: r-id} or {proposal: p-id} centres that card */
   async function openItem(uuid, focus) {
-    const body = await post('/api/chat/sessions', { kind: 'item', uuid });
+    // change-4ada53af (FR-03, FR-05): uuid null opens the Project session; focus {send} sends a message
+    const send = focus && typeof focus.send === 'string' ? focus.send : null;
+    const body = uuid ? await post('/api/chat/sessions', { kind: 'item', uuid }) : { session: { id: 'project' } };
     if (show) show();
     await loadList();
+    if (send) {
+      openSession(body.session.id);
+      await sendText(body.session.id, send);
+      return body.session;
+    }
     openSession(body.session.id, focus);
     return body.session;
+  }
+
+  /* change-4ada53af (FR-03, FR-05): an operator message sent by a screen; errors reach the caller */
+  async function sendText(id, text) {
+    await post(`/api/chat/sessions/${encodeURIComponent(id)}/messages`, { content: text });
+    state.sent = true;
+    if (state.current === id) await loadSession();
+    loadList();
   }
 
   /* --- composer --- */
