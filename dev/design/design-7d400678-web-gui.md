@@ -3,7 +3,7 @@
 Created: 2026 November 30
 
 **UUID:** `7d400678`
-**Status:** Approved 2026-11-30 (v1.0); amended 2026-12-03 (v1.1 to v1.3) and 2026-12-04 (v1.4 to v1.6) and 2026-12-07 (v1.7 and v1.8) and 2026-12-08 (v1.9) and 2026-12-11 (v1.10 and v1.11) and 2026-12-12 (v1.12 and v1.13) and 2026-12-16 (v1.14 and v1.15) and 2026-12-17 (v1.16 to v1.21) and 2026-12-18 (v1.22); v1.23 of 2026-12-19 proposed for operator approval.
+**Status:** Approved 2026-11-30 (v1.0); amended 2026-12-03 (v1.1 to v1.3) and 2026-12-04 (v1.4 to v1.6) and 2026-12-07 (v1.7 and v1.8) and 2026-12-08 (v1.9) and 2026-12-11 (v1.10 and v1.11) and 2026-12-12 (v1.12 and v1.13) and 2026-12-16 (v1.14 and v1.15) and 2026-12-17 (v1.16 to v1.21) and 2026-12-18 (v1.22); 2026-12-19 (v1.23 and v1.24, approved by the operator).
 **Requirements:** `dev/requirements/requirements-7d400678-web-gui.md` v1.1 (v1.0 approved 2026-11-30)
 **Prototype:** `dev/mockups/webui-prototype.html`
 
@@ -46,7 +46,7 @@ Requirement identifiers (CON-, FR-, NFR-, DEP-, V-) refer to the requirements do
 
 In scope: everything in the requirements' functional and non-functional groups, the manifest additions DEP-02, DEP-04, DEP-05 and DEP-10, the engine Stop (DEP-01), the shared-code move (DEP-06) and the delivery plan.
 
-Separate work items, not designed here: the guides (DEP-08, DEP-09), the `ai-local/` to `ai/deprecated/` change (`dev/task.md`), the declaration of `ai/chat/` in propagation (DEP-03; specified in §9.1, implemented with `bin/propagate.sh`), and the removal of Overwatch (DEP-11; done in batch C, §14.1).
+Separate work items, not designed here: the guides (DEP-08, DEP-09), the `ai-local/` to `ai/deprecated/` change (`dev/task.md`), the declaration of `ai/chat/` in propagation (DEP-03; specified in §9.1, implemented with `bin/propagate.sh`), and the removal of Overwatch (DEP-11; done in batch C2, §14.1).
 
 [Return to Table of Contents](#table-of-contents)
 
@@ -267,17 +267,17 @@ The prototype `dev/mockups/webui-prototype.html` is the reference for each scree
 
 | Screen | Prototype render function | Plugin id | Order | Batch |
 |---|---|---|---|---|
-| Dashboard | `vDashboard` | `dashboard` | 10 | C (parity) |
-| Work items | `vItems` | `items` | 20 | C (parity) |
-| Documents | `vDocuments` | `docs` | 30 | C (parity) |
+| Dashboard | `vDashboard` | `dashboard` | 10 | C2 (parity) |
+| Work items | `vItems` | `items` | 20 | C2 (parity) |
+| Documents | `vDocuments` | `docs` | 30 | C2 (parity) |
 | Task register | `vTasks` | `tasks` | 40 | B |
 | Engine | `vEngine` | `engine` | 50 | A |
-| Tests | `vTests` | `tests` | 60 | C |
+| Tests | `vTests` | `tests` | 60 | C1 |
 | Audits | `vAudits` | `audits` | 70 | B |
-| Logs | `vLogs` | `logs` | 80 | C |
+| Logs | `vLogs` | `logs` | 80 | C1 |
 | Git | `vGit` | `git` | 90 | A |
 | Settings | `vSettings` | `settings` | 100 | B |
-| Help | `vHelp` | `help` | 110 | C |
+| Help | `vHelp` | `help` | 110 | C2 |
 
 Not taken from the prototype:
 
@@ -528,7 +528,7 @@ Amendment v1.1 (operator decision 2026-12-03):
 
 ## 14.0 Delivery Plan
 
-Increments 1 and 2 were delivered as planned below. Increment 3 as delivered (changes 81d5b289, 94f50b11, 9796bd57 with their remediations; v1.10 to v1.13) was approval, review and live-check fixes; Engine control, Stop, run history and Git were not built. From v1.23 the remaining scope of increments 3 to 5 is delivered as the RC1 batches of §14.1; the table keeps the original plan for traceability. Overwatch stays in use until batch C.
+Increments 1 and 2 were delivered as planned below. Increment 3 as delivered (changes 81d5b289, 94f50b11, 9796bd57 with their remediations; v1.10 to v1.13) was approval, review and live-check fixes; Engine control, Stop, run history and Git were not built. From v1.23 the remaining scope of increments 3 to 5 is delivered as the RC1 batches of §14.1; the table keeps the original plan for traceability. Overwatch stays in use until batch C2.
 
 | Increment | Content | Requirements | Dependencies done here |
 |---|---|---|---|
@@ -551,28 +551,30 @@ Amendment v1.4 (operator decisions 2026-12-04):
 
 ### 14.1 RC1 Batches (v1.23)
 
-RC1 is the full requirements scope (FR-01 to FR-17; operator decision 2026-12-18). It is delivered in four batches, each one work item (issue, change, prompt) under the RC1 rules of `dev/README.md` §7.1.
+RC1 is the full requirements scope (FR-01 to FR-17; operator decision 2026-12-18). It is delivered in five batches, each one work item (issue, change, prompt) under the RC1 rules of `dev/README.md` §7.1, with two sessions at a time (v1.24, operator decision 2026-12-19).
 
 | Batch | Content | Requirements | Dependencies done here |
 |---|---|---|---|
 | A | Engine screen (status, start with run type and model overrides, Stop, Reset, SHIP and BLOCKED with Return to stage, current run with gate table and filtered log, run history); engine Stop in `orchestrator.py` and `engine-mcp` (§12.0); Git screen (§7.7); commit-first approvals and `propose_commit_message` (§7.4, FR-07-03); the approval-flow row of `dev/task.md` (audit-81d5b289 F-01, F-02; report-81d5b289 O-06, O-07) | FR-07-03, FR-09, FR-12 | DEP-01 |
-| B | Task register screen and service with the manifest rules (§7.6, §10.2); Audits screen (§7.9); Settings screen with all ten tabs and the config writer for the remaining keys (§7.11, DP-02), including trace rendering (§9.1) | FR-10, FR-11, FR-13 | DEP-04 |
-| C | Tests (§7.8), Logs (§7.10), Help and tips (§7.12, §10.3); guides; removal of Overwatch; parity of Dashboard, Work items and Documents with the prototype (§7.13) | FR-14, FR-15, FR-16, FR-17 | DEP-08, DEP-09, DEP-10, DEP-11 |
-| Hardening | All open low findings, observations and usability items of the web GUI in `dev/task.md`, including FR-01-10 (LC6-01), and those recorded during batches A to C | All | — |
+| C1 | Tests (§7.8) and Logs (§7.10), using the existing read-only engine status for the refusal during a run (FR-15-06) | FR-15, FR-16 | — |
+| B | Task register screen and service with the manifest rules (§7.6, §10.2), including the refusal of engine runs for paused items in A's start path (FR-10-05); Audits screen (§7.9); Settings screen with all ten tabs and the config writer for the remaining keys (§7.11, DP-02), including trace rendering (§9.1) | FR-10, FR-11, FR-13 | DEP-04 |
+| C2 | Help and tips (§7.12, §10.3) for all screens; guides; removal of Overwatch; parity of Dashboard, Work items and Documents with the prototype (§7.13) | FR-14, FR-17 | DEP-08, DEP-09, DEP-10, DEP-11 |
+| Hardening | All open low findings, observations and usability items of the web GUI in `dev/task.md`, including FR-01-10 (LC6-01), and those recorded during batches A to C2 | All | — |
 
-Order: A first. B and C start after A is merged and may run in parallel (§14.2). Hardening follows B and C. One combined live check against the prototype (V-10) follows hardening, then the release gate of `dev/README.md` §7.0.
+Order (v1.24): wave 1 runs A and C1 in parallel. Wave 2 runs B and C2 in parallel and starts when both wave 1 batches are merged. Hardening follows wave 2. One combined live check against the prototype (V-10) follows hardening, then the release gate of `dev/README.md` §7.0.
 
 ### 14.2 Shared Touch Points (v1.23)
 
-Files that B and C both change, and how each batch may change them:
+Files that the two batches of a wave both change, and how each batch may change them:
 
 | File | Rule |
 |---|---|
 | `plugin.yaml` of each plugin | `id` and `order` as in §7.13; no other plugin's file is changed |
-| `ai/webui/static/app.css` | Additions only, in a section headed by the plugin id; existing rules are not changed except by batch C's parity work |
-| `ai/webui/static/app.js` | Not changed by B; changed by C only for tips and the help button (FR-17-01, FR-17-04) |
+| `ai/webui/static/app.css` | Additions only, in a section headed by the plugin id; existing rules are not changed except by batch C2's parity work |
+| `ai/webui/static/app.js` | Changed only by C2, for tips and the help button (FR-17-01, FR-17-04) |
 | `ai/webui/src/services/status.py` (Waiting for you, notices) | Each batch adds its own entries in separate functions; existing entries are not changed |
-| `ai/governance/<name>/manifest.yaml` | B adds `task_register:` (§10.2); C adds `help:` (§10.3); neither changes other keys |
+| `ai/governance/<name>/manifest.yaml` | B adds `task_register:` (§10.2); C2 adds `help:` (§10.3); neither changes other keys |
+| `ai/core/src/engine_control.py` | Changed by A in wave 1 and by B in wave 2 (pause refusal); not by C1 or C2 |
 | `dev/task.md`, `dev/design/`, `dev/requirements/` | Not changed by a session; deviations go in the implementation report |
 
 The second of two parallel branches to merge is merged with `--no-ff` (CLAUDE.md §4.0).
@@ -600,7 +602,7 @@ The second of two parallel branches to merge is merged with `--no-ff` (CLAUDE.md
 | FR-11 | §7.9 |
 | FR-12 | §7.7 |
 | FR-13 | §7.11, §9.2 |
-| FR-14 | §14.1 batch C |
+| FR-14 | §14.1 batch C2 |
 | FR-15, FR-16 | §7.8, §7.10, §9.2 |
 | FR-17 | §7.12, §10.3, §11.0 |
 | NFR-01, NFR-02 | §6.0 |
@@ -672,7 +674,8 @@ Internal documents only:
 | 1.20 | 2026-12-17 | §9.1 wording: deleted text leaves the file on permanent delete or trace rendering; the FR-13-05 rendering is named trace rendering, not archive (audit-d94195f2 F-01) |
 | 1.21 | 2026-12-17 | §8.0, §9.1 archived sessions read-only (change-dc05ba17; audit-d94195f2 O-03) |
 | 1.22 | 2026-12-18 | §9.1 archived-session write refusal: opening a review included; the stated exceptions (change-ed2e387d; audit-dc05ba17 F-01) |
-| 1.23 | 2026-12-19 | RC1 plan (operator decisions 2026-12-18): §7.13 Screens (prototype as reference, plugin ids and order, exclusions); §14.0 increment 3 as delivered; §14.1 RC1 batches A, B, C and hardening; §14.2 shared touch points; §7.4, §12.0 and §2.0 point to the batches; §7.5 and DP-03 gate results from the log; §9.1 and DP-01 trace naming in batch B; DP-02 in batch B; DP-05 resolved; requirements v1.1; traceability FR-14, V-10 |
+| 1.23 | 2026-12-19 | Approved by the operator 2026-12-19. RC1 plan (operator decisions 2026-12-18): §7.13 Screens (prototype as reference, plugin ids and order, exclusions); §14.0 increment 3 as delivered; §14.1 RC1 batches A, B, C and hardening; §14.2 shared touch points; §7.4, §12.0 and §2.0 point to the batches; §7.5 and DP-03 gate results from the log; §9.1 and DP-01 trace naming in batch B; DP-02 in batch B; DP-05 resolved; requirements v1.1; traceability FR-14, V-10 |
+| 1.24 | 2026-12-19 | Approved by the operator 2026-12-19. §14.1 two sessions at a time: batch C split into C1 (Tests, Logs) and C2 (Help and tips, guides, Overwatch removal, parity); wave 1 A and C1, wave 2 B and C2; pause refusal (FR-10-05) moved to B; §14.2 per wave, `engine_control.py` row; §2.0, §7.13, traceability updated |
 
 ---
 

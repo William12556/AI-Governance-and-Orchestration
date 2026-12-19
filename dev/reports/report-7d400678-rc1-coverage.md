@@ -43,19 +43,19 @@ This review compares the web GUI as merged on main with RC1, which is the full s
 | FR-02 Start, stop, address | Implemented | — | — |
 | FR-03 Planner chat | Implemented; reasoning level deferred | — | — |
 | FR-04 Proposals | Implemented for documents | Commit-message, task and disposition proposals (FR-04-06) come with their screens | A, B |
-| FR-05 Documents | Implemented | Parity with `vDocuments` | C |
-| FR-06 Work items | Implemented | Engine runs, audit reports and test runs in the details (FR-06-04) come with their services | A, B, C |
+| FR-05 Documents | Implemented | Parity with `vDocuments` | C2 |
+| FR-06 Work items | Implemented | Engine runs, audit reports and test runs in the details (FR-06-04) come with their services | A, B, C1 |
 | FR-07 Approvals | Implemented except commit-first | FR-07-03; the approval-flow residues (audit-81d5b289) | A |
-| FR-08 Dashboard | Implemented for the data available | Waiting for you entries for runs, audits, task register and push; parity with `vDashboard` | A, B, C |
+| FR-08 Dashboard | Implemented for the data available | Waiting for you entries for runs, audits, task register and push; parity with `vDashboard` | A, B, C1, C2 |
 | FR-09 Engine | Not implemented (status card only); no engine Stop | Whole group; DEP-01 | A |
 | FR-10 Task register | Not implemented; no manifest rules | Whole group; DEP-04 | B |
 | FR-11 Audits | Not implemented | Whole group | B |
 | FR-12 Git | Not implemented (Dashboard card only) | Whole group | A |
 | FR-13 Settings | Partial: roles, default planner and context windows are written from the Model tab | Settings screen with ten tabs; trace rendering | B |
-| FR-14 Overwatch absorption | Not done; `overwatch.py` present | DEP-11 | C |
-| FR-15 Tests | Not implemented | Whole group | C |
-| FR-16 Logs | Not implemented | Whole group | C |
-| FR-17 Help and tips | Not implemented; no help catalogue | Whole group; DEP-08 to DEP-10 | C |
+| FR-14 Overwatch absorption | Not done; `overwatch.py` present | DEP-11 | C2 |
+| FR-15 Tests | Not implemented | Whole group | C1 |
+| FR-16 Logs | Not implemented | Whole group | C1 |
+| FR-17 Help and tips | Not implemented; no help catalogue | Whole group; DEP-08 to DEP-10 | C2 |
 
 Summary: 8 of the prototype's 11 screens do not exist. `dev/task.md` recorded increment 3 as complete, but its changes were approval, review and live-check fixes. That entry was corrected on 2026-12-19.
 
@@ -68,7 +68,7 @@ Summary: 8 of the prototype's 11 screens do not exist. `dev/task.md` recorded in
 | Gap | Resolution |
 |---|---|
 | The design specifies services and endpoints, but not screen layout or controls | Design v1.23 §7.13 makes the prototype the reference for screens, lists the exclusions and assigns plugin ids and order |
-| Delivery plan out of date (increments 3 to 5) | Design v1.23 §14.0 records increment 3 as delivered; §14.1 adds the RC1 batches; §14.2 adds the shared touch points for parallel batches |
+| Delivery plan out of date (increments 3 to 5) | Design v1.23 §14.0 records increment 3 as delivered; §14.1 adds the RC1 batches, cut in v1.24 into two waves of two sessions; §14.2 adds the shared touch points for parallel batches |
 | Open design points DP-01, DP-02, DP-03 and DP-05 | DP-03 decided (log parsing); DP-01 and DP-02 assigned to batch B; DP-05 resolved |
 | Requirements behind the delivered behaviour (session archive, Model tab, trace rendering wording) | Requirements v1.1: FR-03-03, FR-03-05, FR-03-09, FR-13-03, FR-13-05 |
 | No requirement for an unobstructed composer | Requirements v1.1 FR-01-10 |
@@ -84,7 +84,7 @@ Summary: 8 of the prototype's 11 screens do not exist. `dev/task.md` recorded in
 Operator decisions of 2026-12-18:
 
 1. RC1 is the full requirements scope.
-2. Delivery in batches A, B and C, then hardening and one combined live check, with more autonomy for the session.
+2. Delivery in batches, then hardening and one combined live check, with more autonomy for the session. On 2026-12-19 the operator chose two sessions at a time: wave 1 A and C1, wave 2 B and C2.
 3. R-09: chat slash commands are deferred until after RC1.
 4. DP-03: gate results are parsed from the engine log.
 
@@ -109,7 +109,7 @@ The following items of `dev/README.md` §7.0 are still open for RC1:
 Internal documents only:
 
 - `dev/requirements/requirements-7d400678-web-gui.md` v1.1
-- `dev/design/design-7d400678-web-gui.md` v1.23
+- `dev/design/design-7d400678-web-gui.md` v1.24
 - `dev/mockups/webui-prototype.html`
 - `dev/README.md` v1.4
 - `dev/reports/report-7d400678-live-check-five-changes.md`
@@ -122,7 +122,7 @@ Internal documents only:
 
 | Version | Date | Description |
 |---|---|---|
-| 1.0 | 2026-12-19 | Initial review |
+| 1.0 | 2026-12-19 | Initial review; batch columns follow design v1.24 |
 
 ---
 

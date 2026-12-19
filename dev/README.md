@@ -103,14 +103,14 @@ Moved from governance P10.6 and corrected (governance 12.4).
 
 ### 7.1 RC1 Build Exception (Web GUI)
 
-Applies only to the RC1 batches of `design-7d400678` §14.1 (A, B, C and hardening). It ends when the RC1 release gate (item 2 above) is met. Proposed 2026-12-19; in force once the operator approves it.
+Applies only to the RC1 batches of `design-7d400678` §14.1 (A, C1, B, C2 and hardening). It ends when the RC1 release gate (item 2 above) is met. Approved by the operator 2026-12-19.
 
 1. Each batch is one issue, change and prompt.
 2. The session works through the batch's screens on its own: it commits per screen, fixes its own test failures, and records each judgement call as a deviation in the implementation report. It stops only on a conflict with the design, the requirements or existing tests.
 3. Each batch has one verification audit and at most one remediation round. The remediation round covers only medium or higher findings and security-relevant findings.
-4. No new change is raised for low findings, observations or usability items during batches A to C. The session lists them in its implementation report; the planner records them in `dev/task.md` for the hardening batch.
-5. One combined live check follows batch C and hardening. It checks each screen against the prototype (`requirements-7d400678` V-10).
-6. Batches B and C may run in parallel under the shared touch-point rules of `design-7d400678` §14.2.
+4. No new change is raised for low findings, observations or usability items during batches A to C2. The session lists them in its implementation report; the planner records them in `dev/task.md` for the hardening batch.
+5. One combined live check follows hardening. It checks each screen against the prototype (`requirements-7d400678` V-10).
+6. At most two sessions run at a time: A with C1, then B with C2, under the shared touch-point rules of `design-7d400678` §14.2.
 
 [Return to Table of Contents](#table-of-contents)
 
@@ -124,7 +124,7 @@ Applies only to the RC1 batches of `design-7d400678` §14.1 (A, B, C and hardeni
 | 1.1 | 2026-11-14 | Layout conformance with README.md v4.5: Table of Contents formatted as a bulleted list (dev/task.md work item 7a) |
 | 1.2 | 2026-11-18 | §7.0 Release and Stabilisation: release definition of done, freeze rule, downstream test projects (governance 12.13) |
 | 1.3 | 2026-11-25 | §2.0 item 3: prompt documents exempt from the Version History requirement (report-882c2104 F-01) |
-| 1.4 | 2026-12-19 | §7.1 RC1 build exception for the web GUI batches, proposed for operator approval (operator decisions 2026-12-18) |
+| 1.4 | 2026-12-19 | §7.1 RC1 build exception for the web GUI batches (operator decisions 2026-12-18; approved 2026-12-19) |
 
 ---
 
