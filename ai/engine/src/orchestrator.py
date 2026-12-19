@@ -23,6 +23,16 @@ change-0ba10345 (FR-01): resolve_context_window takes the provider's live
 value first, then the per-model and global configuration, then
 DEFAULT_CONTEXT_WINDOW.
 
+change-4ada53af (FR-01): engine Stop. A file STOP in the state directory
+(content: requester, then time) ends the run at the next check point: before
+each model call, after each tool call, between phases and at the start of
+each loop iteration. The current tool call finishes first. The run writes
+STOPPED.md (time, iteration, phase, requester), records stopped: "requested"
+in run.json, removes STOP and exits with code 4; all other state files stay.
+A STOP older than the run's start is removed with a warning and ignored.
+--mode reset also removes STOP and STOPPED.md. A --worker-model or
+--reviewer-model override is logged as 'model override: <role>=<model>'.
+
 Terminal output legend (rich TUI):
     ╔ engine loop ╗ panel            startup banner with worker/reviewer/task
     ── loop iteration N/M ──  rule      loop-level cycle counter (N = max_iterations)
@@ -437,7 +447,90 @@ _RESET_FILES = [
     "audit-index.md",
     "audit-report.md",
     _RUN_RECORD,  # change-b8a6c445 (audit-caab2052 M-04, M-05)
+    "STOP",        # change-4ada53af (FR-01)
+    "STOPPED.md",  # change-4ada53af (FR-01)
 ]
+
+# change-4ada53af (FR-01): engine Stop marker and record, exit code
+STOP_FILE = "STOP"
+STOPPED_FILE = "STOPPED.md"
+STOPPED_RC = 4
+
+
+class StopRequested(Exception):
+    """
+    change-4ada53af (FR-01): raised at a stop check point when STOP exists.
+
+    Carries the loop iteration, the phase (work, review, gate or start) and
+    the parsed STOP content; caught in main_async, which ends the run with
+    exit code 4.
+    """
+
+    def __init__(self, iteration: int, phase: str, request: dict) -> None:
+        super().__init__(f"stop requested at iteration {iteration} phase {phase}")
+        self.iteration = iteration
+        self.phase = phase
+        self.request = request
+
+
+# change-4ada53af (FR-01): the current loop iteration, read by the check points
+# inside run_phase (which does not know the loop iteration).
+_STOP_CONTEXT: dict[str, int] = {"iteration": 0}
+
+
+def stop_requested(state_dir: str) -> dict | None:
+    """
+    change-4ada53af (FR-01): the stop request in <state_dir>/STOP, else None.
+
+    Any content is accepted: the first line is the requester ('unknown' when
+    empty), the whole text is returned as well, with the file's mtime.
+    """
+    path = os.path.join(state_dir, STOP_FILE)
+    try:
+        mtime = os.path.getmtime(path)
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            text = fh.read()
+    except OSError:
+        return None
+    first = text.strip().splitlines()[0].strip() if text.strip() else ""
+    return {"requester": first or "unknown", "text": text, "mtime": mtime}
+
+
+def _check_stop(state_dir: str, phase: str) -> None:
+    """change-4ada53af (FR-01): raise StopRequested when STOP exists (a stop check point)."""
+    request = stop_requested(state_dir)
+    if request is not None:
+        raise StopRequested(_STOP_CONTEXT["iteration"], phase, request)
+
+
+def _remove_stale_stop(state_dir: str, run_started: float, log: logging.Logger) -> None:
+    """change-4ada53af (FR-01): a STOP older than the run's start is removed and ignored."""
+    path = os.path.join(state_dir, STOP_FILE)
+    try:
+        if os.path.getmtime(path) < run_started:
+            os.remove(path)
+            log.warning("stale STOP removed")
+            console.print("[yellow]\\[engine] stale STOP removed[/yellow]")
+    except OSError:
+        pass
+
+
+def _record_stop(state_dir: str, stop: StopRequested, log: logging.Logger) -> None:
+    """
+    change-4ada53af (FR-01): write STOPPED.md and remove STOP. run.json is
+    updated by main_async's end record.
+    """
+    now = datetime.datetime.now().astimezone().isoformat(timespec="seconds")
+    write_state(state_dir, STOPPED_FILE,
+                "# STOPPED\n\n"
+                f"Stopped: {now}\n"
+                f"Iteration: {stop.iteration}\n"
+                f"Phase: {stop.phase}\n"
+                f"Requested by: {stop.request.get('requester') or 'unknown'}\n")
+    _remove_state_path(os.path.join(state_dir, STOP_FILE))
+    log.info("engine stopped by request at iteration %d phase %s", stop.iteration, stop.phase)
+    console.print(f"[yellow]\\[engine] stopped by request at iteration {stop.iteration} "
+                  f"phase {escape(stop.phase)}[/yellow]")
 
 
 def _hash_feedback(feedback: str) -> str:
@@ -1474,6 +1567,9 @@ async def run_phase(
                 log.debug("context budget ok: %d / %d tokens (%.1f%%)",
                           estimated, context_window, fraction * 100)
 
+        # change-4ada53af (FR-01): stop check point before each model call
+        _check_stop(state_dir, "work" if is_worker_phase else "review")
+
         # F14: Use bounded retry with backoff for transient endpoint errors
         try:
             completion = await _completion_with_retry(
@@ -1839,6 +1935,10 @@ async def run_phase(
             if not _tool_result_appended:
                 messages.append({"role": "tool", "content": result + _corrective,
                                   "tool_call_id": tc["id"]})
+
+            # change-4ada53af (FR-01): stop check point after each tool call;
+            # the call has finished and its result is logged.
+            _check_stop(state_dir, "work" if is_worker_phase else "review")
 
         # Check for work-complete signal written by the model via MCP
         if os.path.exists(os.path.join(state_dir, "work-complete.txt")):
@@ -2302,6 +2402,10 @@ async def run_loop(
     _extra = 0
     while True:
         i += 1
+        _STOP_CONTEXT["iteration"] = i  # change-4ada53af (FR-01)
+        # change-4ada53af (FR-01): stop check point at the start of each loop
+        # iteration, beside the deadline check
+        _check_stop(state_dir, "start")
         # F10: Duration-limit exit returns distinct code and writes .timeout
         if deadline and time.monotonic() > deadline:
             console.print("[yellow]\\[engine] duration limit reached — exiting[/yellow]")
@@ -2383,6 +2487,9 @@ async def run_loop(
             log.warning("BLOCKED:\n%s", blocked_content)
             console.print(Panel(escape(blocked_content), title="[red]✗ BLOCKED[/red]", border_style="red"))
             return 1
+
+        # change-4ada53af (FR-01): stop check point between the work phase and the gates
+        _check_stop(state_dir, "gate")
 
         # Audit scope lock: reject unauthorised modifications to audit-index.md.
         _scope_error = _check_audit_scope(state_dir, _audit_original_count, log)
@@ -2477,6 +2584,8 @@ async def run_loop(
                 review_task = _res + "\n" + review_task
         if _syntax_result:
             review_task = _syntax_result + "\n" + review_task
+        # change-4ada53af (FR-01): stop check point between the gates and the review phase
+        _check_stop(state_dir, "review")
         rc, reviewer_final_msg, _reviewer_read_paths = await run_phase(
             reviewer_client, mcp, reviewer_model, review_recipe,
             review_task, phase_max_iterations, state_dir, log,
@@ -2780,6 +2889,8 @@ async def main_async(args: argparse.Namespace) -> int:
         console.print(f"[red]\\[engine] configuration error ({escape(args.config)}): {escape(str(e))}[/red]")
         return 1
     state_dir = os.path.abspath(_state_rel)
+    # change-4ada53af (FR-01): a STOP older than this is stale
+    _stop_epoch = time.time()
 
     # Reset mode — no model or MCP connection required
     if args.mode == "reset":
@@ -2921,6 +3032,14 @@ async def main_async(args: argparse.Namespace) -> int:
              state_dir)
     if _log_archive_dir:
         log.info("log archive dir: %s", _log_archive_dir)
+    # change-4ada53af (FR-01; FR-09-02): one-run model overrides
+    if getattr(args, "worker_model", None):
+        log.info("model override: worker=%s", args.worker_model)
+    if getattr(args, "reviewer_model", None):
+        log.info("model override: reviewer=%s", args.reviewer_model)
+    # change-4ada53af (FR-01): a STOP left from before this run is ignored
+    _remove_stale_stop(state_dir, _stop_epoch, log)
+    _STOP_CONTEXT["iteration"] = 0
 
     # change-711a57d5 (audit-caab2052 L-09): one try/finally from here, so
     # every exit after setup_logging logs 'engine end' and closes the client.
@@ -3097,6 +3216,8 @@ async def main_async(args: argparse.Namespace) -> int:
             console.print(f"[dim]\\[engine] context report: {state_dir}/context-budget.md[/dim]")
 
         _run_started = time.time()  # change-e58fd295: BLOCKED.md written by this run
+        if args.mode in ("worker", "reviewer"):
+            _STOP_CONTEXT["iteration"] = 1  # change-4ada53af (FR-01): one pass
         if args.mode == "worker":
             # F11: Clear stale phase signals to prevent false completion on iteration 1
             _stale = os.path.join(state_dir, "work-complete.txt")
@@ -3166,6 +3287,16 @@ async def main_async(args: argparse.Namespace) -> int:
                 _archive_audit_artifacts(state_dir, args.task, log, project_root=project_root)
         _finish_run(args.mode, rc, state_dir, manifest, loop_stage, work_item,
                     _gate_outcomes if args.mode == "loop" else {}, _run_started, log)
+    except StopRequested as stop:
+        # change-4ada53af (FR-01): a requested stop ends the run with exit code 4;
+        # the end record below records rc 4 and stopped: "requested".
+        try:
+            _record_stop(state_dir, stop, log)
+        except Exception as e:
+            log.warning("STOPPED.md not written: %s", e)
+        if _run_record is not None:
+            _run_record["stopped"] = "requested"
+        rc = STOPPED_RC
     except BaseException as exc:
         # change-86c958dd (audit-b8a6c445 F-01): recorded in the end record, then re-raised
         _run_exc = exc
