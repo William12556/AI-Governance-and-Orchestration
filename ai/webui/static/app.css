@@ -256,3 +256,9 @@ tr.prow:not(.sel){background:light-dark(#f2f7ff,#18202c)}
 .tests-log .err{color:var(--err)}
 .tests-actions{margin-top:8px}
 tr.tests-run{cursor:pointer}tr.tests-run:hover{background:var(--panel)}
+/* logs */
+/* Logs screen (change-c33c9452 FR-05): the file view fills the screen, after the prototype's vLogs (.log) */
+.logs-bar{margin-bottom:8px}.logs-bar input{width:180px}
+.logs-view{font-family:var(--mono);font-size:12px;background:var(--panel);border:1px solid var(--border);border-radius:6px;padding:8px 10px;flex:1 1 auto;min-height:120px;overflow:auto;white-space:pre-wrap}
+.logs-view .err{color:var(--err)}.logs-view .warn{color:var(--warn)}
+.logs-collected ul{margin:4px 0;padding-left:18px}

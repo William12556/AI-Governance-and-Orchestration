@@ -1,0 +1,6 @@
+# Logs (design-7d400678 §7.10, §7.13; requirements FR-16; change-c33c9452 FR-05)
+id: logs
+label: Logs
+order: 80
+screen: screen.js
+routes: routes.py
