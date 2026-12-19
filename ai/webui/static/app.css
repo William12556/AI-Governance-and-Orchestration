@@ -242,3 +242,17 @@ tr.prow:not(.sel){background:light-dark(#f2f7ff,#18202c)}
 .rdocs{margin:4px 0}.rdocs .row{gap:6px;flex-wrap:wrap}
 .rassess{margin:6px 0;padding:6px 8px;border:1px solid var(--border);border-radius:6px}
 .msg.prop.review pre.code{white-space:pre-wrap}
+/* tests */
+/* Tests screen (change-c33c9452 FR-03): the five steps, the run form, the output panel and the runs
+   table, after the prototype's vTests (.wf, .kv, .log) */
+.tests-wf{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:12px}
+.tests-step{border:1px solid var(--border);border-radius:6px;padding:4px 10px;font-size:12.5px;background:var(--bg)}
+.tests-step.on{border-color:var(--accent);color:var(--accent);font-weight:600}.tests-step.done{border-color:var(--ok);color:var(--ok)}
+.tests-kv{display:grid;grid-template-columns:110px minmax(0,1fr);gap:8px 12px;align-items:center}
+.tests-targets{font-family:var(--mono);font-size:12.5px;color:var(--fg);background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:6px 8px;resize:vertical;width:100%}
+.tests-cmds code{white-space:pre-wrap;word-break:break-all}
+.tests-runrow{margin-top:10px}
+.tests-log{font-family:var(--mono);font-size:12px;background:var(--panel);border:1px solid var(--border);border-radius:6px;padding:8px 10px;height:240px;overflow:auto;white-space:pre-wrap}
+.tests-log .err{color:var(--err)}
+.tests-actions{margin-top:8px}
+tr.tests-run{cursor:pointer}tr.tests-run:hover{background:var(--panel)}

@@ -72,8 +72,6 @@ TARGETED, INTEGRATION, FULL = "targeted", "integration", "full suite"
 INTEGRATION_DIR = "tests/integration"
 BUILTIN = {"name": "local", "location": "", "prepare": "", "run": "{python} -m pytest -q {targets}",
            "collect": "", "levels": [TARGETED, INTEGRATION, FULL], "timeout_seconds": DEFAULT_TIMEOUT}
-# The argument shown in place of the targets list in commands() (FR-03 display)
-TARGETS_MARK = "\x00targets\x00"
 _RUN_ID = re.compile(r"^t-[0-9a-f]{8}$")
 _COUNT = re.compile(r"(\d+) (passed|failed|errors?|skipped)\b")
 
@@ -356,6 +354,42 @@ def prefill(project_root: str | Path, manifest: Any, uuid: str | None, level: st
     if level == INTEGRATION:
         return [INTEGRATION_DIR] if (Path(project_root) / INTEGRATION_DIR).is_dir() else []
     return []
+
+
+def _active_doc(listed: list[dict[str, Any]], kind: str, uuid: str) -> dict[str, Any] | None:
+    return next((d for d in listed if d["kind"] == kind and d["uuid"] == uuid and not d["closed"]), None)
+
+
+def steps(project_root: str | Path, manifest: Any, uuid: str | None,
+          item_runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """
+    The five testing steps of a work item (change-c33c9452 FR-03), each
+    {id, label, done, detail}: plan (an active T04 document), code (the
+    targeted paths exist), run (a run exists; detail: the latest status),
+    result (an active T05 document), outcome (the latest run passed and the
+    result exists). item_runs: the item's runs, newest first.
+    """
+    from services import documents
+    if not uuid:
+        return []
+    listed = documents.list_documents(project_root, manifest)
+    plan = _active_doc(listed, "test", uuid)
+    result = _active_doc(listed, "result", uuid)
+    code = targeted_paths(project_root, manifest, uuid, listed)
+    code_ok = bool(code) and all((Path(project_root) / p).exists() for p in code)
+    latest = item_runs[0] if item_runs else None
+    return [
+        {"id": "plan", "label": "Test plan (T04)", "done": plan is not None,
+         "detail": plan["path"] if plan else None},
+        {"id": "code", "label": "Test code", "done": code_ok, "detail": ", ".join(code) or None},
+        {"id": "run", "label": "Run", "done": latest is not None,
+         "detail": latest["status"] if latest else None},
+        {"id": "result", "label": "Result (T05)", "done": result is not None,
+         "detail": result["path"] if result else None},
+        {"id": "outcome", "label": "Outcome",
+         "done": bool(latest and latest.get("status") == "pass" and result is not None),
+         "detail": latest["status"] if latest and result is not None else None},
+    ]
 
 
 # --- the runner (FR-02) ---
