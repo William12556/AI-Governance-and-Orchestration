@@ -258,6 +258,18 @@ def test_v18_refused_paths(repos, paths):
     assert sh(work, "diff", "--cached", "--name-only") == ""
 
 
+def test_v18_directory_path_refused(repos):
+    """A directory is not a status entry: git would commit every change under it."""
+    work, _ = repos
+    write(work, CHANGE, "# change\nchanged\n")
+    before = head(work)
+    for paths in (["ai"], ["ai/workspace"], ["ai/"]):
+        with pytest.raises(git_service.GitError):
+            git_service.commit(work, paths, "chore: refused")
+    assert head(work) == before
+    assert {f["path"] for f in git_service.changes(work)} == {CHANGE}
+
+
 def test_v18_failed_commit_unstages_added_paths(repos):
     work, _ = repos
     write(work, "notes.txt", "notes\n")
