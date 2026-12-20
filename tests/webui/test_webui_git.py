@@ -153,6 +153,10 @@ def test_v16_environment_and_timeouts(repos, monkeypatch):
         return real(cmd, *a, **kw)
 
     monkeypatch.setattr(subprocess, "run", spy)
+    # The cloud container sets GIT_TERMINAL_PROMPT=0 itself; clear both so the
+    # values must come from git_service.GIT_ENV (change-4ada53af FR-04, M11).
+    monkeypatch.setenv("GIT_TERMINAL_PROMPT", "1")
+    monkeypatch.setenv("GIT_EDITOR", "vi")
     write(work, "notes.txt", "notes\n")
     git_service.status(work)
     git_service.commit(work, ["notes.txt"], "chore: notes")
