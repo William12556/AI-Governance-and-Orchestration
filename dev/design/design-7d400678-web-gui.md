@@ -3,7 +3,7 @@
 Created: 2026 November 30
 
 **UUID:** `7d400678`
-**Status:** Approved 2026-11-30 (v1.0); amended 2026-12-03 (v1.1 to v1.3) and 2026-12-04 (v1.4 to v1.6) and 2026-12-07 (v1.7 and v1.8) and 2026-12-08 (v1.9) and 2026-12-11 (v1.10 and v1.11) and 2026-12-12 (v1.12 and v1.13) and 2026-12-16 (v1.14 and v1.15) and 2026-12-17 (v1.16 to v1.21) and 2026-12-18 (v1.22); 2026-12-19 (v1.23 to v1.25, approved by the operator).
+**Status:** Approved 2026-11-30 (v1.0); amended 2026-12-03 (v1.1 to v1.3) and 2026-12-04 (v1.4 to v1.6) and 2026-12-07 (v1.7 and v1.8) and 2026-12-08 (v1.9) and 2026-12-11 (v1.10 and v1.11) and 2026-12-12 (v1.12 and v1.13) and 2026-12-16 (v1.14 and v1.15) and 2026-12-17 (v1.16 to v1.21) and 2026-12-18 (v1.22); 2026-12-19 (v1.23 to v1.25, approved by the operator); 2026-12-20 (v1.26, operator decisions).
 **Requirements:** `dev/requirements/requirements-7d400678-web-gui.md` v1.1 (v1.0 approved 2026-11-30)
 **Prototype:** `dev/mockups/webui-prototype.html`
 
@@ -246,6 +246,8 @@ Review binding (v1.10, operator decisions 2026-12-11): a review records the cont
 
 - Starts ad-hoc audits as engine runs (§7.5), lists `ai/workspace/audit/` reports, reads findings from the report's YAML.
 - Records dispositions in the report (a `dispositions` block per finding) and closes the audit by moving the report and index to `closed/` (FR-11-05).
+- Report formats (v1.26): engine audit reports `audit-<id>-report.md` use the finding format of the governance model's audit worker recipe (`## <path> :: <name>  [iteration N]` with Type, Location, Description and Severity lines; "No findings." entries are not findings); their findings are numbered F-1, F-2, … in file order. T08 audit documents carry their findings in YAML. Dispositions are kept in one fenced YAML block headed `dispositions:` at the end of the report, one entry per finding (`id`, `action` issue | task | none, `reason`, `ref`, `date`); the block is rewritten atomically under the writer lock.
+- Ad-hoc audit start (v1.26, operator decision 2026-12-20): Start audit takes a target (the project or a work item) and an auditor model, opens the target's planner session and asks the planner to propose the audit index with the proposal tool `propose_audit_index` (kind `audit-index`: target and an ordered list of items, each a project-relative path below the readable paths or the work item's deliverables, optionally `::<name>`). On Accept, under the writer lock, the GUI writes `<state_dir>/audit-index.md` (one unchecked line per item) and an audit task file `<state_dir>/audit-<id>-task.md` (id: the work item's UUID, or a new 8-hex id for the project; content: target, items file, criteria of the audit recipe) and starts a loop run with that task through `engine_control.start(..., audit=True)`. With `audit=True` the T03 tracking check is skipped only when the task file lies in the state folder and `audit-index.md` exists. The auditor model is passed as worker and reviewer model for the run; its default is the reviewer role's model (FR-11-02). The run is refused while the engine is busy or the item is paused (FR-11-01, FR-10-05). The engine selects the audit recipes and archives index and report at SHIP as `audit-<id>-index.md` and `audit-<id>-report.md`.
 
 ### 7.10 Logs
 
@@ -255,6 +257,7 @@ Review binding (v1.10, operator decisions 2026-12-11): a review records the cont
 ### 7.11 Settings
 
 - Reads `ai/config.yaml`, validates a whole draft (FR-13-04) and writes it once. Comments in the file are kept by editing only the changed keys' lines; a value that cannot be placed that way is reported, not guessed. *(See §16.0, DP-02.)*
+- Release tab (v1.26, operator decision 2026-12-20): the installed version is the governance model's version (as the shell shows it); the update command is `<framework>/bin/propagate.sh <project root>`. The release check compares it with the governance version of a local framework clone when `webui.framework_path` is set (read from that clone's `ai/governance/<name>/governance.md`), else it says that no framework path is configured. No network call.
 - Model settings (v1.15): the GUI writes three kinds of value to `ai/config.yaml`: `roles.worker` and `roles.reviewer`, `webui.planner`, and `context.model_context_windows` entries. Only the lines of the changed value are edited or inserted; the new text must parse to the old configuration with exactly that change, or nothing is written; a layout that cannot be edited that way is reported. A project with only the legacy `omlx:` block gets a `roles:` block. Role changes are refused while an engine run is in progress (change-b5ecda1f; operator decisions 2026-12-16). A parent key the GUI cannot find as written (a quoted key, a byte order mark) is refused, never added a second time. The file is checked again immediately before the new file replaces it; an editor save in the instant of that replacement can still be lost (change-fede76db).
 
 ### 7.12 Help
@@ -557,11 +560,12 @@ RC1 is the full requirements scope (FR-01 to FR-17; operator decision 2026-12-18
 |---|---|---|---|
 | A | Engine screen (status, start with run type and model overrides, Stop, Reset, SHIP and BLOCKED with Return to stage, current run with gate table and filtered log, run history); engine Stop in `orchestrator.py` and `engine-mcp` (§12.0); Git screen (§7.7); commit-first approvals and `propose_commit_message` (§7.4, FR-07-03); the approval-flow row of `dev/task.md` (audit-81d5b289 F-01, F-02; report-81d5b289 O-06, O-07) | FR-07-03, FR-09, FR-12 | DEP-01 |
 | C1 | Tests (§7.8) and Logs (§7.10), using the existing read-only engine status for the refusal during a run (FR-15-06); test targets and log patterns read from `ai/config.yaml`, with a built-in local target `{python} -m pytest -q {targets}` (levels targeted, integration, full suite) and the engine logs as defaults when none are configured (v1.25) | FR-15 (except the second sentence of FR-15-08), FR-16 | — |
-| B | Task register screen and service with the manifest rules (§7.6, §10.2), including the refusal of engine runs for paused items in A's start path (FR-10-05); Audits screen (§7.9); Settings screen with all ten tabs and the config writer for the remaining keys (§7.11, DP-02), including trace rendering (§9.1) | FR-10, FR-11, FR-13 | DEP-04 |
+| B1 | Task register screen and service with the manifest rules (§7.6, §10.2), including the refusal of engine runs and audits for paused items in A's start path (FR-10-05); Audits screen with reports, dispositions, Ask planner, Close and the ad-hoc audit start (§7.9, v1.26) | FR-10, FR-11 | DEP-04 |
+| B2 | Settings screen with all ten tabs and the config writer for the remaining keys (§7.11, DP-02), including trace rendering (§9.1), the Release tab (§7.11, v1.26) and the deferred config-writer findings of audit-b5ecda1f | FR-13 | — |
 | C2 | Help and tips (§7.12, §10.3) for all screens; guides; removal of Overwatch; parity of Dashboard, Work items and Documents with the prototype (§7.13), including engine runs, audit reports and test runs in the work item details (FR-06-04) and the latest test result on the acceptance review card (FR-15-08, v1.25) | FR-06-04, FR-14, FR-15-08, FR-17 | DEP-08, DEP-09, DEP-10, DEP-11 |
 | Hardening | All open low findings, observations and usability items of the web GUI in `dev/task.md`, including FR-01-10 (LC6-01), and those recorded during batches A to C2 | All | — |
 
-Order (v1.24): wave 1 runs A and C1 in parallel. Wave 2 runs B and C2 in parallel and starts when both wave 1 batches are merged. Hardening follows wave 2. One combined live check against the prototype (V-10) follows hardening, then the release gate of `dev/README.md` §7.0.
+Order (v1.24, v1.26): wave 1 runs A and C1 in parallel. Wave 2 runs B1 and C2 in parallel and starts when both wave 1 batches are merged; B2 follows B1 (operator decision 2026-12-20: B split into B1 and B2, two sessions at a time). Hardening follows wave 2. One combined live check against the prototype (V-10) follows hardening, then the release gate of `dev/README.md` §7.0.
 
 ### 14.2 Shared Touch Points (v1.23)
 
@@ -573,8 +577,11 @@ Files that the two batches of a wave both change, and how each batch may change 
 | `ai/webui/static/app.css` | Additions only, in a section headed by the plugin id; existing rules are not changed except by batch C2's parity work |
 | `ai/webui/static/app.js` | Changed only by C2, for tips and the help button (FR-17-01, FR-17-04) |
 | `ai/webui/src/services/status.py` (Waiting for you, notices) | Each batch adds its own entries in separate functions; existing entries are not changed |
-| `ai/governance/<name>/manifest.yaml` | B adds `task_register:` (§10.2); C2 adds `help:` (§10.3); neither changes other keys |
-| `ai/core/src/engine_control.py` | Changed by A in wave 1 and by B in wave 2 (pause refusal); not by C1 or C2 |
+| `ai/governance/<name>/manifest.yaml` | B1 adds `task_register:` (§10.2); C2 adds `help:` (§10.3); neither changes other keys |
+| `ai/core/src/engine_control.py` | Changed by A in wave 1 and by B1 in wave 2 (pause refusal, `audit=True`); not by C1, C2 or B2 |
+| `ai/webui/src/chat/` (tools, proposals, runner) | B1 adds the `propose_task_entry`, `propose_dispositions` and `propose_audit_index` kinds; C2 changes only the context and tools needed for help answers (FR-17-05) and the review card line (FR-15-08); both add, neither rewrites existing kinds |
+| `ai/webui/static/app.js`, `chat.js` | C2 only (tips, help button, `api.openSession`); B1 uses the existing plugin API |
+| Work item details (`plugins/items/`) | C2 only (FR-06-04 entries); B1 provides `services/tasks.py` and `services/audits.py` functions that C2's details may call after both merge |
 | `dev/task.md`, `dev/design/`, `dev/requirements/` | Not changed by a session; deviations go in the implementation report |
 
 The second of two parallel branches to merge is merged with `--no-ff` (CLAUDE.md §4.0).
@@ -677,6 +684,7 @@ Internal documents only:
 | 1.23 | 2026-12-19 | Approved by the operator 2026-12-19. RC1 plan (operator decisions 2026-12-18): §7.13 Screens (prototype as reference, plugin ids and order, exclusions); §14.0 increment 3 as delivered; §14.1 RC1 batches A, B, C and hardening; §14.2 shared touch points; §7.4, §12.0 and §2.0 point to the batches; §7.5 and DP-03 gate results from the log; §9.1 and DP-01 trace naming in batch B; DP-02 in batch B; DP-05 resolved; requirements v1.1; traceability FR-14, V-10 |
 | 1.24 | 2026-12-19 | Approved by the operator 2026-12-19. §14.1 two sessions at a time: batch C split into C1 (Tests, Logs) and C2 (Help and tips, guides, Overwatch removal, parity); wave 1 A and C1, wave 2 B and C2; pause refusal (FR-10-05) moved to B; §14.2 per wave, `engine_control.py` row; §2.0, §7.13, traceability updated |
 | 1.25 | 2026-12-19 | Operator decisions 2026-12-19: §14.1 C1 defaults (built-in local test target, engine logs); the FR-15-08 review-card line and the FR-06-04 details entries moved to C2, because A changes the review code |
+| 1.26 | 2026-12-20 | Operator decisions 2026-12-20: §14.1 B split into B1 (Task register, Audits) and B2 (Settings); B1 runs with C2, B2 follows B1; §7.9 report formats, dispositions block and ad-hoc audit start through a planner-proposed audit index; §7.11 Release tab without network call; §14.2 touch points of B1 and C2. Overwatch document edits by the C2 session (governance 12.19) |
 
 ---
 
