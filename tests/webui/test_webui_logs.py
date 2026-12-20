@@ -3,6 +3,10 @@
 V12 and V13 (log service), V14 (POST /api/logs/collect), V15 (the security
 cases of FR-06 for the tests and logs routes) and the Logs part of V16
 (static checks of the screen) of prompt-c33c9452.
+
+R4 and R6 of prompt-6a770fc6 (change-6a770fc6 FR-02, FR-04): symbolic links
+that leave their admitting root, and backslashes in patterns and readable
+paths.
 """
 
 from __future__ import annotations
@@ -229,6 +233,65 @@ def test_v15_read_paths_and_targets(server, root, tmp_path):
         status, body = got["t:" + t]
         assert status == 400 and body["field"] == "targets", t
     assert not (root / "ran.txt").exists()
+
+
+
+# --- R4, R6 (change-6a770fc6 FR-02, FR-04) ---
+
+def test_r4_links_stay_below_their_admitting_root(root):
+    write(root, ".env", "SECRET=1\n")
+    write(root, ".gitignore", ".env\n")
+    write(root, "logs/real.log", "real\n")
+    write(root, "ai/notes/n.log", "n\n")
+    os.symlink("../.env", root / "logs" / "x.log")
+    os.symlink("real.log", root / "logs" / "y.log")
+    os.symlink("../../.env", root / "ai" / "state" / "engine_1.LOG")
+    os.symlink("../../logs/real.log", root / "ai" / "state" / "engine_2.LOG")  # another allowed root
+    write_config(root, {"webui": {"readable_paths": ["logs/"], "log_patterns": ["logs/*.log", "ai/notes/*.log"]}})
+    listed = {f["path"] for f in logs_service.files(root)}
+    assert listed == {"logs/real.log", "logs/y.log", "ai/notes/n.log"}
+    for path in ("logs/x.log", "ai/state/engine_1.LOG", "ai/state/engine_2.LOG"):
+        with pytest.raises(KeyError):
+            logs_service.read(root, path)
+    assert logs_service.read(root, "logs/y.log")["text"] == "real\n"
+
+
+def test_r4_read_checks_the_opened_file(root, monkeypatch):
+    write(root, ".env", "SECRET=1\n")
+    link = root / "logs" / "x.log"
+    write(root, "logs/x.log", "fine\n")
+    write_config(root, {"webui": {"readable_paths": ["logs"], "log_patterns": ["logs/*.log"]}})
+    listed = logs_service._scan(root)
+    assert logs_service.read(root, "logs/x.log")["text"] == "fine\n"
+    link.unlink()
+    os.symlink("../.env", link)  # swapped after the listing
+    monkeypatch.setattr(logs_service, "_scan", lambda _root: listed)
+    with pytest.raises(KeyError):
+        logs_service.read(root, "logs/x.log")
+
+
+def test_r4_engine_log_in_archive_folder(root):
+    write(root, ".env", "SECRET=1\n")
+    write(root, "ai/logs/archive/engine_0.LOG", "e0\n")
+    os.symlink("../../../.env", root / "ai" / "logs" / "archive" / "engine_9.LOG")
+    write_config(root, {"loop": {"log_archive_dir": "ai/logs/archive"}})
+    assert {f["path"] for f in logs_service.files(root)} == {"ai/logs/archive/engine_0.LOG"}
+
+
+def test_r6_backslash_refused(root):
+    write(root, "logs\\y.txt", "root file\n")
+    write(root, "logs/y.txt", "y\n")
+    write_config(root, {"webui": {"readable_paths": ["logs\\", "logs/"], "log_patterns": ["logs\\y.txt"]}})
+    got = logs_service.listing(root)
+    assert got["files"] == []
+    assert got["errors"] == ["webui.readable_paths: logs\\: backslash not allowed",
+                             "webui.log_patterns: logs\\y.txt: backslash not allowed"]
+    with pytest.raises(KeyError):
+        logs_service.read(root, "logs\\y.txt")
+    write_config(root, {"webui": {"readable_paths": ["logs\\"], "log_patterns": ["logs/*.txt"]}})
+    got = logs_service.listing(root)
+    assert got["files"] == [] and "webui.readable_paths: logs\\: backslash not allowed" in got["errors"]
+    assert logs_service.fixed_part("logs\\y.txt") == "logs\\y.txt"
 
 
 # --- V16 (Logs screen) ---

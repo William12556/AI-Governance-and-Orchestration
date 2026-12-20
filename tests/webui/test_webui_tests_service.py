@@ -4,6 +4,10 @@ V1 to V9 of prompt-c33c9452: test targets from ai/config.yaml and the
 built-in target, runs of stub prepare, run and collect scripts, statuses,
 the pytest summary, refusals, cancel and timeout, the records under
 <state_dir>/tests/ and the engine reset, {targets} and {python}.
+
+R1 to R3 and R5 of prompt-6a770fc6 (change-6a770fc6 FR-01, FR-03): long
+output lines, '\\r' progress output, exceptions during a run, and targets
+starting with '@'.
 """
 
 from __future__ import annotations
@@ -395,3 +399,223 @@ def test_v9_record_without_ended_is_interrupted(root):
     assert tests_service.runs(root, active_id="t-0000000a")[1]["status"] == "running"
     assert tests_service.read_run(root, "t-0000000b")["output"] == ["x"]
     assert tests_service.read_run(root, "../x") is None
+
+
+# --- R1 to R3, R5 (change-6a770fc6 FR-01, FR-03) ---
+
+def group_gone(pid: int, wait: float = 5.0) -> bool:
+    """True when the process group pid has no process left (waits up to wait s)."""
+    end = time.monotonic() + wait
+    while time.monotonic() < end:
+        try:
+            os.killpg(pid, 0)
+        except ProcessLookupError:
+            return True
+        time.sleep(0.05)
+    return False
+
+
+def long_line_script(root: Path, name: str) -> str:
+    """Prints a 70,000-byte line, then 'ok', records its pid (= its process group) and exits 1."""
+    (root / name).write_text(
+        "import os, sys\n"
+        f"open({name + '.pid'!r}, 'w').write(str(os.getpid()))\n"
+        "sys.stdout.write('x' * 70000 + '\\n')\n"
+        "print('ok', flush=True)\n"
+        "sys.exit(1)\n")
+    return name
+
+
+@pytest.mark.parametrize("step", ["run", "prepare"])
+def test_r1_long_output_line(root, step):
+    long_line_script(root, "long.py")
+    stub(root, "after.py", ["after"])
+    write_config(root, {"test_targets": [target(**{step: "{python} long.py"},
+                                                **({"run": "{python} after.py"} if step == "prepare" else {}))]})
+    events = Events()
+    rec = run(root, None, "t", "targeted", [], events=events)
+    if step == "run":
+        assert rec["status"] == "fail" and rec["exit_codes"] == {"run": 1}
+    else:
+        assert rec["status"] == "error" and rec["exit_codes"] == {"prepare": 1}
+        assert rec["message"] == "prepare: exit status 1" and "after" not in events.lines()
+    cut = "x" * tests_service.MAX_LINE + " [line cut]"
+    assert cut in rec["output"] and cut in events.lines()
+    assert "ok" in rec["output"]
+    assert all(len(line) <= tests_service.MAX_LINE + len(" [line cut]") for line in rec["output"])
+    assert group_gone(int((root / "long.py.pid").read_text()))
+    stored = json.loads((root / "ai" / "state" / "tests" / f"{rec['id']}.json").read_text())
+    assert stored["status"] == rec["status"] and stored["ended"]
+
+
+def test_r1_line_splitter_bounds():
+    split = tests_service.LineSplitter()
+    out = []
+    for _ in range(10):  # one 655,360-character line in chunks
+        out += split.feed("y" * 65536)
+        assert len(split.pending) <= tests_service.MAX_LINE + 65536
+    out += split.feed("tail\nnext")
+    out += split.end()
+    assert out == ["y" * tests_service.MAX_LINE + " [line cut]", "next"]
+
+
+def test_r2_carriage_return_progress(root):
+    # 200 KB of '\r' progress updates without a newline, then a final line
+    (root / "prog.py").write_text(
+        "import sys\n"
+        "for i in range(20000):\n"
+        "    sys.stdout.write(f'progress {i:5d}\\r')\n"
+        "sys.stdout.write('done\\r\\n')\n"
+        "sys.stdout.flush()\n")
+    write_config(root, {"test_targets": [target(run="{python} prog.py")]})
+    rec = run(root, None, "t", "targeted", [])
+    assert rec["status"] == "pass" and rec["exit_codes"] == {"run": 0}
+    assert rec["output"][-2:] == ["progress 19999", "done"]
+    assert "" not in rec["output"]  # '\r\n' is one line end
+    assert all(len(line) <= tests_service.MAX_LINE for line in rec["output"])
+
+
+def test_r2_split_across_chunks_and_utf8():
+    split = tests_service.LineSplitter()
+    assert split.feed("a\r") == ["a"]
+    assert split.feed("\nb\rc") == ["b"]  # '\r' then '\n' in the next chunk: one line end
+    assert split.end() == ["c"]
+    # a multi-byte character split between two chunks is decoded whole
+    import codecs
+    decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+    data = "\u00e9t\u00e9\n".encode()
+    text = decoder.decode(data[:1]) + decoder.decode(data[1:]) + decoder.decode(b"", final=True)
+    assert tests_service.LineSplitter().feed(text) == ["\u00e9t\u00e9"]
+
+
+def test_r2_utf8_across_read_chunks(root, monkeypatch):
+    monkeypatch.setattr(tests_service, "READ_CHUNK", 1)
+    stub(root, "u.py", ["\u00e9t\u00e9 \u2713"])
+    write_config(root, {"test_targets": [target(run="{python} u.py")]})
+    rec = run(root, None, "t", "targeted", [])
+    assert rec["status"] == "pass" and "\u00e9t\u00e9 \u2713" in rec["output"]
+
+
+class FailingStdout:
+    """A process's stdout whose second read raises error."""
+
+    def __init__(self, real, error: Exception) -> None:
+        self.real, self.error, self.calls = real, error, 0
+
+    async def read(self, n: int) -> bytes:
+        self.calls += 1
+        if self.calls == 2:
+            raise self.error
+        return await self.real.read(n)
+
+
+def tree_script(root: Path) -> None:
+    """A command that starts a grandchild in its process group, records both pids and waits."""
+    (root / "tree.py").write_text(
+        "import os, subprocess, sys, time\n"
+        "p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(600)'],\n"
+        "                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n"
+        "open('tree.pid', 'w').write(f'{os.getpid()} {p.pid}')\n"
+        "print('started', flush=True)\n"
+        "time.sleep(60)\n")
+
+
+@pytest.mark.parametrize("error", [OSError(5, "Input/output error"), RuntimeError("boom\nsecond line")])
+def test_r3_exception_during_a_command(root, monkeypatch, error):
+    tree_script(root)
+    stub(root, "coll.py", ["collected"])
+    write_config(root, {"test_targets": [target(run="{python} tree.py", collect="{python} coll.py")]})
+    real = asyncio.create_subprocess_exec
+
+    async def patched(*args, **kw):
+        proc = await real(*args, **kw)
+        proc.stdout = FailingStdout(proc.stdout, error)
+        return proc
+
+    monkeypatch.setattr(tests_service.asyncio, "create_subprocess_exec", patched)
+
+    async def go():
+        runner = tests_service.Runner(root, Events())
+        rec = await asyncio.wait_for(runner.run(None, "t", "targeted", []), 30)
+        return rec, runner
+
+    rec, runner = asyncio.run(go())
+    pid, grandchild = map(int, (root / "tree.pid").read_text().split())
+    try:
+        assert rec["status"] == "error"
+        first = str(error).splitlines()[0]
+        assert rec["message"] == f"run: {type(error).__name__}: {first}"
+        assert "collect" not in rec["exit_codes"] and "collected" not in rec["output"]
+        assert "run" in rec["exit_codes"]
+        assert group_gone(pid)
+        stored = json.loads((root / "ai" / "state" / "tests" / f"{rec['id']}.json").read_text())
+        assert stored["status"] == "error" and stored["ended"] and stored["message"] == rec["message"]
+        assert runner.active is None and runner._proc is None
+    finally:
+        for p in (pid, grandchild):
+            try:
+                os.kill(p, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+    # the runner is idle: a new run starts and ends normally
+    monkeypatch.undo()
+    monkeypatch.setattr(tests_service, "engine_running", lambda _root: False)
+    stub(root, "ok.py", ["ok"])
+    write_config(root, {"test_targets": [target(run="{python} ok.py")]})
+    assert asyncio.run(runner.run(None, "t", "targeted", []))["status"] == "pass"
+
+
+class Abort(BaseException):
+    """An exception that is neither an Exception nor a cancel (KeyboardInterrupt-like)."""
+
+
+def test_r3_base_exception_never_ends_with_pass(root, monkeypatch):
+    stub(root, "ok.py", ["ok"])
+    write_config(root, {"test_targets": [target(run="{python} ok.py")]})
+    real = asyncio.create_subprocess_exec
+
+    async def patched(*args, **kw):
+        proc = await real(*args, **kw)
+        proc.stdout = FailingStdout(proc.stdout, Abort("stop"))
+        return proc
+
+    monkeypatch.setattr(tests_service.asyncio, "create_subprocess_exec", patched)
+    runner = tests_service.Runner(root, Events())
+
+    async def go():
+        runner.start(None, "t", "targeted", [])
+        with pytest.raises(Abort):
+            await runner.task
+
+    asyncio.run(go())
+    stored = json.loads((root / "ai" / "state" / "tests" / f"{runner.record['id']}.json").read_text())
+    assert stored["status"] == "error" and stored["ended"]
+    assert stored["message"] == "run: Abort: stop"
+
+
+def test_r3_exception_before_the_process_starts(root, monkeypatch):
+    write_config(root, {"test_targets": [target(run="{python} -V")]})
+
+    async def broken(*_args, **_kw):
+        raise ValueError("bad argument")
+
+    monkeypatch.setattr(tests_service.asyncio, "create_subprocess_exec", broken)
+    rec = run(root, None, "t", "targeted", [])
+    assert rec["status"] == "error" and rec["message"] == "run: ValueError: bad argument"
+
+
+def test_r5_targets_starting_with_at(root):
+    (root / "@args").write_text("-k\nx\n")
+    (root / "args").write_text("-k\nx\n")
+    (root / "marker.py").write_text("open('ran.txt', 'w').write('x')\n")
+    write_config(root, {"test_targets": [target(run="{python} marker.py {targets}")]})
+    with pytest.raises(TestRunError) as e:
+        tests_service.validate_targets(root, ["@args"])
+    assert e.value.status == 400 and e.value.field == "targets"
+    assert e.value.message == "targets: @args: must not start with @"
+    runner = tests_service.Runner(root, Events())
+    with pytest.raises(TestRunError) as e:
+        runner.start(None, "t", "targeted", ["args", "@args"])
+    assert e.value.status == 400 and e.value.field == "targets"
+    assert runner.record is None and runner.task is None and not (root / "ran.txt").exists()
+    assert tests_service.validate_targets(root, ["args"]) == ["args"]
