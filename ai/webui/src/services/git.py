@@ -7,8 +7,10 @@ argument list run from the repository's top-level folder, with stdin closed,
 GIT_TERMINAL_PROMPT=0 and GIT_EDITOR=true in its environment and a timeout
 (TIMEOUT; NETWORK_TIMEOUT for fetch, push and pull), so a credential prompt
 or an editor fails the command instead of hanging it. LC_ALL=C keeps git's
-messages in English for the checks below. No branch, reset, checkout or
-clean command is run (FR-12-06).
+messages in English for the checks below. GIT_LITERAL_PATHSPECS=1 makes git
+take every path as a literal name, so a path such as ':!x' or '*.md' names
+only that file (change-f7120c1b FR-01). No branch, reset, checkout or clean
+command is run (FR-12-06).
 
     branch()            the current branch name, or None (detached HEAD)
     status()            the changed files grouped by work item: [{uuid (or
@@ -57,7 +59,10 @@ from services import writer
 TIMEOUT = 60.0
 NETWORK_TIMEOUT = 120.0
 MAX_DIFF = 200 * 1024
-GIT_ENV = {"GIT_TERMINAL_PROMPT": "0", "GIT_EDITOR": "true", "LC_ALL": "C", "LANGUAGE": "C"}
+# change-f7120c1b (FR-01): GIT_LITERAL_PATHSPECS=1, so a commit, add, rm --cached
+# and diff act only on the named files; no command of the service uses a pattern.
+GIT_ENV = {"GIT_TERMINAL_PROMPT": "0", "GIT_EDITOR": "true", "LC_ALL": "C", "LANGUAGE": "C",
+           "GIT_LITERAL_PATHSPECS": "1"}
 _UUID_IN = re.compile(r"-([0-9a-f]{8})-")
 
 
