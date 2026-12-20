@@ -21,6 +21,8 @@ are never writable by the worker (H-01); a write call with no recognised path
 argument is refused (M-01); paths are compared after symlink resolution (L-02).
 change-a5bd4fe1 (audit-caab2052 L-02): a write path that cannot be resolved is
 refused.
+change-f7120c1b (FR-02): STOP and STOPPED.md are signal files, so the worker
+can neither write nor delete them; the engine and engine_control still do.
 """
 
 from __future__ import annotations
@@ -156,7 +158,8 @@ def extract_deliverable_paths(raw: str) -> list[str] | None:
 SIGNAL_FILES = ("review-result.txt", "review-feedback.txt", ".complete", ".timeout",
                 "awaiting-approval.md", "mcp-run.json", "iteration.txt", "task.md",
                 "context-budget.md",
-                "run.json")  # change-b8a6c445 (audit-caab2052 M-04, M-05)
+                "run.json",  # change-b8a6c445 (audit-caab2052 M-04, M-05)
+                "STOP", "STOPPED.md")  # change-f7120c1b (FR-02)
 
 
 def signal_files(state_dir: str) -> frozenset[str]:

@@ -269,3 +269,62 @@ def test_stop_requested_parses_content(orch, tmp_path):
     assert orch.stop_requested(str(tmp_path))["requester"] == "unknown"
     (tmp_path / "STOP").write_text("webui\n2026-12-19T10:00:00\n")
     assert orch.stop_requested(str(tmp_path))["requester"] == "webui"
+
+
+# --- change-f7120c1b FR-02: STOP and STOPPED.md are signal files (prompt-f7120c1b S3, S4) ----
+
+@pytest.mark.parametrize("name", ["STOP", "STOPPED.md", "stop", "Stopped.MD"])
+@pytest.mark.parametrize("tool, key", [("write_file", "path"), ("delete_file", "path"),
+                                       ("move_file", "source"), ("move_file", "destination")])
+def test_s3_worker_cannot_write_or_delete_stop_files(project, name, tool, key):
+    """S3: a worker write, delete or move naming STOP or STOPPED.md is refused, as for review-result.txt."""
+    import scope as S
+
+    state = project / "ai" / "state"
+    target = str(state / name)
+    other = str(project / "src" / "x.md")
+    arguments = ({"source": target, "destination": other} if key == "source"
+                 else {"source": other, "destination": target} if key == "destination"
+                 else {"path": target})
+    protected = S.signal_files(str(state))
+    v = S.check(tool, arguments, str(project), None, protected)
+    assert v is not None and v.reason == "engine signal file"
+    reference = S.check(tool, {"path": str(state / "review-result.txt")} if key == "path" else
+                        {"source": str(state / "review-result.txt"), "destination": other},
+                        str(project), None, protected)
+    assert reference is not None and reference.reason == v.reason
+
+
+class _DeletingMCP(_MCP):
+    """Offers delete_file; a dispatched delete removes the file, so a missed refusal shows."""
+
+    def get_openai_tools(self, readonly=False):
+        return [{"type": "function", "function": {"name": "delete_file", "description": "",
+                                                  "parameters": {"type": "object"}}}]
+
+    async def call_tool(self, name, arguments):
+        self.calls.append(name)
+        os.remove(arguments["path"])
+        return "deleted"
+
+
+def test_s4_worker_cannot_delete_operator_stop(orch, project, monkeypatch, engine_logger):
+    """S4: the worker's delete of STOP is refused; the run stops at the next check point with rc 4."""
+    state = project / "ai" / "state"
+
+    def first():
+        _write_stop(state, "operator")
+        return P.Completion(text="", tool_calls=[
+            P.ToolCall("call00001", "delete_file", {"path": str(state / "STOP")})])
+
+    provider = _Provider([first, P.Completion(text="never")])
+    mcp = _DeletingMCP()
+    _install(orch, monkeypatch, provider, mcp)
+    rc = _run(orch, _args(_config(project)), engine_logger)
+    assert rc == 4
+    assert mcp.calls == []
+    assert provider.calls == 1
+    assert "Requested by: operator" in (state / "STOPPED.md").read_text()
+    log_text = _log_text(state)
+    assert "write rejected tool=delete_file" in log_text and "reason=engine signal file" in log_text
+    assert log_text.index("write rejected tool=delete_file") < log_text.index("engine stopped by request")
