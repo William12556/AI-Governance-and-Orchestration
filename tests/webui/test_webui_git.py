@@ -274,6 +274,66 @@ def test_v18_directory_path_refused(repos):
     assert {f["path"] for f in git_service.changes(work)} == {CHANGE}
 
 
+# --- change-f7120c1b FR-01: literal pathspecs (prompt-f7120c1b S1, S2) ----------------------
+
+def _seed_md(work: Path, *names: str) -> None:
+    """Commit the named files, then modify each, so all are tracked and modified."""
+    for name in names:
+        write(work, name, f"{name} v1\n")
+    sh(work, "add", "--", *names)
+    sh(work, "commit", "-q", "-m", "seed")
+    for name in names:
+        write(work, name, f"{name} v2\n")
+
+
+def _committed(work: Path, h: str) -> list[str]:
+    return sh(work, "-c", "core.quotePath=false", "show", "-z", "--name-only", "--format=", h) \
+        .strip("\0\n").split("\0")
+
+
+def _unstaged_modified(work: Path) -> set[str]:
+    return {f["path"] for f in git_service.changes(work) if f["status"] == "M"} \
+        - set(sh(work, "diff", "--cached", "--name-only").split())
+
+
+def test_s1_exclude_magic_path_commits_only_that_file(repos):
+    """S1 (change-f7120c1b FR-01): ':!zz' is a file name, not 'everything except zz'."""
+    work, _ = repos
+    _seed_md(work, "a.md", "b.md")
+    write(work, ":!zz", "zz\n")
+    h = git_service.commit(work, [":!zz"], "chore: zz")
+    assert _committed(work, h) == [":!zz"]
+    assert _unstaged_modified(work) >= {"a.md", "b.md"}
+    assert {f["path"]: f["status"] for f in git_service.changes(work)} == {"a.md": "M", "b.md": "M"}
+
+
+def test_s2_glob_paths_are_literal_in_commit_and_diff(repos):
+    """S2 (change-f7120c1b FR-01): '*.md' and ':(glob)x' name only themselves."""
+    work, _ = repos
+    _seed_md(work, "a.md")
+    write(work, "*.md", "star v1\n")
+    write(work, ":(glob)x", "glob v1\n")
+
+    h = git_service.commit(work, ["*.md"], "chore: star")
+    assert _committed(work, h) == ["*.md"]
+    assert {f["path"]: f["status"] for f in git_service.changes(work)} == {"a.md": "M", ":(glob)x": "??"}
+    assert "a.md" in _unstaged_modified(work)
+
+    untracked = git_service.diff(work, ":(glob)x")
+    assert untracked.splitlines() == ["new file :(glob)x", "+glob v1"]
+    h = git_service.commit(work, [":(glob)x"], "chore: glob")
+    assert _committed(work, h) == [":(glob)x"]
+
+    write(work, "*.md", "star v2\n")
+    write(work, ":(glob)x", "glob v2\n")
+    star = git_service.diff(work, "*.md")
+    assert "+star v2" in star and "a.md" not in star and "glob" not in star
+    glob = git_service.diff(work, ":(glob)x")
+    assert "+glob v2" in glob and "a.md" not in glob and "star" not in glob
+    stat = git_service.diff_stat(work, ["*.md"])
+    assert "*.md" in stat and "a.md" not in stat and "1 file changed" in stat
+
+
 def test_v18_failed_commit_unstages_added_paths(repos):
     work, _ = repos
     write(work, "notes.txt", "notes\n")
