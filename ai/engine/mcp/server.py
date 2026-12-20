@@ -12,18 +12,24 @@ Tools:
                      ai/workspace/ (change-793992ae)
     engine_status  — report current run state from the configured state directory
     reset_engine   — invoke orchestrator.py --mode reset synchronously
+    stop_engine    — request a stop of the live run: writes STOP in the state
+                     directory with requester 'engine-mcp'; refused when no
+                     run is live (change-4ada53af, FR-02)
     work_status    — read-only stage report of every work item (FR-08-06)
+
+change-4ada53af (FR-02): start_engine, reset_engine and engine_status call
+ai/core/src/engine_control.py (start, reset, the task checks), shared with the
+web GUI; their output keys are unchanged. start_engine now also refuses a
+start while the engine is running.
 
 Transport: stdio (Claude Desktop)
 """
 
-import datetime
 import json
 import os
 import re
 import subprocess
 import sys
-import uuid
 from pathlib import Path
 
 from mcp.server.fastmcp import FastMCP
@@ -88,52 +94,27 @@ def _tracked_task_error(root: Path, task: str) -> str | None:
     """
     None when task is a T03 prompt file inside <root>/ai/workspace/, else the
     reason it is refused. A free-text task would bypass the pre-run check.
+    change-4ada53af (FR-02): moved to engine_control.tracked_task_error.
     """
-    path = Path(task).expanduser()
-    if not path.is_absolute():
-        path = root / path
-    path = path.resolve()
-    workspace = (root / _WORKSPACE_REL).resolve()
-    if not path.is_file():
-        return f"task must be a T03 prompt file inside {_WORKSPACE_REL}/; not found: {task}"
-    if workspace not in path.parents:
-        return f"task must be a T03 prompt file inside {_WORKSPACE_REL}/: {task}"
-    if not _PROMPT_NAME.fullmatch(path.name):
-        return f"task must be named prompt-<uuid>-<name>.md: {path.name}"
-    return None
+    return engine_control.tracked_task_error(root, task)
 
 
 def _stages_py(root: Path) -> Path | None:
     """
     change-3ea20c48: the project's stages.py, ai/core/src/ first, then
-    ai/engine/src/ (fallback for projects not propagated since the move);
-    None when neither is a file.
+    ai/engine/src/; None when neither is a file.
+    change-4ada53af (FR-02): moved to engine_control.stages_py.
     """
-    for rel in _STAGES_RELS:
-        candidate = root / rel
-        if candidate.is_file():
-            return candidate
-    return None
+    return engine_control.stages_py(root)
 
 
 def _task_document_error(root: Path, task: str) -> str | None:
     """
     change-82dbf16a iteration 2 (audit F-02): the task must be an active
-    evidence document of the stage before the loop stage, as the project's own
-    stages.py decides (the same rule as the engine's pre-run check).
+    evidence document of the stage before the loop stage.
+    change-4ada53af (FR-02): moved to engine_control.task_document_error.
     """
-    stages_py = _stages_py(root)  # change-3ea20c48
-    if stages_py is None:
-        return f"stages.py not found: {root / _STAGES_RELS[0]}"
-    path = Path(task).expanduser()
-    if not path.is_absolute():
-        path = root / path
-    result = subprocess.run([sys.executable, str(stages_py), "--task-check", str(path)],
-                            cwd=str(root), capture_output=True, text=True, timeout=60)
-    try:
-        return json.loads(result.stdout).get("error")
-    except (ValueError, AttributeError):
-        return f"task check failed: {(result.stderr or result.stdout).strip()[:300]}"
+    return engine_control.task_document_error(root, task)
 
 
 def _read_run_record(state_dir: Path) -> dict:
@@ -144,11 +125,6 @@ def _read_run_record(state_dir: Path) -> dict:
         except Exception:
             return {}
     return {}
-
-
-def _write_run_record(state_dir: Path, record: dict) -> None:
-    state_dir.mkdir(parents=True, exist_ok=True)
-    (state_dir / _RUN_RECORD).write_text(json.dumps(record, indent=2))
 
 
 def _pid_alive(pid: int, root: str | None = None) -> bool:
@@ -180,6 +156,9 @@ def start_engine(project_dir: str, mode: str, task: str) -> str:
     """
     Launch orchestrator.py as a detached background process.
 
+    change-4ada53af (FR-02): through engine_control.start (the task checks,
+    the refusal while running, the detached launch and mcp-run.json).
+
     Args:
         project_dir: Absolute path to the downstream project root.
         mode:        Execution mode — 'worker', 'reviewer', or 'loop'.
@@ -192,49 +171,20 @@ def start_engine(project_dir: str, mode: str, task: str) -> str:
         return json.dumps({"error": f"invalid mode '{mode}'; must be worker, reviewer, or loop"})
 
     try:
-        root, orchestrator, config, state_dir = _validate_project(project_dir)
+        root, _, _, _ = _validate_project(project_dir)
     except ValueError as exc:
         return json.dumps({"error": str(exc)})
 
-    if mode in _TRACKED_MODES:
-        reason = _tracked_task_error(root, task) or _task_document_error(root, task)
-        if reason:
-            return json.dumps({"error": reason})
-
-    state_dir.mkdir(parents=True, exist_ok=True)
-
-    run_id   = str(uuid.uuid4())
-    log_path = str(state_dir / f"mcp-{run_id[:8]}.log")
-
-    cmd = [
-        sys.executable,
-        str(orchestrator),
-        "--config", str(config),
-        "--mode",   mode,
-        "--task",   task,
-    ]
-
-    with open(log_path, "w") as log_fh:
-        proc = subprocess.Popen(
-            cmd,
-            cwd=str(root),
-            stdout=log_fh,
-            stderr=log_fh,
-            start_new_session=True,  # detach from MCP server process group
-        )
+    try:
+        record, proc = engine_control.start(
+            root, mode=mode, task=task, python=sys.executable,
+            pid_alive=lambda pid: _pid_alive(pid, str(root)))
+    except engine_control.EngineError as exc:
+        return json.dumps({"error": str(exc)})
     _PROCS[str(root)] = proc
 
-    record = {
-        "run_id":     run_id,
-        "pid":        proc.pid,
-        "mode":       mode,
-        "task":       task,
-        "started_at": datetime.datetime.now().isoformat(timespec="seconds"),
-        "log_path":   log_path,
-    }
-    _write_run_record(state_dir, record)
-
-    return json.dumps({"run_id": run_id, "pid": proc.pid, "log_path": log_path})
+    return json.dumps({"run_id": record["run_id"], "pid": record["pid"],
+                       "log_path": record["log_path"]})
 
 
 @mcp.tool()
@@ -279,6 +229,9 @@ def reset_engine(project_dir: str) -> str:
     """
     Invoke orchestrator.py --mode reset synchronously to clear engine state.
 
+    change-4ada53af (FR-02): through engine_control.reset, which also removes
+    the run record mcp-run.json on success.
+
     Args:
         project_dir: Absolute path to the downstream project root.
 
@@ -286,33 +239,40 @@ def reset_engine(project_dir: str) -> str:
         JSON object with returncode and output.
     """
     try:
-        root, orchestrator, config, state_dir = _validate_project(project_dir)
+        root, _, _, _ = _validate_project(project_dir)
     except ValueError as exc:
         return json.dumps({"error": str(exc)})
 
-    cmd = [
-        sys.executable,
-        str(orchestrator),
-        "--config", str(config),
-        "--mode",   "reset",
-    ]
+    result = engine_control.reset(root, python=sys.executable)
+    return json.dumps({"returncode": result["returncode"], "output": result["output"]})
 
-    result = subprocess.run(
-        cmd,
-        cwd=str(root),
-        capture_output=True,
-        text=True,
-    )
 
-    output = (result.stdout + result.stderr).strip()
+@mcp.tool()
+def stop_engine(project_dir: str) -> str:
+    """
+    Request a stop of the live engine run (change-4ada53af, FR-02).
 
-    # Remove run record on successful reset
-    if result.returncode == 0:
-        run_record_path = state_dir / _RUN_RECORD
-        if run_record_path.exists():
-            run_record_path.unlink()
+    Writes STOP in the state directory with requester 'engine-mcp'; the run
+    ends at its next check point with exit code 4 and STOPPED.md.
 
-    return json.dumps({"returncode": result.returncode, "output": output})
+    Args:
+        project_dir: Absolute path to the downstream project root.
+
+    Returns:
+        JSON object {requested: true}, or {error} when no run is live.
+    """
+    try:
+        root, _, _, state_dir = _validate_project(project_dir)
+    except ValueError as exc:
+        return json.dumps({"error": str(exc)})
+    record = _read_run_record(state_dir)
+    launched_live = isinstance(record.get("pid"), int) and _pid_alive(record["pid"], str(root))
+    running = engine_control.engine_state(
+        state_dir, pid_alive=lambda pid: _pid_alive(pid, str(root)))["status"] == "running"
+    if not (launched_live or running):
+        return json.dumps({"error": "no engine run is live"})
+    engine_control.request_stop(state_dir, "engine-mcp")
+    return json.dumps({"requested": True})
 
 
 @mcp.tool()

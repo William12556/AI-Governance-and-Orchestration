@@ -24,6 +24,10 @@ Routes:
     POST /api/chat/sessions/{id}/archive, /remove
                                 archive, restore and permanent delete of a session
                                 (change-d94195f2; _add_chat_routes)
+    POST /api/reviews/commit-first
+                                ask the planner for a commit proposal of a review's
+                                uncommitted documents (change-4ada53af FR-06; _add_chat_routes:
+                                reviews and replies belong to the chat service, not to a plugin)
     /api/<id>/...               plugin routes (plugins.py)
 
 Every request passes the security middleware (security.py, design §6.0).
@@ -328,6 +332,14 @@ def _add_chat_routes(app: "web.Application", chat: "ChatService") -> None:
     The last is registered here, before the plugin sub-applications, so it
     is matched before the docs plugin's GET routes under /api/docs/.
 
+    change-4ada53af (FR-06):
+
+        POST /api/reviews/commit-first           {session, review, model?, profile?} -> 202 {reply}:
+                                                 asks the planner for a commit proposal of the
+                                                 review's uncommitted stage documents. It is here,
+                                                 not in a plugin, because reviews and replies
+                                                 belong to the chat service of this module.
+
     change-6e97d1c0 (work item 2d, design §5.2, §7.4):
 
         POST /api/reviews                        {uuid, stage} -> 201 {session, review, reply?, error?},
@@ -573,6 +585,12 @@ def _add_chat_routes(app: "web.Application", chat: "ChatService") -> None:
             return web.json_response(await service(request).approve(body))
         return await guarded(go)
 
+    async def commit_first(request: web.Request) -> web.Response:  # change-4ada53af (FR-06)
+        async def go():
+            body = await json_body(request)
+            return web.json_response(await service(request).commit_first_request(body), status=202)
+        return await guarded(go)
+
     # --- change-b5ecda1f (FR-03 to FR-05) ---
 
     async def roles(request: web.Request) -> web.Response:
@@ -635,6 +653,7 @@ def _add_chat_routes(app: "web.Application", chat: "ChatService") -> None:
     app.router.add_post("/api/docs/{uuid:[0-9a-f]{8}}/{kind}", edit_document)
     app.router.add_post("/api/reviews", open_review)  # change-6e97d1c0
     app.router.add_post("/api/approvals", approve)
+    app.router.add_post("/api/reviews/commit-first", commit_first)  # change-4ada53af (FR-06)
 
 
 # --- main (FR-02, FR-03, FR-08) ---

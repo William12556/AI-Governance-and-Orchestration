@@ -8,6 +8,40 @@ context-budget reading follows Overwatch's _read_budget. engine-mcp uses
 present_state_files, shipped and blocked; its liveness probe with process
 handles stays in engine-mcp. Start, stop and reset follow in increment 3.
 
+change-4ada53af (FR-02): start, stop, reset, run history and gate parsing,
+shared by engine-mcp and the web GUI (design-7d400678 §7.5, §12.0):
+
+- task_error(project_root, task): the tracked-task and task-document checks
+  moved from engine-mcp, with identical messages.
+- start(project_root, *, mode, task, worker_model, reviewer_model, python):
+  the checks, then the detached launch of orchestrator.py as engine-mcp did
+  (same command, cwd, start_new_session, log file mcp-<run8>.log), with
+  --worker-model and --reviewer-model when given; writes mcp-run.json and
+  returns (record, Popen). Refusals raise EngineError.
+- request_stop(state_dir, requester): writes STOP atomically.
+- force_stop(state_dir, pid): SIGTERM to the process group, then STOPPED.md
+  (if missing) and run.json stopped "forced", rc null.
+- reset(project_root, python): orchestrator.py --mode reset; removes
+  mcp-run.json on success.
+- engine_state: a valid record that is not live with stopped set gives
+  status "stopped" and the key stopped_detail (STOPPED.md text); the key is
+  present only then, so the other results keep their keys.
+- parse_gates(log_text), runs(project_root), run_log(project_root, run_id).
+
+Engine log formats read here (orchestrator.py; format
+'%(asctime)s %(levelname)s %(message)s', file engine_YYYYmmdd-HHMMSS.LOG):
+
+- start:     'engine start mode=<mode> worker=<provider>:<model>
+              reviewer=<provider>:<model> state_dir=<dir>' (the binding line)
+- task:      'engine task=<task path or first line of the task text>'
+              (change-4ada53af; absent in older logs)
+- run type:  'governance model: <name> <version>; recipe set: <set> (...)'
+- iteration: 'loop iteration <i>/<n>'
+- gate:      'gate=<name> type=<type> result=<RESULT>'
+- ship:      'SHIPPED iteration=<i>'
+- stop:      'engine stopped by request at iteration <i> phase <phase>'
+- end:       'engine end rc=<n>'
+
 This module imports no other framework component (ai/core/README.md §2.0).
 """
 
@@ -17,8 +51,17 @@ import datetime
 import json
 import os
 import re
+import signal
+import subprocess
+import sys
+import uuid as _uuid
 from pathlib import Path
 from typing import Any, Callable
+
+import yaml
+
+import atomic
+import paths
 
 # change-1577d969: engine-mcp's list of state files reported by engine_status
 STATE_FILES = [
@@ -34,7 +77,26 @@ STATE_FILES = [
     "awaiting-approval.md",
     "context-budget.md",
     "mcp-run.json",
+    "STOP",        # change-4ada53af (FR-02)
+    "STOPPED.md",  # change-4ada53af (FR-02)
 ]
+
+# change-4ada53af (FR-02): engine Stop files and the engine-mcp/GUI launch record
+STOP_FILE = "STOP"
+STOPPED_FILE = "STOPPED.md"
+LAUNCH_RECORD = "mcp-run.json"
+ORCHESTRATOR_REL = "ai/engine/src/orchestrator.py"
+CONFIG_REL = "ai/config.yaml"
+WORKSPACE_REL = "ai/workspace"
+# change-3ea20c48: stages.py lives in ai/core/src/; the old path is a fallback
+STAGES_RELS = ("ai/core/src/stages.py", "ai/engine/src/stages.py")
+PROMPT_NAME = re.compile(r"prompt-[0-9a-f]{8}-.+\.md")  # fullmatch (change-82dbf16a F2-01)
+TRACKED_MODES = ("loop", "worker")
+MODES = ("worker", "reviewer", "loop")
+
+
+class EngineError(Exception):
+    """change-4ada53af (FR-02): a refused engine action; the message is the reason."""
 
 RUN_RECORD = "run.json"
 BUDGET_FILE = "context-budget.md"
@@ -147,8 +209,13 @@ def engine_state(state_dir: str | os.PathLike,
         except OSError:
             return True
 
+    # change-4ada53af (FR-02): a stopped run that is not live is "stopped",
+    # before blocked and ship
+    stopped_set = record is not None and not live and bool(record.get("stopped"))
     if live:
         status = "running"
+    elif stopped_set:
+        status = "stopped"
     elif blocked_content is not None and current("BLOCKED.md"):
         status = "blocked"
     elif complete_content is not None and current(".complete"):
@@ -180,6 +247,9 @@ def engine_state(state_dir: str | os.PathLike,
                # an earlier run's BLOCKED.md is not shown while ended or running (change-d4f527e7)
                blocked_detail=blocked_content if status == "blocked" else None,
                has_run_record=record is not None)
+    if status == "stopped":  # change-4ada53af (FR-02): key only for a stopped run
+        out["stopped_detail"] = _read_text(folder / STOPPED_FILE)
+        out["stopped"] = record.get("stopped")
     return out
 
 
@@ -221,3 +291,389 @@ def read_budget(state_dir: str | os.PathLike) -> dict[str, Any]:
     else:
         status = "ok"
     return {"present": True, "status": status, "initial_pct": initial}
+
+
+# --- change-4ada53af (FR-02): task checks moved from engine-mcp -----------------------------
+
+def stages_py(root: str | os.PathLike) -> Path | None:
+    """
+    change-3ea20c48: the project's stages.py, ai/core/src/ first, then
+    ai/engine/src/ (fallback for projects not propagated since the move);
+    None when neither is a file. Moved from engine-mcp (change-4ada53af).
+    """
+    for rel in STAGES_RELS:
+        candidate = Path(root) / rel
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def tracked_task_error(root: str | os.PathLike, task: str) -> str | None:
+    """
+    None when task is a T03 prompt file inside <root>/ai/workspace/, else the
+    reason it is refused. A free-text task would bypass the pre-run check.
+    Moved from engine-mcp (change-4ada53af), messages unchanged.
+    """
+    root = Path(root)
+    path = Path(task).expanduser()
+    if not path.is_absolute():
+        path = root / path
+    path = path.resolve()
+    workspace = (root / WORKSPACE_REL).resolve()
+    if not path.is_file():
+        return f"task must be a T03 prompt file inside {WORKSPACE_REL}/; not found: {task}"
+    if workspace not in path.parents:
+        return f"task must be a T03 prompt file inside {WORKSPACE_REL}/: {task}"
+    if not PROMPT_NAME.fullmatch(path.name):
+        return f"task must be named prompt-<uuid>-<name>.md: {path.name}"
+    return None
+
+
+def task_document_error(root: str | os.PathLike, task: str, python: str | None = None) -> str | None:
+    """
+    change-82dbf16a iteration 2 (audit F-02): the task must be an active
+    evidence document of the stage before the loop stage, as the project's own
+    stages.py decides (the same rule as the engine's pre-run check). Moved
+    from engine-mcp (change-4ada53af), messages unchanged.
+    """
+    root = Path(root)
+    found = stages_py(root)
+    if found is None:
+        return f"stages.py not found: {root / STAGES_RELS[0]}"
+    path = Path(task).expanduser()
+    if not path.is_absolute():
+        path = root / path
+    result = subprocess.run([python or sys.executable, str(found), "--task-check", str(path)],
+                            cwd=str(root), capture_output=True, text=True, timeout=60)
+    try:
+        return json.loads(result.stdout).get("error")
+    except (ValueError, AttributeError):
+        return f"task check failed: {(result.stderr or result.stdout).strip()[:300]}"
+
+
+def task_error(project_root: str | os.PathLike, task: str, python: str | None = None) -> str | None:
+    """change-4ada53af (FR-02): the tracked-task check, then the task-document check."""
+    root = Path(project_root).expanduser().resolve()
+    return tracked_task_error(root, task) or task_document_error(root, task, python)
+
+
+# --- change-4ada53af (FR-02): start, stop, reset --------------------------------------------
+
+def _now() -> str:
+    return datetime.datetime.now().astimezone().isoformat(timespec="seconds")
+
+
+def read_launch_record(state_dir: str | os.PathLike) -> dict:
+    """mcp-run.json as a dict; {} when absent or unreadable."""
+    path = Path(state_dir) / LAUNCH_RECORD
+    try:
+        data = json.loads(path.read_text())
+    except Exception:  # noqa: BLE001
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def start(project_root: str | os.PathLike, *, mode: str, task: str,
+          worker_model: str | None = None, reviewer_model: str | None = None,
+          python: str | None = None,
+          pid_alive: Callable[[int], bool] = pid_alive) -> tuple[dict, subprocess.Popen]:
+    """
+    change-4ada53af (FR-02): start a detached engine run.
+
+    Refused with EngineError when mode is not worker, reviewer or loop; when
+    the engine is running (run.json) or the process of mcp-run.json is alive;
+    when STOP exists while that process is alive;
+    or, in loop and worker mode, when task_error gives a reason. Removes a
+    STOP and STOPPED.md left from an earlier run, launches orchestrator.py
+    exactly as engine-mcp's start_engine did, writes mcp-run.json and returns
+    (record, Popen). record.overrides holds only the overrides given and is
+    absent when none is given (engine_status output keys unchanged).
+    """
+    if mode not in MODES:
+        raise EngineError(f"invalid mode '{mode}'; must be worker, reviewer, or loop")
+    root = Path(project_root).expanduser().resolve()
+    orchestrator = root / ORCHESTRATOR_REL
+    config = root / CONFIG_REL
+    state_dir = root / paths.state_dir_rel(config)
+    if engine_state(state_dir, pid_alive=pid_alive)["status"] == "running":
+        raise EngineError("the engine is running; stop it or wait for the run to end")
+    launched = read_launch_record(state_dir)
+    launched_pid = launched.get("pid")
+    launched_live = (isinstance(launched_pid, int) and not isinstance(launched_pid, bool)
+                     and pid_alive(launched_pid))
+    if launched_live and (state_dir / STOP_FILE).exists():
+        raise EngineError("a stop is pending for the current run; wait for it to end")
+    if launched_live:
+        # the launched process has not written run.json yet, or does not name itself there
+        raise EngineError("the engine is running; stop it or wait for the run to end")
+    if mode in TRACKED_MODES:
+        reason = task_error(root, task, python)
+        if reason:
+            raise EngineError(reason)
+
+    state_dir.mkdir(parents=True, exist_ok=True)
+    for name in (STOP_FILE, STOPPED_FILE):
+        try:
+            (state_dir / name).unlink()
+        except FileNotFoundError:
+            pass
+
+    run_id = str(_uuid.uuid4())
+    log_path = str(state_dir / f"mcp-{run_id[:8]}.log")
+    cmd = [python or sys.executable, str(orchestrator), "--config", str(config),
+           "--mode", mode, "--task", task]
+    overrides: dict[str, str] = {}
+    if worker_model:
+        cmd += ["--worker-model", worker_model]
+        overrides["worker"] = worker_model
+    if reviewer_model:
+        cmd += ["--reviewer-model", reviewer_model]
+        overrides["reviewer"] = reviewer_model
+    with open(log_path, "w") as log_fh:
+        proc = subprocess.Popen(cmd, cwd=str(root), stdout=log_fh, stderr=log_fh,
+                                start_new_session=True)  # detach from the caller's process group
+    record = {
+        "run_id": run_id,
+        "pid": proc.pid,
+        "mode": mode,
+        "task": task,
+        "started_at": datetime.datetime.now().isoformat(timespec="seconds"),
+        "log_path": log_path,
+    }
+    if overrides:
+        record["overrides"] = overrides
+    (state_dir / LAUNCH_RECORD).write_text(json.dumps(record, indent=2))
+    return record, proc
+
+
+def request_stop(state_dir: str | os.PathLike, requester: str) -> None:
+    """change-4ada53af (FR-02): write STOP atomically ('<requester>\\n<iso time>')."""
+    folder = Path(state_dir)
+    folder.mkdir(parents=True, exist_ok=True)
+    atomic.write_atomic(folder / STOP_FILE, f"{requester}\n{_now()}\n")
+
+
+def force_stop(state_dir: str | os.PathLike, pid: int) -> None:
+    """
+    change-4ada53af (FR-02; design §12.0 fallback): SIGTERM to the process
+    group of pid (os.killpg, falling back to os.kill), then STOPPED.md if
+    missing (Phase: unknown, forced) and run.json with ended, rc null and
+    stopped "forced", replaced atomically, when its pid is this pid.
+    """
+    try:
+        os.killpg(pid, signal.SIGTERM)
+    except (ProcessLookupError, PermissionError, OSError):
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except (ProcessLookupError, PermissionError, OSError):
+            pass
+    folder = Path(state_dir)
+    folder.mkdir(parents=True, exist_ok=True)
+    stopped = folder / STOPPED_FILE
+    if not stopped.exists():
+        request = _read_text(folder / STOP_FILE) or ""
+        requester = request.splitlines()[0].strip() if request else ""
+        iteration = _read_text(folder / "iteration.txt") or "unknown"
+        atomic.write_atomic(stopped, "# STOPPED\n\n"
+                                     f"Stopped: {_now()}\n"
+                                     f"Iteration: {iteration}\n"
+                                     "Phase: unknown\n"
+                                     f"Requested by: {requester or 'unknown'}\n"
+                                     "Forced: the run did not end after STOP; SIGTERM sent\n")
+    _, record = _valid_record(folder)
+    if record is not None and record.get("pid") == pid:
+        record.update(ended=_now(), rc=None, stopped="forced")
+        atomic.write_atomic(folder / RUN_RECORD, json.dumps(record, indent=2) + "\n")
+
+
+def reset(project_root: str | os.PathLike, python: str | None = None,
+          timeout: float | None = None) -> dict:
+    """
+    change-4ada53af (FR-02): run orchestrator.py --mode reset synchronously,
+    as engine-mcp's reset_engine did; mcp-run.json is removed on success.
+    Returns {returncode, output}.
+    """
+    root = Path(project_root).expanduser().resolve()
+    config = root / CONFIG_REL
+    state_dir = root / paths.state_dir_rel(config)
+    cmd = [python or sys.executable, str(root / ORCHESTRATOR_REL), "--config", str(config),
+           "--mode", "reset"]
+    result = subprocess.run(cmd, cwd=str(root), capture_output=True, text=True, timeout=timeout)
+    output = (result.stdout + result.stderr).strip()
+    if result.returncode == 0:
+        launch = state_dir / LAUNCH_RECORD
+        if launch.exists():
+            launch.unlink()
+    return {"returncode": result.returncode, "output": output}
+
+
+# --- change-4ada53af (FR-02): run history and gate parsing ----------------------------------
+
+_LOG_LINE = re.compile(r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2},\d+ [A-Z]+ (.*)$")
+_ITERATION = re.compile(r"^loop iteration (\d+)/(\d+)\s*$")
+_GATE = re.compile(r"^gate=(\S+) type=(\S+) result=(\S+)\s*$")
+_GATE_NAME = re.compile(r"^gate=(\S*)")
+GATE_RESULTS = ("PASS", "FAIL", "UNCHECKED", "SKIPPED", "SHIP", "REVISE")
+_LOG_NAME = re.compile(r"^engine_(\d{8})-(\d{6})\.LOG$")
+_START = re.compile(r"^engine start mode=(\S+) worker=(\S+) reviewer=(\S+)")
+_TASK = re.compile(r"^engine task=(.*)$")
+_RECIPE = re.compile(r"recipe set: (\S+)")
+_END = re.compile(r"^engine end rc=(-?\d+)")
+
+
+def _messages(log_text: str):
+    """The message part of each log line that has the engine's line prefix."""
+    for line in log_text.splitlines():
+        m = _LOG_LINE.match(line)
+        if m:
+            yield m.group(1)
+
+
+def parse_gates(log_text: str) -> list[dict]:
+    """
+    change-4ada53af (FR-02; DP-03): the gate results of an engine log.
+
+    One entry {iteration, gate, type, result} per 'gate=' line, with the
+    iteration of the latest 'loop iteration <i>/<n>' line before it (None
+    before the first). A gate line that cannot be parsed, or whose result is
+    not one of GATE_RESULTS, gives result 'unknown'; it is not dropped.
+    """
+    rows: list[dict] = []
+    iteration: int | None = None
+    for msg in _messages(log_text):
+        m = _ITERATION.match(msg)
+        if m:
+            iteration = int(m.group(1))
+            continue
+        if not msg.startswith("gate="):
+            continue
+        g = _GATE.match(msg)
+        if g and g.group(3) in GATE_RESULTS:
+            rows.append({"iteration": iteration, "gate": g.group(1), "type": g.group(2),
+                         "result": g.group(3)})
+        else:
+            name = _GATE_NAME.match(msg).group(1) or "?"
+            rows.append({"iteration": iteration, "gate": name,
+                         "type": g.group(2) if g else None, "result": "unknown"})
+    return rows
+
+
+def _archive_dir(root: Path) -> Path | None:
+    try:
+        data = yaml.safe_load((root / CONFIG_REL).read_text()) or {}
+        rel = (data.get("loop") or {}).get("log_archive_dir")
+    except Exception:  # noqa: BLE001
+        return None
+    if not isinstance(rel, str) or not rel.strip():
+        return None
+    path = Path(rel)
+    return path if path.is_absolute() else root / path
+
+
+def _log_files(root: Path) -> dict[str, Path]:
+    """Engine logs by file name: the state folder's copy wins over the archive's."""
+    found: dict[str, Path] = {}
+    for folder in (_archive_dir(root), paths.state_dir(root)):
+        if folder is None or not folder.is_dir():
+            continue
+        for path in folder.iterdir():
+            if _LOG_NAME.match(path.name) and path.is_file():
+                found[path.name] = path
+    return found
+
+
+def _model(binding: str) -> str:
+    """'<provider>:<model>' → '<model>'."""
+    return binding.split(":", 1)[1] if ":" in binding else binding
+
+
+def _summarise(path: Path, live: bool, stopped: str | None) -> dict:
+    m = _LOG_NAME.match(path.name)
+    started = datetime.datetime.strptime(m.group(1) + m.group(2), "%Y%m%d%H%M%S").isoformat()
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        text = ""
+    mode = task = run_type = None
+    models = None
+    iterations = 0
+    shipped_line = stopped_line = blocked_line = False
+    end_rc: int | None = None
+    for msg in _messages(text):
+        if mode is None and (s := _START.match(msg)):
+            mode = s.group(1)
+            models = {"worker": _model(s.group(2)), "reviewer": _model(s.group(3))}
+        elif task is None and (t := _TASK.match(msg)):
+            task = t.group(1).strip() or None
+            if task == "-":
+                task = None
+        elif run_type is None and msg.startswith("governance model:") and (r := _RECIPE.search(msg)):
+            run_type = r.group(1)
+        elif i := _ITERATION.match(msg):
+            iterations = max(iterations, int(i.group(1)))
+        elif msg.startswith("SHIPPED iteration="):
+            shipped_line = True
+        elif msg.startswith("engine stopped by request"):
+            stopped_line = True
+        elif msg.startswith("BLOCKED"):
+            blocked_line = True
+        elif e := _END.match(msg):
+            end_rc = int(e.group(1))
+    if live:
+        outcome = "running"
+    elif stopped_line or stopped or end_rc == 4:
+        outcome = "stopped"
+    elif end_rc == 0 and shipped_line:
+        outcome = "SHIPPED"
+    elif end_rc is not None and end_rc != 0 and blocked_line:
+        outcome = "BLOCKED"
+    else:
+        outcome = f"rc={end_rc if end_rc is not None else 'null'}"
+    return {"id": path.stem, "started": started, "mode": mode, "run_type": run_type, "task": task,
+            "iterations": iterations, "outcome": outcome, "models": models, "log": str(path)}
+
+
+def runs(project_root: str | os.PathLike,
+         pid_alive: Callable[[int], bool] = pid_alive) -> list[dict]:
+    """
+    change-4ada53af (FR-02): the engine runs, newest first.
+
+    One entry per engine log (engine_*.LOG in the state folder and in
+    loop.log_archive_dir, deduplicated by file name), with id (file stem),
+    started (from the name's timestamp), mode, run_type and task (from the
+    log's start lines, else None), iterations (highest loop iteration),
+    outcome (SHIPPED, BLOCKED, stopped, rc=<n> — rc=null without an end
+    line — or running for the newest log of the state folder while a run is
+    live), models ({worker, reviewer} from the start line, else None) and
+    log (path).
+    """
+    root = Path(project_root).expanduser().resolve()
+    state_dir = paths.state_dir(root)
+    state = engine_state(state_dir, pid_alive=pid_alive)
+    files = _log_files(root)
+    names = sorted(files, reverse=True)
+    current = next((n for n in names if files[n].parent == state_dir), None)
+    out = []
+    for name in names:
+        is_current = name == current
+        live = is_current and state["status"] == "running"
+        stopped = state.get("stopped") if is_current and state["status"] == "stopped" else None
+        out.append(_summarise(files[name], live, stopped))
+    return out
+
+
+def run_log(project_root: str | os.PathLike, run_id: str, tail: int | None = None) -> str:
+    """
+    change-4ada53af (FR-02): the text of one engine log listed by runs()
+    (its last tail lines when tail is given). An id not listed: KeyError.
+    """
+    root = Path(project_root).expanduser().resolve()
+    files = _log_files(root)
+    path = files.get(f"{run_id}.LOG")
+    if path is None or not _LOG_NAME.match(path.name):
+        raise KeyError(run_id)
+    text = path.read_text(encoding="utf-8", errors="replace")
+    if tail is not None:
+        lines = text.splitlines()
+        text = "\n".join(lines[-tail:]) + ("\n" if lines else "") if tail > 0 else ""
+    return text

@@ -46,6 +46,8 @@ State files reside in `ai/state/` (configured via `loop.state_dir` in `config.ya
 | `BLOCKED.md` | Worker | Unrecoverable failure details; seeds T06 issue |
 | `context-budget.md` | Orchestrator | Context window sizing report for planner |
 | `run.json` | Orchestrator | Run record: mode, task file, pid, start and end time, exit code. Written at start and again at the end of every run after logging starts; Overwatch derives the engine status from it (change-b8a6c445). When the run ends with an exception, `rc` is null and `error` names the exception type (change-86c958dd); an interrupt (Ctrl-C) is recorded as `CancelledError` |
+| `STOP` | Operator (GUI, `engine-mcp` `stop_engine`) | Stop request: requester on the first line, then the time. The run ends at its next check point (before a model call, after a tool call, between phases and iterations) with exit code 4 and removes it; a `STOP` older than the run's start is removed with a warning and ignored; removed by reset (change-4ada53af) |
+| `STOPPED.md` | Orchestrator | Written when a run stops on `STOP`: time, iteration, phase (work, review, gate, start) and requester; `run.json` then has `stopped: "requested"` and `rc` 4 (a forced stop from the GUI: `stopped: "forced"`, `rc` null); removed by reset (change-4ada53af) |
 | `engine_<timestamp>.LOG` | Orchestrator | Full debug log; preserved across reset |
 
 The worker may write `work-summary.txt`, `work-complete.txt` and `BLOCKED.md` only; writes to the other engine files are refused (change-82dbf16a).
@@ -194,6 +196,7 @@ python ai/engine/src/orchestrator.py --mode reset
 | Context budget abort | Not written | Reduce `tactical_brief`; run `--mode reset`; retry |
 | Unclean exit (crash/signal) | Not written | Check `.LOG` for `engine end rc=N` line; absence indicates unclean exit |
 | Pre-run check failed (exit 3) | Not written | Provide the listed documents or record the approvals; rerun |
+| Stopped on request (exit 4) | Not written; `STOPPED.md` written, `STOP` removed, other state kept | Read `STOPPED.md`; start a new run of the same task, or run `--mode reset` (change-4ada53af) |
 
 The `engine end rc=N` line is always written to the `.LOG` file on any clean exit. `.complete`, `review-result.txt`, `review-feedback.txt` and `awaiting-approval.md` are cleared after the gates and before every review phase, also when a gate cannot run and whatever their type (file, symlink, directory), so only the engine's SHIP path leaves `.complete`. An entry that cannot be removed ends the run BLOCKED naming it; `--mode reset` then returns 1. `engine_status` reports `shipped` only for a regular `.complete` file. Gate commands run worker-written code with the operator's permissions (design DI-06): confirm a SHIP reported by `engine_status` with `SHIPPED` and `engine end rc=0` in the log. If this line is absent from the log, the process terminated abnormally.
 
@@ -378,6 +381,7 @@ Related refusals (change-82dbf16a): `write refused: … is or contains an engine
 | 1.35 | 2026-11-14 | §5.0: a duration-limit exit writes `.timeout` and returns exit code 2; it does not write `.complete` (change-541f5c58) |
 | 1.36 | 2026-11-18 | §3.0: null and non-mapping `context:` and `execution:` blocks; unconvertible YAML values (change-f68d51c2) |
 | 1.37 | 2026-12-16 | §3.0 and §6.5: context-window order, provider's live value first, default 32,768 (change-0ba10345) |
+| 1.38 | 2026-12-19 | §2.1: `STOP` and `STOPPED.md`; §5.0: exit code 4, stopped on request (change-4ada53af) |
 
 ---
 
