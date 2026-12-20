@@ -5,7 +5,7 @@ change_info:
   id: "change-9d647a8e"
   title: "RC1 batch C2: help and tips, guides, Overwatch removal, parity of existing screens"
   date: "2026-12-20"
-  status: "proposed"
+  status: "approved"
   priority: "high"
   iteration: 1
   coupled_docs:
@@ -123,6 +123,9 @@ version_history:
   - version: "1.0"
     date: "2026-12-20"
     changes: ["Initial change record"]
+  - version: "1.1"
+    date: "2026-12-20"
+    changes: ["Approved by the operator"]
 
 metadata:
   copyright: "Copyright (c) 2026 William Watson. MIT License."

@@ -5,7 +5,7 @@ change_info:
   id: "change-af917615"
   title: "RC1 batch B1: Task register and Audits screens"
   date: "2026-12-20"
-  status: "proposed"
+  status: "approved"
   priority: "high"
   iteration: 1
   coupled_docs:
@@ -147,6 +147,9 @@ version_history:
   - version: "1.0"
     date: "2026-12-20"
     changes: ["Initial change record"]
+  - version: "1.1"
+    date: "2026-12-20"
+    changes: ["Approved by the operator; prompt-af917615 adds the session-opening rule for screens (api.openSession when present)"]
 
 metadata:
   copyright: "Copyright (c) 2026 William Watson. MIT License."
