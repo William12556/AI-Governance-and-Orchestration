@@ -36,11 +36,24 @@ ended is null and which is not the active run is listed with status
 listed state files only, so the tests/ folder stays.
 
 No model call (NFR-06); nothing here is offered to the planner.
+
+change-6a770fc6 (remediation of audit-c33c9452 F-01, F-03): command output
+is read in chunks of READ_CHUNK bytes through an incremental UTF-8 decoder
+and split into lines by the runner at '\\n', '\\r' or '\\r\\n' (FR-01). A
+line longer than MAX_LINE characters is published and recorded cut to
+MAX_LINE characters plus CUT_MARK; the rest of that line is dropped, so the
+pending text never exceeds MAX_LINE plus one chunk. Any exception in a
+command or the run other than cancellation ends the current process group
+and gives status error with the message '<step>: <ExceptionType>: <first
+line>'; the remaining steps are not run. A run starts with status running
+and becomes pass only when every step completed with exit 0. A targets
+entry starting with '@' is refused like one starting with '-' (FR-03).
 """
 
 from __future__ import annotations
 
 import asyncio
+import codecs
 import contextlib
 import datetime
 import json
@@ -68,12 +81,16 @@ DEFAULT_TIMEOUT = 3600
 PUBLISH_INTERVAL = 0.2
 KILL_GRACE = 5.0
 OUTPUT_KEEP = 2000
+READ_CHUNK = 65536  # change-6a770fc6 FR-01
+MAX_LINE = 8192
+CUT_MARK = " [line cut]"
 TARGETED, INTEGRATION, FULL = "targeted", "integration", "full suite"
 INTEGRATION_DIR = "tests/integration"
 BUILTIN = {"name": "local", "location": "", "prepare": "", "run": "{python} -m pytest -q {targets}",
            "collect": "", "levels": [TARGETED, INTEGRATION, FULL], "timeout_seconds": DEFAULT_TIMEOUT}
 _RUN_ID = re.compile(r"^t-[0-9a-f]{8}$")
 _COUNT = re.compile(r"(\d+) (passed|failed|errors?|skipped)\b")
+_EOL = re.compile(r"\r\n|\r|\n")
 
 
 class TestRunError(Exception):
@@ -208,7 +225,8 @@ def commands(target: dict[str, Any], python_path: str, target_list: list[str]) -
 def validate_targets(project_root: str | Path, value: Any) -> list[str]:
     """
     The targets list of a run (change-c33c9452 FR-02): relative paths inside
-    the project that exist, with no '..' segment and no leading '-'.
+    the project that exist, with no '..' segment and no leading '-' or
+    '@' (change-6a770fc6 FR-03: pytest reads arguments from an '@' file).
     Raises TestRunError(400, field targets) otherwise.
     """
     if value is None:
@@ -223,6 +241,8 @@ def validate_targets(project_root: str | Path, value: Any) -> list[str]:
             continue
         if t.startswith("-"):
             raise TestRunError(f"targets: {t}: must not start with '-'", 400, "targets")
+        if t.startswith("@"):  # change-6a770fc6 FR-03
+            raise TestRunError(f"targets: {t}: must not start with @", 400, "targets")
         if os.path.isabs(t) or t.startswith("~"):
             raise TestRunError(f"targets: {t}: must be a path relative to the project", 400, "targets")
         if ".." in re.split(r"[\\/]", t):
@@ -237,6 +257,62 @@ def validate_targets(project_root: str | Path, value: Any) -> list[str]:
 
 
 # --- output and records ---
+
+def cut(line: str) -> str:
+    """A line cut to MAX_LINE characters plus CUT_MARK when longer (change-6a770fc6 FR-01)."""
+    return line if len(line) <= MAX_LINE else line[:MAX_LINE] + CUT_MARK
+
+
+class LineSplitter:
+    """
+    Splits decoded output text into lines at '\\n', '\\r' or '\\r\\n'
+    (change-6a770fc6 FR-01). The pending partial line is kept between
+    feeds; when it grows beyond MAX_LINE it is given out cut and the rest
+    of that line is dropped up to the next line end.
+    """
+
+    def __init__(self) -> None:
+        self.pending = ""
+        self._cr = False  # the last text ended with CR: a leading LF ends no new line
+        self._dropping = False
+
+    def feed(self, text: str) -> list[str]:
+        """The complete lines in text, each cut to MAX_LINE."""
+        if self._cr and text.startswith("\n"):
+            text = text[1:]
+            self._cr = False
+        if not text:
+            return []
+        self._cr = text.endswith("\r")
+        parts = _EOL.split(text)
+        out: list[str] = []
+        for index, part in enumerate(parts):
+            last = index == len(parts) - 1
+            if self._dropping:
+                if not last:
+                    self._dropping = False  # the cut line ends here
+                continue
+            self.pending += part
+            if not last:
+                out.append(cut(self.pending))
+                self.pending = ""
+            elif len(self.pending) > MAX_LINE:
+                out.append(cut(self.pending))
+                self.pending = ""
+                self._dropping = True
+        return out
+
+    def end(self) -> list[str]:
+        """The pending text as a final line, if any."""
+        rest, self.pending = self.pending, ""
+        return [cut(rest)] if rest and not self._dropping else []
+
+
+def _problem(step: str, error: BaseException) -> str:
+    """'<step>: <ExceptionType>: <first line of the message>' (change-6a770fc6 FR-01)."""
+    first = (str(error).splitlines() or [""])[0]
+    return f"{step}: {type(error).__name__}: {first}"
+
 
 def parse_counts(lines: list[str]) -> dict[str, int] | None:
     """{passed, failed, errors, skipped} from the last pytest summary line, else None (FR-02)."""
@@ -506,38 +582,63 @@ class Runner:
             self._pending = []
             self._last_publish = time.monotonic()
 
+    async def _pump(self, record: dict[str, Any], proc: asyncio.subprocess.Process) -> None:
+        """Publish proc's output in chunks, split into lines by the runner (change-6a770fc6 FR-01)."""
+        assert proc.stdout is not None
+        decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+        lines = LineSplitter()
+        while True:
+            chunk = await proc.stdout.read(READ_CHUNK)
+            for line in lines.feed(decoder.decode(chunk, final=not chunk)):
+                self._line(record, line)
+            if not chunk:
+                break
+        for line in lines.end():
+            self._line(record, line)
+        await proc.wait()
+
     async def _command(self, record: dict[str, Any], step: str, argv: list[str],
                        timeout: float) -> tuple[int | None, str | None]:
-        """(exit code, problem) of one command; problem is 'timeout', a start failure or None."""
-        self._line(record, f"$ {' '.join(shlex.quote(a) for a in argv)}")
+        """
+        (exit code, problem) of one command; problem is 'timeout', a start
+        failure or None. Any other exception (change-6a770fc6 FR-01) ends
+        the process group, records the exit code and is raised to _run.
+        """
+        proc: asyncio.subprocess.Process | None = None
         try:
-            proc = await asyncio.create_subprocess_exec(
-                *argv, cwd=str(self.project_root), stdin=asyncio.subprocess.DEVNULL,
-                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT, start_new_session=True)
-        except OSError as e:
-            return None, f"{step}: could not start: {e.strerror or e}"
-        self._proc = proc
-
-        async def pump() -> None:
-            assert proc.stdout is not None
-            while True:
-                raw = await proc.stdout.readline()
-                if not raw:
-                    break
-                self._line(record, raw.decode("utf-8", errors="replace").rstrip("\r\n"))
-            await proc.wait()
-
-        try:
-            await asyncio.wait_for(pump(), timeout)
-        except asyncio.TimeoutError:
+            self._line(record, f"$ {' '.join(shlex.quote(a) for a in argv)}")
+            try:
+                proc = await asyncio.create_subprocess_exec(
+                    *argv, cwd=str(self.project_root), stdin=asyncio.subprocess.DEVNULL,
+                    stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT, start_new_session=True)
+            except OSError as e:
+                return None, f"{step}: could not start: {e.strerror or e}"
+            self._proc = proc
+            try:
+                await asyncio.wait_for(self._pump(record, proc), timeout)
+            except asyncio.TimeoutError:
+                await self._terminate()
+                return proc.returncode, f"{step}: timeout after {timeout:g} s"
+            return proc.returncode, None
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001 - change-6a770fc6 FR-01: no orphaned process group
             await self._terminate()
-            return proc.returncode, f"{step}: timeout after {timeout:g} s"
+            if proc is not None:
+                record["exit_codes"][step] = proc.returncode
+            raise
         finally:
             self._proc = None
-        return proc.returncode, None
 
     async def _run(self, record: dict[str, Any], steps: list[str], timeout: float) -> dict[str, Any]:
-        status = "pass"
+        """
+        Run the steps; the record is written at the end whatever happens.
+        change-6a770fc6 FR-01: the status starts as running and becomes pass
+        only when every step completed; any exception other than the
+        operator's cancel ends the current process group and gives error.
+        """
+        status = "running"
+        current = steps[0] if steps else "run"
         try:
             for step in steps:
                 argv = record["commands"].get(step)
@@ -545,6 +646,7 @@ class Runner:
                     continue
                 if self._cancelled:
                     break
+                current = step
                 rc, problem = await self._command(record, step, argv, timeout)
                 record["exit_codes"][step] = rc
                 if self._cancelled:
@@ -563,16 +665,29 @@ class Runner:
                         break
                     if step == "run":
                         status = "fail"
-                    elif status == "pass":
+                    elif status == "running":
                         status = "error"
                         record["message"] = f"{step}: exit status {rc}"
             if self._cancelled:
                 status = "cancelled"
+            elif status == "running":
+                status = "pass"
         except asyncio.CancelledError:
             status = "cancelled"
             await self._terminate()
             raise
+        except Exception as e:  # noqa: BLE001 - change-6a770fc6 FR-01
+            await self._terminate()
+            status = "cancelled" if self._cancelled else "error"
+            record["message"] = _problem(current, e)
+            with contextlib.suppress(Exception):
+                self._line(record, record["message"])
         finally:
+            if status == "running":  # change-6a770fc6 FR-01: never pass without completion
+                status = "error"
+                escaped = sys.exc_info()[1]  # an exception that is neither Exception nor a cancel
+                record["message"] = (_problem(current, escaped) if escaped is not None
+                                     else f"{current}: ended without a result")
             record["status"] = status
             record["ended"] = _now()
             record["counts"] = parse_counts(self.output)

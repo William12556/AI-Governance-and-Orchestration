@@ -21,6 +21,17 @@ link in a folder on the way) is skipped. read() reads only a path of the
 current list (KeyError otherwise), from a byte offset; a file that shrank
 below the offset is read from 0 with reset True. Read-only; no model call
 (NFR-06).
+
+change-6a770fc6 (remediation of audit-c33c9452 F-02, F-04): each listed
+file keeps the root that admitted it: the real path of ai/ or of the
+readable path that admitted its pattern, or the real path of the state
+folder or of loop.log_archive_dir for an engine log. A file is listed only
+when its real path lies at or below that root (FR-02, CON-06), so a link to
+another project file outside the allowed roots is skipped; a link to a file
+below the same root stays allowed. read() repeats the check for the file it
+opens and opens the resolved path. A log pattern or readable path that
+contains a backslash is listed in errors and not used; paths are split on
+'/' only (FR-04).
 """
 
 from __future__ import annotations
@@ -45,13 +56,16 @@ def _iso(ts: float) -> str:
 
 
 def _segments(rel: str) -> list[str]:
-    return [s for s in re.split(r"[\\/]", rel) if s not in ("", ".")]
+    """The path segments of rel, split on '/' only (change-6a770fc6 FR-04)."""
+    return [s for s in rel.split("/") if s not in ("", ".")]
 
 
 def _relative_problem(value: Any) -> str | None:
     """Why a configured path is not a relative path inside the project, else None."""
     if not isinstance(value, str) or not value.strip():
         return "must be a non-empty string"
+    if "\\" in value:  # change-6a770fc6 FR-04: the glob does not split on it
+        return "backslash not allowed"
     if os.path.isabs(value) or value.startswith("~"):
         return "must be relative to the project"
     if ".." in re.split(r"[\\/]", value):
@@ -105,6 +119,21 @@ def _inside(real_root: Path, path: Path) -> bool:
     return real == real_root or real_root in real.parents
 
 
+def _admitted(admit: Path, path: Path) -> bool:
+    """True when the real path of path lies at or below the real admitting root (change-6a770fc6 FR-02)."""
+    try:
+        return path.resolve().is_relative_to(admit)
+    except (OSError, RuntimeError):
+        return False
+
+
+def _real(path: Path) -> Path | None:
+    try:
+        return path.resolve()
+    except (OSError, RuntimeError):
+        return None
+
+
 def _entry(root: Path, path: Path, source: str) -> dict[str, Any] | None:
     try:
         st = path.stat()
@@ -116,6 +145,16 @@ def _entry(root: Path, path: Path, source: str) -> dict[str, Any] | None:
 
 def listing(project_root: str | Path) -> dict[str, Any]:
     """{files, errors} (change-c33c9452 FR-04); files sorted by mtime, newest first."""
+    found, errors, _admits = _scan(project_root)
+    return {"files": found, "errors": errors}
+
+
+def _scan(project_root: str | Path) -> tuple[list[dict[str, Any]], list[str], dict[str, Path]]:
+    """
+    (files, errors, {path: real admitting root}) (change-6a770fc6 FR-02):
+    a file is listed only when its real path lies inside the project and at
+    or below the real path of the root that admitted it.
+    """
     root = Path(project_root).absolute()
     real_root = root.resolve()
     config = tests_service.read_config(root)
@@ -123,13 +162,15 @@ def listing(project_root: str | Path) -> dict[str, Any]:
     loop = config.get("loop") if isinstance(config.get("loop"), dict) else {}
     errors: list[str] = []
     found: dict[str, dict[str, Any]] = {}
+    admits: dict[str, Path] = {}
 
-    def add(path: Path, source: str) -> None:
-        if not path.is_file() or not _inside(real_root, path):
+    def add(path: Path, source: str, admit: Path | None) -> None:
+        if admit is None or not path.is_file() or not _inside(real_root, path) or not _admitted(admit, path):
             return
         entry = _entry(root, path, source)
         if entry is not None and entry["path"] not in found:
             found[entry["path"]] = entry
+            admits[entry["path"]] = admit
 
     folders = [paths.state_dir(root)]
     archive = loop.get("log_archive_dir")
@@ -143,8 +184,9 @@ def listing(project_root: str | Path) -> dict[str, Any]:
     for folder in folders:
         if not folder.is_dir() or not _inside(real_root, folder):
             continue
+        admit = _real(folder)
         for path in sorted(folder.glob(ENGINE_GLOB)):
-            add(path, "engine")
+            add(path, "engine", admit)
 
     roots, root_errors = readable_roots(webui)
     errors.extend(root_errors)
@@ -154,20 +196,23 @@ def listing(project_root: str | Path) -> dict[str, Any]:
         patterns = []
     for pattern in patterns or []:
         problem = _relative_problem(pattern)
+        admitter = None
         if problem is None:
             fixed = fixed_part(pattern)
-            if not any(_below(fixed, r) for r in ["ai", *roots]):
+            admitter = next((r for r in ["ai", *roots] if _below(fixed, r)), None)
+            if admitter is None:
                 problem = "must lie below ai/ or below one of webui.readable_paths"
         if problem is not None:
             errors.append(f"webui.log_patterns: {pattern}: {problem}")
             continue
+        admit = _real(root / admitter)
         for match in sorted(glob.glob(str(root / pattern), recursive=True)):
-            add(Path(match), "pattern")
+            add(Path(match), "pattern", admit)
 
     files = sorted(found.values(), key=lambda e: (e["mtime_ns"], e["path"]), reverse=True)
     for entry in files:
         del entry["mtime_ns"]
-    return {"files": files, "errors": errors}
+    return files, errors, admits
 
 
 def files(project_root: str | Path) -> list[dict[str, Any]]:
@@ -193,10 +238,19 @@ def read(project_root: str | Path, path: str, offset: int = 0, max_bytes: int = 
     {text, offset (the new end), size, truncated, reset} of a listed file
     from offset (change-c33c9452 FR-04). Raises KeyError when path is not in
     files(). A file smaller than offset is read from 0 with reset True.
+    change-6a770fc6 FR-02: the opened file is checked again against the
+    root that admitted it, and its resolved path is opened.
     """
-    if not isinstance(path, str) or not any(f["path"] == path for f in files(project_root)):
+    if not isinstance(path, str):
         raise KeyError(path)
-    full = Path(project_root).absolute() / path
+    admit = _scan(project_root)[2].get(path)
+    if admit is None:
+        raise KeyError(path)
+    root = Path(project_root).absolute()
+    full = _real(root / path)
+    real_root = _real(root)
+    if full is None or real_root is None or not _inside(real_root, full) or not _admitted(admit, full):
+        raise KeyError(path)
     offset = max(0, int(offset))
     with open(full, "rb") as f:
         size = os.fstat(f.fileno()).st_size
