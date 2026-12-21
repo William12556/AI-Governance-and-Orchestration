@@ -305,3 +305,15 @@ tr.tests-run{cursor:pointer}tr.tests-run:hover{background:var(--panel)}
 .tasks-screen .tasks-reason{justify-content:flex-end;gap:4px}
 .tasks-screen .tasks-reason input{min-width:160px}
 .tasks-screen .s-await{border-color:var(--warn);color:var(--warn)}
+/* audits */
+/* Audits screen (change-af917615 FR-08), after the prototype's vAudits; scoped to .audits-screen */
+.audits-screen{overflow:auto}
+.audits-screen .audits-start .row{flex-wrap:wrap;gap:8px}
+.audits-screen .tscroll{flex:0 1 auto;max-height:35%}
+.audits-screen .audits-head{margin-top:18px}
+.audits-screen .audits-head h2{margin:0}
+.audits-screen .audits-findings{margin-top:10px}
+.audits-screen .audits-none{margin-top:4px;gap:4px}
+.audits-screen .audits-none input{flex:1;min-width:140px}
+.audits-screen .audits-disp .row{flex-wrap:wrap;gap:4px}
+.audits-screen .s-await{border-color:var(--warn);color:var(--warn)}

@@ -555,3 +555,131 @@ def test_t17_failed_launch_removes_files(server, aroot, monkeypatch):
     status, body = with_client(app, go)
     assert status == 409 and "no python" in body["error"]
     assert written(aroot) == []
+
+
+# --- FR-08: Audits routes ---
+
+def test_fr08_routes(server, aroot):
+    from services import tasks as tasks_service
+    app, svc = chat_app(server, aroot)
+
+    async def go(client):
+        out = {}
+        r = await client.get("/api/audits/", headers=headers())
+        out["index"] = (r.status, await r.json())
+        r = await client.get(f"/api/audits/report?path={ENGINE_REL}", headers=headers())
+        out["report"] = (r.status, await r.json())
+        r = await client.get("/api/audits/report?path=ai/config.yaml", headers=headers())
+        out["bad_report"] = r.status
+        out["no_reason"] = await post(client, "/api/audits/dispose", {"report": ENGINE_REL, "finding": "F-1",
+                                                                     "action": "none"})
+        out["issue_here"] = await post(client, "/api/audits/dispose", {"report": ENGINE_REL, "finding": "F-1",
+                                                                      "action": "issue"})
+        out["none"] = await post(client, "/api/audits/dispose", {"report": ENGINE_REL, "finding": "F-1",
+                                                                "action": "none", "reason": "Accepted."})
+        out["close_open"] = await post(client, "/api/audits/close", {"report": ENGINE_REL})
+        out["issue"] = await post(client, "/api/audits/issue", {"report": ENGINE_REL, "finding": "F-2"})
+        await wait_idle(svc)
+        out["close"] = await post(client, "/api/audits/close", {"report": ENGINE_REL})
+        tasks_service.add(aroot, MANIFEST, "Second", work={"items": [], "warnings": []})
+        (aroot / "ai" / "task.md").write_text((aroot / "ai" / "task.md").read_text().replace(
+            "| — | Second | Open — not raised | |", f"| `{B}` | Second | Parked — later | |"))
+        out["paused"] = await post(client, "/api/audits/start", {"target": B})
+        out["not_json"] = await client.post("/api/audits/close", headers=post_headers(), data="x")
+        return out
+
+    out = with_client(app, go)
+    status, body = out["index"]
+    assert status == 200 and {r["path"] for r in body["reports"]} == {ENGINE_REL, T08_REL}
+    assert body["auditor"] == {"provider": "local", "model": "rev-model"} and body["engine_busy"] is False
+    assert A in [t["uuid"] for t in body["targets"]]
+    assert out["report"][0] == 200 and out["report"][1]["id"] == f"audit-{ENGINE_ID}"
+    assert out["bad_report"] == 400
+    assert out["no_reason"][0] == 400 and out["no_reason"][1]["field"] == "reason"
+    assert out["issue_here"][0] == 400 and out["none"][0] == 200
+    assert out["close_open"][0] == 409 and "F-2" in out["close_open"][1]["error"]
+    assert out["issue"][0] == 200 and out["issue"][1]["session"].startswith("new-")
+    assert out["close"] == (200, {"path": f"ai/workspace/audit/closed/audit-{ENGINE_ID}-report.md",
+                                  "index": f"ai/workspace/audit/closed/audit-{ENGINE_ID}-index.md"})
+    assert out["paused"] == (409, {"error": "paused: Parked — later", "field": "target"})  # T6 (audit start)
+    assert out["not_json"].status == 400
+
+
+# --- T18 (FR-05, FR-08): security and static checks ---
+
+ROUTES = [("get", "/api/tasks/"), ("post", "/api/tasks/action"), ("post", "/api/tasks/add"),
+          ("post", "/api/tasks/start"), ("post", "/api/tasks/ask"), ("get", "/api/audits/"),
+          ("get", f"/api/audits/report?path={ENGINE_REL}"), ("post", "/api/audits/dispose"),
+          ("post", "/api/audits/issue"), ("post", "/api/audits/task"), ("post", "/api/audits/ask"),
+          ("post", "/api/audits/close"), ("post", "/api/audits/start")]
+
+
+def test_t18_routes_refused_without_token_cookie_or_origin(server, aroot):
+    app, svc = chat_app(server, aroot)
+    body = {"report": ENGINE_REL, "finding": "F-1", "action": "none", "reason": "x", "row": "x", "item": "x",
+            "target": "project"}
+
+    async def go(client):
+        out = []
+        for method, path in ROUTES:
+            call = getattr(client, method)
+            variants = [headers(cookie=None)]
+            if method == "post":
+                variants += [headers(**{"Origin": ORIGIN}),  # no token
+                             headers(cookie=None, **{"X-AIGO-Token": TOKEN, "Origin": ORIGIN}),
+                             headers(**{"X-AIGO-Token": TOKEN, "Origin": "http://evil.example"})]
+            for h in variants:
+                r = await call(path, headers=h, json=body) if method == "post" else await call(path, headers=h)
+                out.append((path, r.status))
+        return out
+
+    out = with_client(app, go)
+    assert all(status in (401, 403) for _, status in out), [o for o in out if o[1] not in (401, 403)]
+    assert "dispositions" not in (aroot / ENGINE_REL).read_text()
+    assert not (aroot / "ai" / "task.md").exists()
+
+
+@pytest.mark.parametrize("name", ["tasks", "audits"])
+def test_t18_static_checks(name):
+    text = (REPO / "ai" / "webui" / "src" / "plugins" / name / "screen.js").read_text()
+    code = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith(("*", "/*", "//")))
+    assert "innerHTML" not in code and "outerHTML" not in code and "insertAdjacentHTML" not in code
+    assert ".style" not in code and "style=" not in code and "setAttribute('style'" not in code
+    assert "eval(" not in code and "new Function" not in code and "import(" not in code
+    assert "http://" not in code and "https://" not in code
+    if name == "tasks":
+        drop = code.index("action === 'drop' && !window.confirm(")
+        assert drop < code.index("act(row, action, reason)", drop)
+    else:
+        confirm = code.index("window.confirm(`Close")
+        assert confirm < code.index("'/api/audits/close'")
+
+
+def test_fr08_show_session_both_branches(tmp_path):
+    import shutil
+    import subprocess as sp
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is not installed")
+    (tmp_path / "busy.js").write_text("export const runBusy = (b, f) => f(); export const interacting = () => false;"
+                                      " export const afterInteraction = () => {};\n")
+    screen = tmp_path / "screen.mjs"
+    screen.write_text(AUDITS_JS.read_text().replace("'/static/busy.js'", "'./busy.js'"))
+    check = tmp_path / "check.mjs"
+    check.write_text(r"""
+const m = await import(process.argv[2]);
+const calls = [];
+const a = { openSession: async (id) => calls.push(['openSession', id]) };
+const b = { openPlannerSession: async (u) => calls.push(['openPlannerSession', u]) };
+const out = [await m.showSession(a, { session: 'new-1a2b3c4d', title: 'N', kind: 'new' }),
+             await m.showSession(b, { session: 'item-aaaaaaa1', title: 'T', kind: 'item', uuid: 'aaaaaaa1' }),
+             await m.showSession(b, { session: 'project', title: 'Project', kind: 'project' }),
+             m.counts({ counts: { high: 1, medium: 0, low: 2 } })];
+console.log(JSON.stringify({ calls, out }));
+""")
+    done = sp.run([node, str(check), screen.as_uri()], capture_output=True, text=True, timeout=30)
+    assert done.returncode == 0, done.stderr
+    got = json.loads(done.stdout)
+    assert got["calls"] == [["openSession", "new-1a2b3c4d"], ["openPlannerSession", "aaaaaaa1"]]
+    assert got["out"][2] == "Session Project opened — select it in the chat list"
+    assert got["out"][3] == "H 1 · L 2"

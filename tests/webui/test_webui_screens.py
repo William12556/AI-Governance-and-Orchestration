@@ -58,6 +58,7 @@ def test_t10_routes(server, fixture_root):
                        ("tasks", "Task register", 40),  # change-af917615 FR-05
                        ("engine", "Engine", 50),  # change-4ada53af (operator decision 2026-12-19)
                        ("tests", "Tests", 60),  # change-c33c9452 (operator decision 2026-12-19)
+                       ("audits", "Audits", 70),  # change-af917615 FR-08
                        ("logs", "Logs", 80),  # change-c33c9452 (operator decision 2026-12-19)
                        ("git", "Git", 90)]  # change-4ada53af (operator decision 2026-12-19)
 
