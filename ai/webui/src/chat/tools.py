@@ -234,7 +234,7 @@ class ToolSet:
                  _schema({"kind": _choice(self.kinds)}, ["kind"])),
             tool("read_guide",
                  # change-9d647a8e (FR-03, FR-17-05): help questions are answered from the guides
-                 f"One guide by exact file name. Available: {guides}. Answer the operator's questions "
+                 f"One guide by exact file name. Available: {guides}. Answer help questions, the operator's questions "
                  "about using the web GUI, the engine and the governance model from these guides "
                  "(guide-webui.md for the GUI's screens, controls and sessions); name the guide and "
                  "section you used.",

@@ -246,3 +246,102 @@ def test_h14_markdown_renderer_uses_create_element_and_text_content_only():
     for banned in ("innerHTML", "innerText", "DOMParser", "createContextualFragment", "srcdoc"):
         assert banned not in body
     assert "noopener" in text and "_blank" in text
+
+
+# --- H5 (anchors), H6 to H8: guides ---
+
+GUIDE_WEBUI = WEBUI / "doc" / "guide-webui.md"
+GUIDE_TESTING = Path(MANIFEST.model_dir) / "doc" / "guide-testing.md"
+NAV_SCREENS = ["Dashboard", "Work Items", "Documents", "Task Register", "Engine", "Tests", "Audits", "Logs",
+               "Git", "Settings", "Help"]
+
+
+def gfm_slug(text: str) -> str:
+    """GitHub's heading anchor: lower case, punctuation other than '-' and '_' dropped, spaces to '-'."""
+    return re.sub(r"\s", "-", re.sub(r"[^\w\s-]", "", text.strip().lower()))
+
+
+def _headings(text: str) -> list[tuple[int, str]]:
+    out, fence = [], False
+    for line in text.splitlines():
+        if line.startswith("```"):
+            fence = not fence
+            continue
+        m = re.match(r"^(#{1,6})\s+(.*)$", line)
+        if m and not fence:
+            out.append((len(m.group(1)), m.group(2).strip()))
+    return out
+
+
+def test_h5_catalogue_anchors_exist_in_the_web_gui_guide():
+    anchors = {gfm_slug(h) for _, h in _headings(GUIDE_WEBUI.read_text())}
+    for sid, entry in help_service.load_catalogue()["screens"].items():
+        assert entry["anchor"] in anchors, (sid, entry["anchor"])
+
+
+def test_h6_guide_files_find_the_new_guides():
+    found = tools.guide_files(REPO, MANIFEST)
+    assert found["guide-webui.md"] == REPO / "ai" / "webui" / "doc" / "guide-webui.md"
+    assert found["guide-testing.md"] == GUIDE_TESTING
+    assert "guide-engine-operations.md" in found and "guide-audit-loop.md" in found
+    ts = tools.ToolSet(REPO, MANIFEST)
+    import asyncio
+    for name, path in (("guide-webui.md", GUIDE_WEBUI), ("guide-testing.md", GUIDE_TESTING)):
+        text = asyncio.run(ts.dispatch("read_guide", {"name": name}))
+        assert text == tools.truncate(path.read_text())
+    read_guide = next(t for t in ts.offered if t["function"]["name"] == "read_guide")["function"]
+    assert "guide-webui.md" in read_guide["description"] and "help" in read_guide["description"].lower()
+    assert "guide-webui.md" in read_guide["parameters"]["properties"]["name"]["enum"]
+
+
+@pytest.mark.parametrize("path", [GUIDE_WEBUI, GUIDE_TESTING], ids=["guide-webui", "guide-testing"])
+def test_h7_guide_layout(path):
+    text = path.read_text()
+    lines = text.splitlines()
+    assert re.match(r"^Created: \d{4} [A-Z][a-z]+ \d{1,2}$", lines[0])
+    heads = _headings(text)
+    assert heads[0][0] == 1 and [h for h in heads if h[0] == 1] == heads[:1], "one H1, first"
+    h2 = [h for lvl, h in heads if lvl == 2]
+    assert h2[0] == "Table of Contents" and h2[-1] == "Version History"
+    sections = h2[1:-1]
+    for i, h in enumerate(sections, start=1):
+        assert re.match(rf"^{i}\.0 \S", h), h
+    toc_start = text.index("## Table of Contents")
+    toc = text[toc_start:text.index("---", toc_start)]
+    entries = re.findall(r"^- \[([^\]]+)\]\(#([^)]+)\)$", toc, re.M)
+    assert [e[0] for e in entries] == sections + ["Version History"]
+    anchors = {gfm_slug(h) for _, h in heads}
+    for label, anchor in entries:
+        assert anchor == gfm_slug(label) and anchor in anchors, anchor
+    for link in re.findall(r"\]\(#([^)]+)\)", text):
+        assert link in anchors, link
+    body = text[text.index(f"## {sections[0]}"):text.index("## Version History")]
+    assert body.count("[Return to Table of Contents](#table-of-contents)") == len(sections)
+    history = text[text.index("## Version History"):]
+    assert re.search(r"^\| 1\.0 \| \d{4}-\d{2}-\d{2} \| .+ \|$", history, re.M)
+    assert lines[-1] == "Copyright (c) 2026 William Watson. MIT License."
+    assert "## References" not in text  # no external sources used
+    for word in ("best", "excellent", "robust", "powerful", "seamless", "state-of-the-art"):
+        assert not re.search(rf"\b{word}\b", text, re.I), word
+
+
+def test_h8_web_gui_guide_sections_and_examples():
+    text = GUIDE_WEBUI.read_text()
+    sections = [h for lvl, h in _headings(text) if lvl == 2]
+    names = [re.sub(r"^\d+\.0 ", "", h) for h in sections][1:]
+    assert names[:3] == ["Overview", "Starting and Stopping the GUI", "Layout"]
+    assert names[3:3 + len(NAV_SCREENS)] == NAV_SCREENS
+    assert names[3 + len(NAV_SCREENS):-1] == ["Sessions", "Example Requests", "Troubleshooting"]
+    examples = text[text.index("## 16.0 Example Requests"):text.index("## 17.0")]
+    assert len(re.findall(r"^\d+\. ", examples, re.M)) >= 8
+    for later in ("## 7.0 Task Register", "## 10.0 Audits", "## 13.0 Settings"):
+        part = text[text.index(later):]
+        part = part[:part.index("[Return to Table of Contents]")]
+        assert "as designed" in part and "batch B" in part, later
+
+
+def test_h8_testing_guide_topics():
+    text = GUIDE_TESTING.read_text().lower()
+    for topic in ("unit", "integration", "smoke", "on-target", "hardware-in-the-loop", "progressive validation",
+                  "test target", "tests screen", "t04", "t05", "p15.15", "p15.16", "p15.17"):
+        assert topic in text, topic

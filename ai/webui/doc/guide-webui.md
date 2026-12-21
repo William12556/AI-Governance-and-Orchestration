@@ -1,0 +1,301 @@
+Created: 2026 December 21
+
+# Web GUI — Operator Guide
+
+---
+
+## Table of Contents
+
+- [1.0 Overview](#10-overview)
+- [2.0 Starting and Stopping the GUI](#20-starting-and-stopping-the-gui)
+- [3.0 Layout](#30-layout)
+- [4.0 Dashboard](#40-dashboard)
+- [5.0 Work Items](#50-work-items)
+- [6.0 Documents](#60-documents)
+- [7.0 Task Register](#70-task-register)
+- [8.0 Engine](#80-engine)
+- [9.0 Tests](#90-tests)
+- [10.0 Audits](#100-audits)
+- [11.0 Logs](#110-logs)
+- [12.0 Git](#120-git)
+- [13.0 Settings](#130-settings)
+- [14.0 Help](#140-help)
+- [15.0 Sessions](#150-sessions)
+- [16.0 Example Requests](#160-example-requests)
+- [17.0 Troubleshooting](#170-troubleshooting)
+- [Version History](#version-history)
+
+---
+
+## 1.0 Overview
+
+The web GUI is the operator console of one downstream project. It runs on your computer, serves a page in your browser and works on the files of the project it was started in. It shows the state of the project's work items, documents, engine runs, tests, logs and git, and it hosts the planner chat.
+
+Three roles take part:
+
+- **You, the operator,** make every decision: you approve stages, accept or reject proposals, start and stop engine runs, run tests and commit.
+- **The planner** is the chat model. It reads the project with read-only tools and proposes documents, revisions, commit messages and assessments. A proposal changes no file until you accept it.
+- **The engine** runs the worker and reviewer loop that implements an approved prompt. It runs as a separate process and keeps running when the GUI stops.
+
+The stages, document kinds, statuses and gates come from the project's governance model (`ai/governance/<name>/manifest.yaml`). This guide uses the software-engineering model's terms: the stages issue, change, prompt, implement and accept.
+
+[Return to Table of Contents](#table-of-contents)
+
+---
+
+## 2.0 Starting and Stopping the GUI
+
+Start the GUI from the project root:
+
+```bash
+ai/webui/start
+```
+
+- The command runs in the foreground, prints the address and opens the browser. `ai/webui/start --no-browser` prints the address only.
+- The Python interpreter is `$AIGO_PYTHON` if set, else `webui.python` in `ai/config.yaml`, else `python3`. It needs the packages of `ai/webui/requirements.txt`.
+- The GUI listens on `127.0.0.1` at `webui.port` of `ai/config.yaml`. If the port is taken, it uses the next free port and prints that address.
+- The printed address carries a one-time token. Open that address; the browser then keeps a session cookie. A page opened without the token is refused.
+
+Stop the GUI with Ctrl-C in its terminal. Engine runs continue; on the next start the GUI shows the current run state.
+
+[Return to Table of Contents](#table-of-contents)
+
+---
+
+## 3.0 Layout
+
+- **Header:** the governance model and version, the project name, the address, and the layout switch: **Over/under** puts the chat below the screen, **Side by side** puts it on the right.
+- **Navigation:** the screens in a fixed order. Select one to show it in the context panel.
+- **Context panel:** the active screen. Each screen's title has a help button **?** that opens this guide at the screen's section in the Help screen.
+- **Chat region:** the planner chat with its sessions list (§15.0). **Hide** collapses it, **Chat** opens it again; in Over/under the divider above it sets its height. The GUI remembers the layout, the divider position and whether the chat is open.
+- **Tips:** most controls, status chips and stage names show a short explanation when the pointer rests on them. Tips are switched off and on in the Help screen (**Show mouse-over tips**); the choice is kept by the browser.
+
+Screens update when project files, the engine state or the configuration change, without a reload. A screen does not redraw while you are typing or selecting in it; it catches up afterwards.
+
+[Return to Table of Contents](#table-of-contents)
+
+---
+
+## 4.0 Dashboard
+
+The Dashboard is the starting point.
+
+- **Engine card:** the engine's state as a chip (idle, running, SHIP, BLOCKED, stopped, ended), the prompt and iteration of the current run. **Open engine**, or selecting the card, opens the Engine screen.
+- **Engine context budget card:** the share of the context window the last run reported, with a bar. A notice appears at 80 % or more.
+- **Git card:** the branch, the number of changed files and of commits not pushed. **Open git**, or selecting the card, opens the Git screen. "Not a git repository" or "Git unavailable" explains when no counts can be read.
+- **Planner card:** the model the planner chat uses by default and its provider.
+- **Waiting for you:** every decision only you can make, one row each with one button: approvals and open reviews (**Review and approve**, **Open**), pending proposals (**Show**), items ready to run (**Start run**), a BLOCKED or stopped run (**Open engine**), a rejected push or stopped rebase, uncommitted changes and unpushed commits (**Open git**). The count is shown in the heading.
+- **Pipeline:** the number of work items in each stage, then complete. Select a count to open Work items filtered to that stage.
+- **Notices:** information that needs no decision, such as a context budget of 80 % or more, items inactive for 7 days or a document with an incomplete status.
+
+[Return to Table of Contents](#table-of-contents)
+
+---
+
+## 5.0 Work Items
+
+A work item is one unit of governed work, identified by an 8-hex UUID that every one of its documents carries in its file name.
+
+- **Search** filters by UUID or title. **Stage** shows only the items whose current stage is the one chosen (with the number of items per stage). **Show closed** also lists items whose documents are all closed.
+- **New work item** opens a new planner session, in which the planner drafts the first document with you.
+- The table lists UUID, title, the stage chips (done ✓, current, pending), the next action (who acts next and what), the item's planner session (messages and last use) and the last activity. Items without activity for 7 days are marked. Items are sorted by current stage, then by last activity.
+- Select a row to open the **details** below the table (the divider between them can be dragged):
+  - **Planner session** opens the item's chat session.
+  - The stage table lists each stage of the item's path with its owner, its evidence document or gates, its state and its actions: **Open** a document, **Write with planner** (opens the item's session) for a missing document, **Review and approve** when a stage waits for your approval, **Start run** or **Open engine** for the loop stage.
+  - **Documents:** every document of the item with its status; a path opens it in Documents.
+  - **Anomalies:** inconsistencies the stage report found.
+  - **Engine runs:** the item's runs with date and result; a run opens the Engine screen at that run.
+  - **Audit reports:** reports in `ai/workspace/audit/` and `closed/` whose file name carries the UUID; a report opens in Documents (in the Audits screen once it exists).
+  - **Test runs:** the item's test runs with date and counts; a run opens the Tests screen.
+
+**Review and approve** opens a review card in the item's planner session. The planner assesses the evidence; you approve on the card, which records the approval with `approve.py`. Nothing is approved in the Work items screen itself.
+
+[Return to Table of Contents](#table-of-contents)
+
+---
+
+## 6.0 Documents
+
+The Documents screen lists the governance documents of the kinds the governance model declares (issue, change, prompt, test, result, audit).
+
+- **Search** by UUID, title or path; **Kind** filters by document kind; **Show closed** also lists documents in `closed/` folders.
+- Each row shows the UUID, kind, title, status chip and path. Select a row to read the document below: its fields, with generated fields marked, and each group as a collapsible section.
+- **Proposals:** a new document proposed by the planner is listed as **Proposed** above the documents; a proposed revision of a group is shown next to the current group. Each proposal has **Accept** (the GUI writes the file after a linter check), **Edit** (change the YAML, then **Save**) and **Reject** (with a reason for the planner, **Send rejection**).
+- **Ask planner to revise** on a group of an open document sends your note to the item's planner session (**Send to planner**); the planner answers with a proposal.
+- **Edit directly** changes a group yourself. It is the fallback when no model is available. A saved change that touches an approved stage resets its approval.
+- Closed documents are read-only.
+
+[Return to Table of Contents](#table-of-contents)
+
+---
+
+## 7.0 Task Register
+
+This section describes the Task register screen as designed (design-7d400678 §7.6, §10.2). The screen is delivered with batch B1 of release candidate 1; until then `ai/task.md` is edited by the planner or by hand.
+
+- The table has the columns of `ai/task.md` (ID, Item, Status, References) and an **Actions** column that is not written to the file.
+- Facts are set automatically: a new row starts as `Open — not raised`; a row whose work item is in progress is `Active`; a row is removed when its work item is accepted.
+- Decisions are actions offered only where the governance model allows them: **Plan**, **Defer**, **Park**, **Drop**, **Start work item** and **Resume**. Defer, Park and Drop ask for a reason.
+- A deferred or parked work item cannot be run by the engine; its documents can still be written and approved.
+- **Add** takes a row in your own words; **Ask planner to word it** asks the planner for a proposal.
+
+[Return to Table of Contents](#table-of-contents)
+
+---
+
+## 8.0 Engine
+
+- **Status:** the engine's state, the task and iteration of the current run.
+- **Start run:** choose a work item whose loop stage is ready (paused items are not offered) and, if needed, worker and reviewer models for this run only; the defaults come from Settings. **Start run** starts the loop as a separate process.
+- **Stop** asks the run to stop at its next check point; after 60 seconds without stopping it is ended. **Reset** clears the engine state (`orchestrator.py --mode reset`); it is not offered while a run is in progress.
+- **Outcome:** on SHIP, **Review and accept** opens the acceptance review in the item's planner session and **Review changes in git** opens the Git screen. On BLOCKED, the content of `BLOCKED.md` is shown with **Return to stage** and the stage to return to.
+- **Gate table:** one row per iteration, one column per gate. The columns are the gates of the governance model's loop stage in manifest order, then any other gate found in the log. A gate line that cannot be read is shown as unknown.
+- **Log:** the run log, live, filtered by **All**, **Worker**, **Reviewer** or **Gates**; **Follow** keeps the newest line in view.
+- **Ask planner about this run** sends the gate results and the log tail to the item's planner session.
+- **Run history:** the recent runs; select one to show its gates and log, **Back to current run** returns.
+
+[Return to Table of Contents](#table-of-contents)
+
+---
+
+## 9.0 Tests
+
+The operator testing guide `ai/governance/<name>/doc/guide-testing.md` explains test types, progressive validation and test targets.
+
+- **Work item** selects the item whose tests are shown. Five steps are shown: test plan (T04), test code, run, result (T05) and outcome.
+- **Write test plan with planner** asks the planner for a T04 proposal.
+- **Target**, **Level** and **Targets** (test paths, one per line, prefilled from the item's prompt for a targeted run) define a run; **Run tests** runs the target's prepare, run and collect commands, **Cancel** stops it. A run is refused while an engine run is in progress.
+- The output streams below the form. After a run: **Propose result document (T05)**, and after a failure **Create issue with planner** and **Ask planner about the failures**.
+- **Test runs** lists the item's runs with target, level, status and counts. After a passing run, **Next level** selects the following validation level.
+
+[Return to Table of Contents](#table-of-contents)
+
+---
+
+## 10.0 Audits
+
+This section describes the Audits screen as designed (design-7d400678 §7.9). The screen is delivered with batch B1 of release candidate 1; until then audit reports are read in Documents and in `ai/workspace/audit/`.
+
+- The reports list shows class (verification or ad-hoc), target, status and the number of findings.
+- Each finding shows its severity, origin and text and receives one disposition: create an issue with the planner, add to the task register, or no action with a reason.
+- **Ask planner about this audit** returns suggested dispositions, applied together after you accept them.
+- **Close audit** is offered when every finding has a disposition; it moves the report to `closed/`.
+- **Start audit** takes a target (the project or a work item) and an auditor model; the planner proposes the audit index, and on Accept the audit runs as an engine run.
+
+[Return to Table of Contents](#table-of-contents)
+
+---
+
+## 11.0 Logs
+
+- The file list holds the engine logs and the files matching `webui.log_patterns` within the readable paths.
+- **Filter lines** shows only the lines containing the text; **Follow** keeps the newest lines in view as the file grows.
+- **Collect from** `<target>` runs a test target's collect command, for example to fetch logs from a device.
+- **Ask planner about these lines** sends the filtered lines (at most 200) to the session chosen next to it: the Project session or a work item's session.
+
+[Return to Table of Contents](#table-of-contents)
+
+---
+
+## 12.0 Git
+
+- Changes are grouped by work item, from the UUID in each path; other files form their own group. Select a file to see its diff.
+- Tick the files to commit, write a message in Conventional Commits form or use **Draft message with planner**, then **Commit**. Only the ticked files are committed.
+- **Fetch** updates the counts of commits ahead and behind; **Push** pushes the branch. A rejected push offers **Pull (rebase), then push**; a rebase stopped on a conflict offers **Continue rebase, then push** after you resolved the files, or **Abort rebase**.
+- The history lists recent commits with the work item chips of their paths. The GUI runs no branch commands.
+
+[Return to Table of Contents](#table-of-contents)
+
+---
+
+## 13.0 Settings
+
+This section describes the Settings screen as designed (design-7d400678 §7.11). The screen is delivered with batch B2 of release candidate 1; until then `ai/config.yaml` is edited by hand, and the chat drawer's Model tab sets the planner, worker and reviewer models.
+
+- Tabs: Providers, Roles, Gates, Loop, Access, Testing, Web GUI, Stored data, Release and Screens.
+- Changes are kept as a draft across tabs. **Save** validates all values together and writes `ai/config.yaml` once, or lists every error and writes nothing; **Discard** drops the draft.
+- Access holds the readable paths and log patterns, Testing the test targets, Web GUI the tips switch (it then moves there from the Help screen).
+- Stored data lists the files of `ai/chat/` and renders sessions of completed work items to `ai/workspace/trace/`. Release shows the installed governance version and the update command.
+
+[Return to Table of Contents](#table-of-contents)
+
+---
+
+## 14.0 Help
+
+- The guide list shows the guides shipped in `ai/`: the governance model's (`ai/governance/<name>/doc/`), the engine's (`ai/engine/doc/`) and the GUI's (`ai/webui/doc/`). Select one to read it; links to other guides open them here, links to web pages open in a new tab.
+- **Search** lists the sections of all guides that contain the text; select one to open the guide there.
+- **Show mouse-over tips** switches the tips of all screens off and on.
+- **Ask the planner** sends the text of the search field as a question to the Project session. The planner answers from the guides, which it reads with its read-only tools.
+
+[Return to Table of Contents](#table-of-contents)
+
+---
+
+## 15.0 Sessions
+
+The chat region holds planner sessions. Each session keeps its messages in `ai/chat/sessions/`.
+
+- **Project session:** always present; for questions about the whole project and the GUI.
+- **Work item session:** one per work item, opened from Work items (**Planner session**), from review cards and from the screens' Ask planner actions. Its context includes the item's stage report, next action and engine result.
+- **New session:** started with **New session** or **New work item**, for work that has no UUID yet. When you accept the first document it proposes, the work item exists.
+
+Lifecycle: a session other than the Project session can be archived (**Archive**); the **Archived** toggle lists archived sessions, which are read-only until **Restore**; **Delete permanently** removes one. When a session grows beyond the model's context window, its oldest messages are summarised in the request; proposals and decisions are kept.
+
+Proposals: the planner proposes with its proposal tools; it never writes a file, approves or runs a command. A proposal card shows what would change and offers **Accept**, **Edit** and **Reject**. Accept runs the same checks as the Documents screen and writes the file; your decision reaches the planner with your next message.
+
+Reviews: **Review and approve** opens a review card for a stage. The planner fills in its assessment; **Approve** on the card records your approval with `approve.py` and commits it.
+
+The chat drawer holds the session's settings: the model and its tab (planner, worker and reviewer models), profiles and the number of tool rounds.
+
+[Return to Table of Contents](#table-of-contents)
+
+---
+
+## 16.0 Example Requests
+
+Typical messages to the planner, in the session named:
+
+1. Project session: "The export fails when the file name has a space. Raise an issue." The planner proposes a T06 issue in a new work item; accept it in the card or in Documents.
+2. Work item session: "Write the change for this issue; keep the file format unchanged." The planner proposes a T07 change.
+3. Work item session: "Revise the change's testing requirements to cover empty files." The planner proposes a revision of that group.
+4. Work item session, after approving the change: "Write the prompt." The planner proposes a T03 prompt; approve it with Review and approve.
+5. Engine screen, after a BLOCKED run: Ask planner about this run. The planner explains the failure and may propose a prompt revision before you return the item to the prompt stage.
+6. Work item session: "Propose a test plan for this change." The planner proposes a T04 document.
+7. Tests screen, after a failed run: Ask planner about the failures, then Create issue with planner for a new defect.
+8. Git screen: Draft message with planner. The planner proposes a commit message for the ticked files; accept it to commit.
+9. Work items, accept stage: Review and approve. The planner assesses the gates, test result and documents on the review card; you approve the acceptance.
+10. Project session: "Which work items are waiting for me, and why?" The planner reads the stage report with its work_status tool.
+11. Help screen: "How do I return a blocked item to the prompt stage?" with Ask the planner. The planner answers from this guide.
+
+[Return to Table of Contents](#table-of-contents)
+
+---
+
+## 17.0 Troubleshooting
+
+| Symptom | Cause and action |
+|---|---|
+| The page says forbidden or unauthorised | The address was opened without its token, or from another host name. Open the address the start command printed. |
+| The start command reports a missing module | The interpreter lacks the GUI's packages. Install `ai/webui/requirements.txt` into the interpreter named by `webui.python`, or set `$AIGO_PYTHON`. |
+| A screen shows "could not be loaded" with a manifest error | `ai/governance/<name>/manifest.yaml` is invalid; the message names the file and field. Fix the manifest or propagate the framework again. |
+| The planner does not answer, or a model is marked unavailable | The provider is unreachable or the model is not loaded. Check the chat drawer's Model tab, load the model or choose another one. |
+| Start run is not offered for an item | The item's loop stage is not ready (a document or approval is missing), the item is paused in the task register, or a run is in progress. The Dashboard's Waiting for you and the item's next action name the missing step. |
+| Run tests is disabled | An engine run is in progress, or another test run is running. |
+| A stage stays awaiting approval after you approved | The approval was recorded for other file contents; a later edit reset it. Open Review and approve again. |
+| Push is rejected | The upstream has new commits. Use Pull (rebase), then push; resolve conflicts and continue. |
+| Tips do not appear | Tips are switched off in the Help screen, or the help texts could not be loaded (see the browser's console). |
+
+[Return to Table of Contents](#table-of-contents)
+
+---
+
+## Version History
+
+| Version | Date | Description |
+|---|---|---|
+| 1.0 | 2026-12-21 | Initial document (change-9d647a8e FR-04; requirements-7d400678 DEP-08; dev/task.md R-08) |
+
+---
+
+Copyright (c) 2026 William Watson. MIT License.
