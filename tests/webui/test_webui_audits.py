@@ -337,3 +337,221 @@ def test_t14_accept_mixed_set(server, root):
     assert view["open"] == [] and out["again"][0] == 409
     text = (root / T08_REL).read_text()
     assert text.index("action: issue") < text.index("action: task")
+
+
+# --- T15 to T17 (FR-07): ad-hoc audit start ---
+
+import os  # noqa: E402
+import subprocess  # noqa: E402
+
+import engine_control  # noqa: E402
+
+AUDIT_CONFIG = CONFIG.replace("webui:\n", "webui:\n  readable_paths: [src]\n") + (
+    "roles:\n  worker: { provider: local, model: work-model }\n"
+    "  reviewer: { provider: local, model: rev-model }\n")
+
+
+@pytest.fixture
+def aroot(root: Path) -> Path:
+    (root / "ai" / "config.yaml").write_text(AUDIT_CONFIG)
+    (root / "src").mkdir(exist_ok=True)
+    (root / "src" / "a.py").write_text("def load():\n    pass\n")
+    (root / "lib").mkdir(exist_ok=True)
+    (root / "lib" / "b.py").write_text("x = 1\n")
+    (root / "ai" / "state").mkdir(parents=True, exist_ok=True)
+    return root
+
+
+def state(root: Path) -> Path:
+    return root / "ai" / "state"
+
+
+def written(root: Path) -> list[str]:
+    return sorted(p.name for p in state(root).glob("audit-*"))
+
+
+def engine_running(root: Path) -> None:
+    (state(root) / "mcp-run.json").write_text(json.dumps({"pid": os.getpid(), "task": "x"}))
+
+
+async def refused(coro) -> tuple[int, dict]:
+    try:
+        await coro
+    except audits.AuditError as e:
+        return e.status, {"error": e.message, "field": e.field}
+    return 200, {}
+
+
+def test_t15_start_refusals(server, aroot):
+    from services import tasks as tasks_service
+    app, svc = chat_app(server, aroot)
+
+    async def go(client):
+        out = {}
+        engine_running(aroot)
+        out["running"] = await refused(svc.audit_start("project"))
+        (state(aroot) / "mcp-run.json").unlink()
+        tasks_service.add(aroot, MANIFEST, "Second", work={"items": [], "warnings": []})
+        (aroot / "ai" / "task.md").write_text((aroot / "ai" / "task.md").read_text().replace(
+            "| — | Second | Open — not raised | |", f"| `{B}` | Second | Deferred — vendor | |"))
+        out["paused"] = await refused(svc.audit_start(B))
+        (state(aroot) / "audit-index.md").write_text("# Audit index\n")
+        out["index"] = await refused(svc.audit_start("project"))
+        out["bad"] = await refused(svc.audit_start("../x"))
+        return out
+
+    out = with_client(app, go)
+    assert out["running"][0] == 409 and "running" in out["running"][1]["error"]
+    assert out["paused"] == (409, {"error": "paused: Deferred — vendor", "field": "target"})
+    assert out["index"][0] == 409 and "audit-index.md" in out["index"][1]["error"]
+    assert out["bad"][0] == 400
+    assert written(aroot) == ["audit-index.md"] and not list((aroot / "ai" / "chat").rglob("new-*.jsonl"))
+
+
+def test_t15_start_asks_for_index(server, aroot):
+    provider = StubProvider()
+    app, svc = chat_app(server, aroot, provider)
+
+    async def go(client):
+        out = await svc.audit_start("project", "big-model")
+        await wait_idle(svc)
+        return out
+
+    body = with_client(app, go)
+    assert body["session"] == "project"
+    sent = next(m["content"] for m in provider.calls[0]["messages"] if m.get("role") == "user")
+    assert sent.startswith(audits.INDEX_TEXT.format(target="the project"))
+    assert "- src\n" in sent and "big-model" in sent
+
+
+def test_t16_index_validation(aroot):
+    bad = {"/etc/passwd": "project-relative", "src/../lib/b.py": "'..'", "lib/b.py": "readable",
+           "-rf": "'-'", "src/missing.py": "does not exist", "src/a.py::not a name": "name"}
+    for item, reason in bad.items():
+        _, problems = proposals.validate_audit_index(aroot, MANIFEST, {"target": "project", "items": [item]})
+        assert problems and repr(item)[:40].strip("'") in problems[0] and reason in problems[0], (item, problems)
+    for items in ([], [f"src/a.py::f{i}" for i in range(201)], "src/a.py"):
+        _, problems = proposals.validate_audit_index(aroot, MANIFEST, {"target": "project", "items": items})
+        assert problems and problems[0].startswith("items:"), items
+    os.symlink("/etc", aroot / "src" / "etc")
+    _, problems = proposals.validate_audit_index(aroot, MANIFEST, {"target": "project", "items": ["src/etc/hosts"]})
+    assert problems and "outside the project" in problems[0]
+    good, problems = proposals.validate_audit_index(aroot, MANIFEST, {"target": "project",
+                                                                      "items": ["src/a.py::load", "src"]})
+    assert problems == [] and good["items"] == ["src/a.py::load", "src"]
+    _, problems = proposals.validate_audit_index(aroot, MANIFEST, {"target": "ffffffff", "items": ["src"]})
+    assert problems and "not found" in problems[0]
+
+
+class FakeProc:
+    pid = 4242
+
+    def wait(self):
+        return 0
+
+
+def stub_popen(monkeypatch, popen) -> None:
+    """subprocess.Popen replaced inside engine_control only (git and the server keep the real one)."""
+    class Sub:
+        def __getattr__(self, name):
+            return getattr(subprocess, name)
+    sub = Sub()
+    sub.Popen = popen
+    monkeypatch.setattr(engine_control, "subprocess", sub)
+
+
+def test_t16_accept_writes_and_starts(server, aroot, monkeypatch):
+    calls = []
+
+    def fake_popen(cmd, **kw):
+        calls.append(cmd)
+        return FakeProc()
+
+    stub_popen(monkeypatch, fake_popen)
+    provider = StubProvider(script=[tool_reply("propose_audit_index", {"target": "project",
+                                                                      "items": ["src/a.py::load", "src"]}),
+                                    text_reply("Proposed.")])
+    app, svc = chat_app(server, aroot, provider)
+
+    async def go(client):
+        await svc.audit_start("project")
+        await wait_idle(svc)
+        view = svc.view("project", fresh=True)
+        pid = next(e["proposal"]["id"] for e in view["events"] if e.get("type") == "proposal")
+        return await post(client, f"/api/proposals/{pid}/accept", {"session": "project"})
+
+    status, body = with_client(app, go)
+    assert status == 200, body
+    assert body["path"] == "ai/state/audit-index.md"
+    assert (state(aroot) / "audit-index.md").read_text() == "# Audit index\n\n- [ ] src/a.py::load\n- [ ] src\n"
+    task = next(state(aroot).glob("audit-*-task.md"))
+    text = task.read_text()
+    assert "Audit target: project" in text and "Items: audit-index.md in the state folder" in text
+    assert "Criteria: as the audit recipe states" in text and str(aroot.resolve()) in text
+    cmd = calls[0]
+    assert cmd[cmd.index("--task") + 1] == str(task.resolve())
+    assert cmd[cmd.index("--worker-model") + 1] == "rev-model" == cmd[cmd.index("--reviewer-model") + 1]
+    assert body["result"]["model"] == "rev-model"
+
+
+def test_t16_accept_with_model_for_item(server, aroot, monkeypatch):
+    calls = []
+    stub_popen(monkeypatch, lambda cmd, **kw: calls.append(cmd) or FakeProc())
+    app, svc = chat_app(server, aroot)
+    svc.store.create("project")
+    proposal, problems = proposals.validate_audit_index(aroot, MANIFEST, {"target": A, "items": ["src/a.py"],
+                                                                          "model": "big-model"})
+    assert problems == []
+    pid = proposals.record(svc.store, "project", proposal)
+
+    async def go(client):
+        return await post(client, f"/api/proposals/{pid}/accept", {"session": "project"})
+
+    status, body = with_client(app, go)
+    assert status == 200, body
+    assert (state(aroot) / f"audit-{A}-task.md").exists()
+    assert calls[0][calls[0].index("--worker-model") + 1] == "big-model"
+
+
+def test_t17_engine_control_audit(aroot, monkeypatch):
+    calls = []
+    stub_popen(monkeypatch, lambda cmd, **kw: calls.append(cmd) or FakeProc())
+    outside = aroot / "src" / "audit-task.md"
+    outside.write_text("task\n")
+    inside = state(aroot) / "audit-1a2b3c4d-task.md"
+    inside.write_text("task\n")
+    with pytest.raises(engine_control.EngineError) as e:
+        engine_control.start(aroot, mode="loop", task=str(inside), audit=True)
+    assert str(e.value) == "audit start needs audit-index.md and a task file in the state folder"
+    (state(aroot) / "audit-index.md").write_text("# Audit index\n\n- [ ] src\n")
+    with pytest.raises(engine_control.EngineError) as e:
+        engine_control.start(aroot, mode="loop", task=str(outside), audit=True)
+    assert "audit start needs" in str(e.value)
+    # without audit the task check refuses the untracked state-folder task
+    with pytest.raises(engine_control.EngineError):
+        engine_control.start(aroot, mode="loop", task=str(inside))
+    record, proc = engine_control.start(aroot, mode="loop", task=str(inside), worker_model="m",
+                                        reviewer_model="m", audit=True)
+    assert record["task"] == str(inside) and calls
+    engine_running(aroot)
+    with pytest.raises(engine_control.EngineError) as e:
+        engine_control.start(aroot, mode="loop", task=str(inside), audit=True)
+    assert "running" in str(e.value)
+
+
+def test_t17_failed_launch_removes_files(server, aroot, monkeypatch):
+    def broken(cmd, **kw):
+        raise OSError("no python")
+
+    stub_popen(monkeypatch, broken)
+    app, svc = chat_app(server, aroot)
+    svc.store.create("project")
+    proposal, _ = proposals.validate_audit_index(aroot, MANIFEST, {"target": "project", "items": ["src"]})
+    pid = proposals.record(svc.store, "project", proposal)
+
+    async def go(client):
+        return await post(client, f"/api/proposals/{pid}/accept", {"session": "project"})
+
+    status, body = with_client(app, go)
+    assert status == 409 and "no python" in body["error"]
+    assert written(aroot) == []

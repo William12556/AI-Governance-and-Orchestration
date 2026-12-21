@@ -351,6 +351,9 @@ def task_document_error(root: str | os.PathLike, task: str, python: str | None =
         return f"task check failed: {(result.stderr or result.stdout).strip()[:300]}"
 
 
+AUDIT_INDEX_FILE = "audit-index.md"  # change-af917615 (FR-07): the orchestrator's audit recipe trigger
+
+
 def task_error(project_root: str | os.PathLike, task: str, python: str | None = None) -> str | None:
     """change-4ada53af (FR-02): the tracked-task check, then the task-document check."""
     root = Path(project_root).expanduser().resolve()
@@ -376,7 +379,8 @@ def read_launch_record(state_dir: str | os.PathLike) -> dict:
 def start(project_root: str | os.PathLike, *, mode: str, task: str,
           worker_model: str | None = None, reviewer_model: str | None = None,
           python: str | None = None,
-          pid_alive: Callable[[int], bool] = pid_alive) -> tuple[dict, subprocess.Popen]:
+          pid_alive: Callable[[int], bool] = pid_alive,
+          audit: bool = False) -> tuple[dict, subprocess.Popen]:
     """
     change-4ada53af (FR-02): start a detached engine run.
 
@@ -388,6 +392,11 @@ def start(project_root: str | os.PathLike, *, mode: str, task: str,
     exactly as engine-mcp's start_engine did, writes mcp-run.json and returns
     (record, Popen). record.overrides holds only the overrides given and is
     absent when none is given (engine_status output keys unchanged).
+
+    change-af917615 (FR-07): audit True starts an ad-hoc audit run. The
+    task_error check is skipped only when the task file lies in the state
+    folder and audit-index.md exists there; otherwise EngineError. All
+    other refusals stay.
     """
     if mode not in MODES:
         raise EngineError(f"invalid mode '{mode}'; must be worker, reviewer, or loop")
@@ -406,7 +415,13 @@ def start(project_root: str | os.PathLike, *, mode: str, task: str,
     if launched_live:
         # the launched process has not written run.json yet, or does not name itself there
         raise EngineError("the engine is running; stop it or wait for the run to end")
-    if mode in TRACKED_MODES:
+    if audit:  # change-af917615 (FR-07)
+        task_path = Path(task).expanduser()
+        task_path = (task_path if task_path.is_absolute() else root / task_path).resolve()
+        if not (task_path.parent == state_dir.resolve() and task_path.is_file()
+                and (state_dir / AUDIT_INDEX_FILE).is_file()):
+            raise EngineError("audit start needs audit-index.md and a task file in the state folder")
+    elif mode in TRACKED_MODES:
         reason = task_error(root, task, python)
         if reason:
             raise EngineError(reason)

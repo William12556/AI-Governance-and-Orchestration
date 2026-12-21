@@ -150,7 +150,10 @@ from __future__ import annotations
 import asyncio
 import datetime
 import logging
+import re
 import secrets
+import sys
+import threading
 import time
 from pathlib import Path
 from typing import Any, Callable
@@ -179,6 +182,14 @@ ROUND_LIMIT_NOTE = ("\n\n[The tool round limit of {n} is reached. Give your fina
 # change-4ada53af (FR-06): the commit-first request of a review card
 COMMIT_FIRST = "commit-first"
 COMMIT_FIRST_TEXT = "Propose a commit message with propose_commit_message for exactly these paths:"
+
+
+_MODEL_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,199}$")
+
+
+def proposals_model_name(value: str) -> bool:
+    """change-af917615 (FR-07): a model name as the engine routes accept it."""
+    return bool(_MODEL_NAME.match(value))
 
 
 class RequestError(Exception):
@@ -1232,6 +1243,9 @@ class ChatService:
         if kind == proposals.TASK_KIND:
             result = self._accept_task(raw, manifest)
             path = tasks_service.TASK_REL
+        elif kind == proposals.AUDIT_INDEX_KIND:
+            result = self._accept_audit_index(raw, manifest)
+            path = result["index"]
         else:
             raise RequestError(422, f"proposal {proposal_id}: kind {kind} cannot be accepted here")
         proposals.decide(self.store, session_id, proposal_id, "accepted", path=path)
@@ -1356,6 +1370,67 @@ class ChatService:
             raise audits_service.AuditError(409, f"report {report}: every finding has a disposition", "report")
         body = "\n\n".join(audits_service.finding_text(view, f) for f in open_findings)
         return await self.send(sessions.PROJECT, f"{audits_service.ASK_TEXT}\n\n{body}")
+
+    async def audit_start(self, target: Any, model: Any = None) -> dict:
+        """
+        POST /api/audits/start {target, model?} (FR-07): 409 while the engine
+        runs, when the target item is paused or when audit-index.md is left
+        in the state folder; else the target's session (the Project session
+        for 'project') is asked for the audit index with propose_audit_index.
+        Returns send()'s result.
+        """
+        from services import audits as audits_service
+        target = audits_service.check_target(target)
+        if model in (None, ""):
+            model = None
+        elif not isinstance(model, str) or not proposals_model_name(model):
+            raise audits_service.AuditError(400, "model: not a model name", "model")
+
+        def check() -> str:
+            manifest = self.manifest()
+            if target != "project" and items_service.find(
+                    items_service.items(self.project_root, manifest), target) is None:
+                raise audits_service.AuditError(404, f"work item {target}: not found", "target")
+            refusal = audits_service.start_refusal(self.project_root, manifest, target)
+            if refusal:
+                raise audits_service.AuditError(409, refusal, "target")
+            return audits_service.index_request(self.project_root, manifest, target, model)
+        text = await asyncio.to_thread(check)
+        return await self.send(sessions.PROJECT if target == "project" else target, text)
+
+    def _accept_audit_index(self, raw: dict, manifest: Any) -> dict:
+        """
+        FR-07: under writer.LOCK, validate the audit index again, check the
+        start refusals, write <state_dir>/audit-index.md and the audit task
+        file and start the audit run (engine_control.start(audit=True)) with
+        the proposal's model, default the reviewer role's model, for worker
+        and reviewer. A failed start removes both files (RequestError 409).
+        The process is reaped by a daemon thread. Blocking.
+        """
+        from services import audits as audits_service
+        with writer.LOCK:
+            target, items, model, problems = audits_service.check_index(
+                self.project_root, manifest, raw.get("target"), raw.get("items"), raw.get("model"))
+            if problems:
+                raise RequestError(422, "Proposal no longer valid: " + "; ".join(problems))
+            refusal = audits_service.start_refusal(self.project_root, manifest, target)
+            if refusal:
+                raise RequestError(409, refusal)
+            chosen = model or audits_service.default_model(self.project_root)
+            index, task = audits_service.write_start_files(self.project_root, target, items)
+            try:
+                record, proc = engine_control.start(self.project_root, mode="loop", task=str(task),
+                                                    worker_model=chosen, reviewer_model=chosen,
+                                                    python=sys.executable, audit=True)
+            except Exception as e:  # noqa: BLE001 - nothing of the start stays
+                for path in (index, task):
+                    path.unlink(missing_ok=True)
+                raise RequestError(409, f"audit start: {e}") from None
+            threading.Thread(target=proc.wait, name=f"audit-run-{proc.pid}", daemon=True).start()
+        self.publish("state", {"areas": ["engine", "audits"]})
+        root = Path(self.project_root).resolve()
+        return {"index": index.relative_to(root).as_posix(), "task": task.relative_to(root).as_posix(),
+                "record": record, "model": chosen}
 
     async def send(self, target: str, text: str, settings: dict | None = None) -> dict:
         """

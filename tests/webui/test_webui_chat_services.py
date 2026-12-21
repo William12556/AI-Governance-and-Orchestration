@@ -296,7 +296,8 @@ def test_t8_offered_tools_and_call_time_refusal(tmp_path):
     root = fx.build(tmp_path / "proj", MANIFEST)
     client, session = _mcp_client()
     ts = tools.ToolSet(root, MANIFEST, client)
-    assert sorted(ts.names) == ["assess_approval", "propose_commit_message",  # change-4ada53af (operator decision 2026-12-19)
+    assert sorted(ts.names) == ["assess_approval", "propose_audit_index",  # change-af917615 FR-07
+                               "propose_commit_message",  # change-4ada53af (operator decision 2026-12-19)
                                "propose_dispositions", "propose_document", "propose_task_entry", "read_file", "read_guide", "read_template",
                                "work_status"]
     assert "write_file" not in json.dumps(ts.offered)

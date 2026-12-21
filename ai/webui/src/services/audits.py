@@ -545,3 +545,189 @@ def close(project_root: str | Path, rel: Any) -> dict:
             _move(root, src, closed / src.name)
     return {"path": f"{AUDIT_REL}/{CLOSED}/{path.name}",
             "index": f"{AUDIT_REL}/{CLOSED}/{Path(view['index']).name}" if view["index"] else None}
+
+
+# --- FR-07: ad-hoc audit start ---
+
+INDEX_FILE = "audit-index.md"
+TARGET_UUID = re.compile(r"^[0-9a-f]{8}$")
+ITEM_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_.]{0,199}$")
+
+
+def check_target(target: Any) -> str:
+    """'project' or a work item UUID; AuditError 400 otherwise."""
+    if target == "project" or (isinstance(target, str) and TARGET_UUID.match(target)):
+        return target
+    raise AuditError(400, "target: must be 'project' or a work item UUID", "target")
+
+
+def deliverables(project_root: str | Path, item: dict | None) -> list[str]:
+    """The deliverable.files paths of the work item's prompt documents (project-relative)."""
+    import scope  # ai/core/src
+    out: list[str] = []
+    root = Path(project_root).resolve()
+    for doc in (item or {}).get("documents", []):
+        path = Path(doc.get("path") or "")
+        path = path if path.is_absolute() else root / path
+        try:
+            found = scope.extract_deliverable_paths(_read(path))
+        except (OSError, UnicodeDecodeError):
+            continue
+        for p in found or []:
+            if p not in out:
+                out.append(p)
+    return out
+
+
+def readable(project_root: str | Path) -> list[str]:
+    """webui.readable_paths of ai/config.yaml, as the Logs service validates them."""
+    from chat import binding
+    from services import logs
+    config = binding.read_config(project_root)
+    webui = config.get("webui") if isinstance(config.get("webui"), dict) else {}
+    return logs.readable_roots(webui)[0]
+
+
+def _below(rel: str, roots: list[str]) -> bool:
+    return any(rel == r or rel.startswith(r.rstrip("/") + "/") for r in roots)
+
+
+def _index_item(project_root: Path, raw: Any, readable_roots: list[str], files: list[str]) -> str:
+    """One audit index item 'path' or 'path::name'; ValueError with the reason."""
+    if not isinstance(raw, str) or not raw.strip():
+        raise ValueError("must be 'path' or 'path::name'")
+    text = raw.strip()
+    if "\n" in text or "\r" in text or "\x00" in text or len(text) > 400:
+        raise ValueError("must be a single line of at most 400 characters")
+    rel, _, name = text.partition("::")
+    rel, name = rel.strip(), name.strip()
+    if _ and not ITEM_NAME.match(name):
+        raise ValueError("the name after '::' must be a class or function name")
+    if not rel or rel.startswith("-"):
+        raise ValueError("the path must not be empty or start with '-'")
+    parts = re.split(r"[\\/]", rel)
+    if Path(rel).is_absolute() or ".." in parts or rel.startswith("~"):
+        raise ValueError("the path must be project-relative without '..'")
+    path = (project_root / rel).resolve()
+    if project_root != path and project_root not in path.parents:
+        raise ValueError("the path lies outside the project")
+    if not path.exists():
+        raise ValueError("the path does not exist")
+    norm = path.relative_to(project_root).as_posix()
+    if not (_below(norm, readable_roots) or norm in files or _below(norm, files)):
+        raise ValueError("the path is neither below webui.readable_paths nor a deliverable of the target")
+    return f"{norm}::{name}" if name else norm
+
+
+def check_index(project_root: str | Path, manifest: Any, target: Any, items: Any,
+                model: Any = None) -> tuple[str, list[str], str | None, list[str]]:
+    """
+    FR-07 propose_audit_index: (target, items, model, problems). target
+    'project' or a known work item; 1 to 200 items, each 'path' or
+    'path::name', project-relative, existing, inside the project, below
+    webui.readable_paths or a deliverable of the target; no '..', no leading
+    '-'. model: an optional model name.
+    """
+    from services import items as items_service
+    root = Path(project_root).resolve()
+    problems: list[str] = []
+    try:
+        target = check_target(target)
+    except AuditError as e:
+        return str(target), [], None, [e.message]
+    item = None
+    if target != "project":
+        item = items_service.find(items_service.items(root, manifest), target)
+        if item is None:
+            problems.append(f"target: work item {target} not found")
+    if model in (None, ""):
+        model = None
+    elif not isinstance(model, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,199}", model):
+        problems.append("model: not a model name")
+    if not isinstance(items, list) or not 1 <= len(items) <= MAX_INDEX_ITEMS:
+        problems.append(f"items: must be a list of 1 to {MAX_INDEX_ITEMS} entries")
+        return target, [], model, problems
+    roots = readable(root)
+    files = deliverables(root, item)
+    out: list[str] = []
+    for n, raw in enumerate(items, 1):
+        try:
+            entry = _index_item(root, raw, roots, files)
+        except ValueError as e:
+            problems.append(f"items[{n}] {str(raw)[:80]!r}: {e}")
+            continue
+        if entry not in out:
+            out.append(entry)
+    return target, out, model, problems
+
+
+def state_dir(project_root: str | Path) -> Path:
+    import paths  # ai/core/src
+    root = Path(project_root).resolve()
+    return root / paths.state_dir_rel(root / "ai" / "config.yaml")
+
+
+def start_refusal(project_root: str | Path, manifest: Any, target: str) -> str | None:
+    """FR-07: why an audit of target cannot start now (engine running, paused item, an audit index left), or None."""
+    import engine_control
+    from services import tasks as tasks_service
+    folder = state_dir(project_root)
+    if engine_control.engine_state(folder)["status"] == "running":
+        return "the engine is running; stop it or wait for the run to end"
+    launched = engine_control.read_launch_record(folder).get("pid")
+    if isinstance(launched, int) and not isinstance(launched, bool) and engine_control.pid_alive(launched):
+        return "the engine is running; stop it or wait for the run to end"
+    if target != "project":
+        paused = tasks_service.paused(project_root, target, manifest)
+        if paused is not None:
+            return f"paused: {paused}"
+    if (folder / INDEX_FILE).exists():
+        return f"{INDEX_FILE} exists in the state folder (an earlier audit was not reset)"
+    return None
+
+
+def write_start_files(project_root: str | Path, target: str, items: list[str]) -> tuple[Path, Path]:
+    """
+    FR-07: <state_dir>/audit-index.md and <state_dir>/audit-<id>-task.md (id:
+    the target UUID, or a new 8-hex id for the project); writer.LOCK must be
+    held. Returns (index, task).
+    """
+    from services import writer
+    root = Path(project_root).resolve()
+    folder = state_dir(root)
+    folder.mkdir(parents=True, exist_ok=True)
+    audit_id = target if target != "project" else writer.choose_uuid(root)
+    index = folder / INDEX_FILE
+    task = folder / f"audit-{audit_id}-task.md"
+    write_atomic(index, ("# Audit index\n\n" + "".join(f"- [ ] {i}\n" for i in items)).encode("utf-8"))
+    write_atomic(task, (f"# Audit task {audit_id}\n\n"
+                        f"Audit target: {target}\n\n"
+                        f"Items: {INDEX_FILE} in the state folder\n\n"
+                        "Criteria: as the audit recipe states\n\n"
+                        f"Project root: {root}\n").encode("utf-8"))
+    return index, task
+
+
+def default_model(project_root: str | Path) -> str | None:
+    """FR-07: the auditor's default model, the reviewer role's model of ai/config.yaml (None without one)."""
+    from chat import binding
+    roles = binding.engine_roles(binding.read_config(project_root))
+    return roles["reviewer"][1] if "reviewer" in roles else None
+
+
+def index_request(project_root: str | Path, manifest: Any, target: str, model: str | None) -> str:
+    """FR-07: the message that asks the planner for the audit index of target."""
+    from services import items as items_service
+    root = Path(project_root).resolve()
+    text = INDEX_TEXT.format(target="the project" if target == "project" else f"work item {target}")
+    if target != "project":
+        item = items_service.find(items_service.items(root, manifest), target)
+        listed, label = deliverables(root, item), f"Deliverables of {target}"
+        if not listed:
+            listed, label = readable(root), "Readable paths"
+    else:
+        listed, label = readable(root), "Readable paths"
+    text += f"\n\nTarget: {target}\n{label}:\n" + ("".join(f"- {p}\n" for p in listed) or "- (none)\n")
+    if model:
+        text += f"Auditor model: {model} (pass it as model)\n"
+    return text.rstrip("\n")

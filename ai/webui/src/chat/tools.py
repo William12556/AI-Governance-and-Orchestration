@@ -29,7 +29,9 @@ and writes nothing (CON-09). The operator's accept commits. change-af917615
 operator's accept appends the row; propose_dispositions (FR-06) validates
 the dispositions of an audit report's findings
 (proposals.validate_dispositions); the operator's accept applies them
-together. A reply uses at most
+together; propose_audit_index (FR-07) validates an audit index
+(proposals.validate_audit_index); the operator's accept writes it with the
+audit task file and starts the audit run. A reply uses at most
 MAX_ROUNDS tool rounds (runner.py). When mcp_servers is absent or fails to
 connect, only the GUI tools are offered and the failure is reported once.
 """
@@ -55,7 +57,7 @@ PLACEHOLDER = "{PROJECT_ROOT}"
 # change-4ada53af (FR-05): propose_commit_message before assess_approval
 # change-af917615 (FR-04, FR-06, FR-07): the register and audit proposal tools after propose_commit_message
 GUI_TOOL_NAMES = ("work_status", "read_template", "read_guide", "propose_commit_message", "propose_task_entry",
-                  "propose_dispositions", "assess_approval", "propose_document")
+                  "propose_dispositions", "propose_audit_index", "assess_approval", "propose_document")
 
 
 def truncate(text: str, limit: int = MAX_RESULT_CHARS) -> str:
@@ -285,6 +287,21 @@ class ToolSet:
                                         "required": ["finding", "action"]}},
                           "summary": {"type": "string", "description": "one line: why"}},
                          ["report", "items"])),
+            # change-af917615 (FR-07)
+            tool("propose_audit_index",
+                 "Record an audit index for an ad-hoc audit for the operator, who accepts or rejects it in "
+                 "the chat. This tool writes nothing and starts nothing; an accepted proposal writes the "
+                 "index and starts the audit run. target: 'project' or the work item UUID named in the "
+                 "operator's request; items: in audit order, one per significant file, class or function, "
+                 "each 'path' or 'path::name' with path project-relative, below the readable paths or "
+                 "among the target's deliverables (1 to 200 items); model: the auditor model when the "
+                 "request names one. An invalid proposal returns an error listing every problem.",
+                 _schema({"target": {"type": "string", "description": "'project' or a work item UUID"},
+                          "items": {"type": "array", "items": {"type": "string"},
+                                    "description": "'path' or 'path::name', in audit order"},
+                          "model": {"type": "string", "description": "the auditor model, optional"},
+                          "summary": {"type": "string", "description": "one line: why"}},
+                         ["target", "items"])),
             # change-6e97d1c0 (FR-03)
             tool("assess_approval",
                  "Record your assessment of an open review for the operator, who decides on the "
@@ -343,6 +360,9 @@ class ToolSet:
                 text = await asyncio.to_thread(self._assess, arguments)
             elif name == "propose_task_entry":  # change-af917615 (FR-04)
                 text = await asyncio.to_thread(lambda: self._propose_kind(name, proposals.validate_task(
+                    self.project_root, self.manifest, arguments)))
+            elif name == "propose_audit_index":  # change-af917615 (FR-07)
+                text = await asyncio.to_thread(lambda: self._propose_kind(name, proposals.validate_audit_index(
                     self.project_root, self.manifest, arguments)))
             elif name == "propose_dispositions":  # change-af917615 (FR-06)
                 text = await asyncio.to_thread(lambda: self._propose_kind(name, proposals.validate_dispositions(
