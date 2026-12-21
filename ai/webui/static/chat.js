@@ -139,6 +139,10 @@
   test_line, or 'Tests: not available (<message>)'. Each loadSession fetches
   it once per distinct valid uuid; the lines (state.testLines) are part of the
   drawn data, so a new line redraws.
+  change-250201d5 (FR-03; audit-9d647a8e O-01): openItem(x, focus) with a
+  session id x ('project', 'item-<8 hex>', 'new-<8 hex>') opens that existing
+  session and, with focus {send: text}, sends text in it; 'new', a work item
+  uuid and null keep their paths.
   Copyright (c) 2026 William Watson. MIT License.
 */
 
@@ -153,6 +157,7 @@ const COPIED_MS = 1500;      // change-fba779c0 (FR-07): how long Copy reads 'Co
 const END_SLACK = 24;        // change-94f50b11 (FR-04): px from the end that count as 'at the end'
 const STATE_DEBOUNCE = 300;  // change-94f50b11 (FR-05)
 const UUID_RE = /^[0-9a-f]{8}$/;  // change-250201d5 (FR-01): a work item id
+const SESSION_RE = /^(project|item-[0-9a-f]{8}|new-[0-9a-f]{8})$/;  // change-250201d5 (FR-03): sessions.ID_PATTERN
 
 /* ---------- small helpers ---------- */
 function el(tag, className, text) {
@@ -1254,6 +1259,7 @@ export function initChat(api) {
   async function openItem(uuid, focus) {
     // change-4ada53af (FR-03, FR-05): uuid null opens the Project session; focus {send} sends a message
     const send = focus && typeof focus.send === 'string' ? focus.send : null;
+    if (typeof uuid === 'string' && SESSION_RE.test(uuid)) return openExisting(uuid, focus, send);  // change-250201d5 (FR-03)
     if (uuid === 'new') return openNew(send);  // change-9d647a8e (FR-08): api.openSession('new', focus)
     const body = uuid ? await post('/api/chat/sessions', { kind: 'item', uuid }) : { session: { id: 'project' } };
     if (show) show();
@@ -1265,6 +1271,19 @@ export function initChat(api) {
     }
     openSession(body.session.id, focus);
     return body.session;
+  }
+
+  /* change-250201d5 (FR-03): an existing session by its id; focus {send} sends text in it */
+  async function openExisting(id, focus, send) {
+    if (show) show();
+    await loadList();
+    if (send) {
+      openSession(id);
+      await sendText(id, send);
+      return { id };
+    }
+    openSession(id, focus);
+    return { id };
   }
 
   /* change-9d647a8e (FR-08): the New session path for api.openSession('new', {send}) */

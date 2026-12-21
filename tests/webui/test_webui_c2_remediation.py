@@ -341,3 +341,67 @@ def test_r3_r4_review_card_test_line(tmp_path):
     # a stage with evidence, and an invalid uuid: no line
     assert tests_lines("r-4") == [] and not any(t.startswith("Engine:") for t in cards["r-4"])
     assert tests_lines("r-5") == []
+
+
+# --- R5, R6 (FR-03): api.openSession with session ids ---
+
+def _open(tmp_path: Path, calls: list) -> list[dict]:
+    out = run_chat(tmp_path, {"mode": "open", "openSession": _app_open_session(), "calls": calls, "lines": {}})
+    return out["calls"]
+
+
+@needs_node
+def test_r5_open_session_by_id(tmp_path):
+    item, new, x = "item-1a2b3c4d", "new-5e6f7a8b", "x"
+    got = _open(tmp_path, [[item, None], [new, {"send": x}], ["project", None], ["new", None], ["1a2b3c4d", None]])
+    by = {c["id"]: c for c in got}
+    for c in got:
+        assert c.get("error") is None, c
+    # existing sessions: opened as they are, nothing created
+    assert by[item]["result"] == {"id": item} and by[item]["posts"] == [] and by[item]["loaded"][-1] == item
+    assert by[new]["result"] == {"id": new} and new in by[new]["loaded"]
+    assert by[new]["posts"] == [f"/api/chat/sessions/{new}/messages " + json.dumps({"content": x}, separators=(",", ":"))]
+    assert by["project"]["posts"] == [] and by["project"]["loaded"][-1] == "project"
+    # 'new': a new session; an 8-hex id: the work item's session
+    assert by["new"]["posts"] == ['/api/chat/sessions {"kind":"new"}'] and by["new"]["result"]["id"] == "new-0000abcd"
+    assert by["1a2b3c4d"]["posts"] == ['/api/chat/sessions {"kind":"item","uuid":"1a2b3c4d"}']
+    assert by["1a2b3c4d"]["result"]["id"] == "item-1a2b3c4d" and by["1a2b3c4d"]["loaded"][-1] == "item-1a2b3c4d"
+
+
+@needs_node
+def test_r6_invalid_session_ids_keep_existing_paths(tmp_path):
+    got = _open(tmp_path, [["item-XYZ", None], ["new-", None], ["../x", None]])
+    for c in got:
+        # not a session id: the work item path (POST kind item), as before this change
+        assert c["posts"] == ['/api/chat/sessions ' + json.dumps({"kind": "item", "uuid": c["id"]}, separators=(",", ":"))], c
+        assert c["id"] not in c["loaded"]
+
+
+def test_r6_session_pattern_matches_sessions_id_pattern():
+    from chat import sessions
+    m = re.search(r"const SESSION_RE = /(.*?)/;", CHAT_JS.read_text())
+    assert m and m.group(1) == r"^(project|item-[0-9a-f]{8}|new-[0-9a-f]{8})$"
+    assert sessions.ID_PATTERN.pattern == r"^(project|item-[0-9a-f]{8}|new-[0-9a-f]{8})\Z"
+
+
+# --- R7: initChat still returns exactly { openItem }; no innerHTML ---
+
+def _code(path: Path) -> str:
+    text = re.sub(r"/\*.*?\*/", "", path.read_text(), flags=re.S)
+    return re.sub(r"(?m)(^|[^:'\"`\\])//.*$", r"\1", text)
+
+
+@needs_node
+def test_r7_init_chat_returns_open_item_only(tmp_path):
+    out = run_chat(tmp_path, {"mode": "cards", "events": {}, "lines": {}})
+    assert out["keys"] == ["openItem"]
+    assert "return { openItem };" in _code(CHAT_JS)
+
+
+@pytest.mark.parametrize("path", [CHAT_JS, APP_JS])
+def test_r7_no_inner_html_inline_style_or_script(path):
+    code = _code(path)
+    for bad in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(", "new Function",
+                ".style.cssText", "setAttribute('style'", 'setAttribute("style"', "<script"):
+        assert bad not in code, (path.name, bad)
+    assert not re.search(r"\.style\.(?!setProperty\('--)[a-zA-Z]+\s*=", code), path.name

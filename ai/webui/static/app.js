@@ -26,6 +26,9 @@
   change-9d647a8e (FR-08): api.openSession(id, focus) opens the Project
   session ('project'), a new session ('new') or a work item's session (uuid)
   in the chat region; focus {send: text} sends text as the operator message.
+  change-250201d5 (FR-03; audit-9d647a8e O-01): api.openSession(id, focus)
+  also opens an existing session by its id ('item-<8 hex>', 'new-<8 hex>';
+  'project' as before): chat.openItem recognises the session id and opens it.
   No external library, no inline script or style (Content-Security-Policy).
   Copyright (c) 2026 William Watson. MIT License.
 */
@@ -256,6 +259,7 @@ async function select(id, params) {
     // change-b6ea5352; change-94f50b11 (FR-04): focus {review} or {proposal}
     openPlannerSession(uuid, focus) { return chat ? chat.openItem(uuid, focus) : Promise.reject(new Error('chat not ready')); },
     // change-9d647a8e (FR-08): id 'project', 'new' or a work item uuid; focus {send: text}
+    // change-250201d5 (FR-03): or a session id 'item-<8 hex>' / 'new-<8 hex>', passed on to chat.openItem
     openSession(id, focus) {
       if (!chat) return Promise.reject(new Error('chat not ready'));
       return chat.openItem(id === 'project' ? null : id, focus);  // 'new': chat.js's New session path
