@@ -11,8 +11,9 @@
   session on the review card); BLOCKED shows BLOCKED.md and 'Return to stage'
   with a picker of the stages before the loop stage, which opens the item's
   session and sends the revision request; a stopped run shows STOPPED.md.
-  The current or selected run: gate table (rows iterations, columns the gates
-  found), the log with All, Worker, Reviewer and Gates filters and Follow,
+  The current or selected run: gate table (rows iterations, columns the loop
+  stage's gates in manifest order, then other gates found in the log;
+  change-9d647a8e FR-09), the log with All, Worker, Reviewer and Gates filters and Follow,
   streamed by engine.log events while the run is live; 'Ask planner about
   this run' opens the item's session (the project session without an item)
   and sends the run's summary (a button only, FR-09-07). Run history table.
@@ -55,6 +56,14 @@ function button(label, className, onClick) {
   b.type = 'button';
   if (onClick) b.addEventListener('click', () => onClick(b));
   return b;
+}
+
+/* change-9d647a8e (FR-09): the gate table's columns: the loop stage's gates in manifest order
+   (GET /api/engine/ loop_gates), then any other gate name found in the log, in log order. */
+export function gateColumns(manifestGates, gates) {
+  const names = [...(Array.isArray(manifestGates) ? manifestGates : [])];
+  for (const g of gates) if (!names.includes(g.gate)) names.push(g.gate);
+  return names;
 }
 
 /* The filter class of each log line: worker, reviewer or null; gate lines are marked separately. */
@@ -302,7 +311,7 @@ export async function render(api) {
   /* --- run view --- */
   function gateTable(gates) {
     if (!gates.length) return el('div', 'muted small', 'No gate results.');
-    const names = [...new Set(gates.map(g => g.gate))];
+    const names = gateColumns(ui.status && ui.status.loop_gates, gates);  // change-9d647a8e (FR-09)
     const iterations = [...new Set(gates.map(g => g.iteration))];
     const table = el('table');
     const head = el('tr');

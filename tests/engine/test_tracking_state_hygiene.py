@@ -1,8 +1,8 @@
 """Tests for atomic state writes, the audit archive and the BLOCKED log order
 (change-d4f527e7, T1, T4, T5; audit-caab2052 L-10, L-14; audit-14e05e35
 follow-up 5 §6.0 notes 1 and 3). The stage tests of the change (T3, T7, T8)
-are in test_stages.py and the Overwatch tests (T2, T6) in
-tests/webui/test_overwatch.py."""
+are in test_stages.py; the monitor tests (T2, T6) were removed with the
+monitor (change-9d647a8e, FR-05)."""
 
 import asyncio
 import io

@@ -2,9 +2,9 @@
 Read-only engine status (design-7d400678 §7.1 v1.3, §13.0, §14.0; change-1577d969).
 
 Shared by engine-mcp and the web GUI. The engine status follows the engine's
-run record run.json with the rules Overwatch applies (change-b8a6c445,
-change-86c958dd); Overwatch keeps its own copy until its removal. The
-context-budget reading follows Overwatch's _read_budget. engine-mcp uses
+run record run.json with the rules of change-b8a6c445 and change-86c958dd;
+the Dashboard and Engine screens show the state the former monitor reported
+(change-9d647a8e, FR-05). engine-mcp uses
 present_state_files, shipped and blocked; its liveness probe with process
 handles stays in engine-mcp. Start, stop and reset follow in increment 3.
 
@@ -121,7 +121,7 @@ def blocked(state_dir: str | os.PathLike) -> bool:
 
 def pid_alive(pid: int) -> bool:
     """
-    True if a process with pid exists (Overwatch's _pid_alive semantics).
+    True if a process with pid exists (os.kill probe).
 
     os.kill(pid, 0) sends no signal; it only checks the process exists.
     PermissionError means the process exists under another user. A pid of
@@ -167,7 +167,7 @@ def _valid_record(state_dir: Path) -> tuple[bool, dict | None]:
 def engine_state(state_dir: str | os.PathLike,
                  pid_alive: Callable[[int], bool] = pid_alive) -> dict[str, Any]:
     """
-    The engine status of a state folder, with Overwatch's rules.
+    The engine status of a state folder (rules of change-86c958dd).
 
     Precedence, first match wins: valid record with ended null and a live pid
     → running; BLOCKED.md → blocked; .complete → ship; valid record otherwise
@@ -192,7 +192,7 @@ def engine_state(state_dir: str | os.PathLike,
     record_present, record = _valid_record(folder)
     live = record is not None and record.get("ended") is None and pid_alive(record["pid"])
 
-    # change-1577d969 (Overwatch change-86c958dd): a marker older than the
+    # change-1577d969 (change-86c958dd): a marker older than the
     # record's start belongs to an earlier run. started_ts None: no check.
     started_ts: int | None = None
     if record is not None and not live:
@@ -265,7 +265,7 @@ def _percent(pattern: str, text: str) -> float | None:
 
 def read_budget(state_dir: str | os.PathLike) -> dict[str, Any]:
     """
-    The context budget of context-budget.md, with Overwatch's rules.
+    The context budget of context-budget.md.
 
     No file → present false, status unknown. An unreadable file → unknown.
     No initial-load percentage (a static report) → ok without a percentage.

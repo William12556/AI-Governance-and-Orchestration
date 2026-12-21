@@ -21,6 +21,15 @@
   Enter); the stopped entry opens the Engine screen and the git entry
   (push rejected, rebase stopped) the Git screen; a stopped engine shows
   the chip 'stopped'.
+  change-9d647a8e (FR-06): parity with the prototype's vDashboard: the
+  Engine and Git cards have 'Open engine' and 'Open git' buttons, the Git
+  card names the branch, the budget card a bar, a Planner card names the
+  planner model (GET /api/chat/models; the Git card's branch from GET
+  /api/git/), Waiting for you is a table with one
+  action button per entry, and Pipeline lists 'stage n' buttons with '›'
+  and a note. Controls carry data-tip ids of the help catalogue (FR-02).
+  Left out, without data: Activity and 'Summarise the project'.
+  (FR-07): a review entry with tests shows that line under its text.
   Copyright (c) 2026 William Watson. MIT License.
 */
 
@@ -64,6 +73,35 @@ function engineCard(engine) {
   return card;
 }
 
+/* change-9d647a8e (FR-06): a card's 'Open <screen>' button, besides the card's own click */
+function openButton(api, card, label, screen, tip) {
+  const row = el('div', 'row dash-actions');
+  const b = el('button', 'b sm', label);
+  b.type = 'button';
+  b.dataset.tip = tip;
+  b.addEventListener('click', ev => { ev.stopPropagation(); api.open(screen); });
+  row.append(b);
+  card.append(row);
+  return card;
+}
+
+/* change-9d647a8e (FR-06): the planner model of /api/chat/models, or its notice */
+function plannerCard(models) {
+  const card = el('div', 'card');
+  card.dataset.tip = 'dashboard.planner-card';
+  card.append(el('div', 'lbl', 'Planner'));
+  if (!models) {
+    card.append(el('div', 'muted small', 'Planner model unknown'));
+  } else if (models.planner) {
+    const line = el('div', 'small');
+    line.append(el('code', '', models.planner));
+    card.append(line);
+  } else {
+    card.append(el('div', 'muted small', models.notice || 'No planner model configured'));
+  }
+  return card;
+}
+
 function budgetCard(budget) {
   const card = el('div', 'card');
   card.append(el('div', 'lbl', 'Engine context budget'));
@@ -72,14 +110,19 @@ function budgetCard(budget) {
   } else {
     const pct = budget.initial_pct;
     card.append(el('div', 'big', pct === null || pct === undefined ? budget.status : `${pct} %`));
-    if (pct !== null && pct !== undefined) card.append(el('div', 'muted small', budget.status));
+    if (pct !== null && pct !== undefined) {
+      const bar = el('progress', 'dash-bar');  // change-9d647a8e (FR-06): the budget bar
+      bar.max = 100;
+      bar.value = Math.max(0, Math.min(100, Number(pct)));
+      card.append(bar, el('div', 'muted small', budget.status));
+    }
   }
   return card;
 }
 
 function gitCard(git) {
   const card = el('div', 'card');
-  card.append(el('div', 'lbl', 'Git'));
+  card.append(el('div', 'lbl', git.branch ? `Git (${git.branch})` : 'Git'));  // change-9d647a8e (FR-06)
   if (!git.repository) {
     // change-9796bd57 (FR-03): a git failure other than a missing repository names its error
     card.append(git.error ? el('div', 'err', `Git unavailable: ${git.error}`) : el('div', 'muted', 'Not a git repository'));
@@ -114,40 +157,56 @@ function entryAction(api, entry, err) {
   return null;
 }
 
+/* change-9d647a8e (FR-06): the action button's label of an entry */
+const ACTION_LABEL = { review: 'Open review', proposal: 'Open proposal', approval: 'Open work item',
+  ready: 'Open work item', stopped: 'Open engine', blocked: 'Open engine', git: 'Open git',
+  uncommitted: 'Open git', unpushed: 'Open git' };
+
 function waitingList(api, waiting) {
   const card = el('div', 'card');
   if (!waiting.length) {
     card.append(el('div', 'muted', 'Nothing is waiting for you.'));
     return card;
   }
+  const table = el('table', 'dash-waiting');  // change-9d647a8e (FR-06): a table with one button per entry
+  const body = el('tbody');
   for (const entry of waiting) {
-    const line = el('div');
+    const tr = el('tr');
+    const text = el('td');
+    text.append(el('div', '', entry.text));
+    if (entry.tests) text.append(el('div', 'muted small', entry.tests));  // change-9d647a8e (FR-07)
+    const act = el('td', 'dash-act');
     const err = el('span', 'err small');
-    const action = entryAction(api, entry, err);
+    const action = entry.kind === 'blocked' ? () => api.open('engine') :
+      ((entry.kind === 'uncommitted' || entry.kind === 'unpushed') ? () => api.open('git') : entryAction(api, entry, err));
     if (action) {
-      const link = el('button', 'link', entry.text);
+      const link = el('button', 'b sm', ACTION_LABEL[entry.kind] || 'Open');
       link.type = 'button';
+      link.dataset.tip = 'dashboard.waiting';
       link.addEventListener('click', () => action(link));
-      line.append(link, err);
-    } else {
-      line.textContent = entry.text;
+      act.append(err, link);
     }
-    card.append(line);
+    tr.append(text, act);
+    body.append(tr);
   }
+  table.append(body);
+  card.append(table);
   return card;
 }
 
 function pipelineCard(api, pipeline) {
   const card = el('div', 'card');
   const row = el('div', 'row');
-  for (const entry of pipeline) {
-    const b = el('button', 'b pcount');
+  pipeline.forEach((entry, i) => {
+    if (i) row.append(el('span', 'muted', '›'));  // change-9d647a8e (FR-06)
+    const b = el('button', 'b sm pcount');
     b.type = 'button';
-    b.append(el('span', 'count', entry.count), el('span', 'muted small', entry.stage));
+    b.dataset.tip = entry.stage === 'complete' ? 'dashboard.pipeline' : `stage.${entry.stage}`;
+    b.append(document.createTextNode(`${entry.stage} `), el('strong', 'count', entry.count));
     b.addEventListener('click', () => api.open('items', { stage: entry.stage }));
     row.append(b);
-  }
-  card.append(row);
+  });
+  card.append(row, el('div', 'note', 'Counts of work items by current stage. Select a stage to open Work items filtered to it.'));
   return card;
 }
 
@@ -162,6 +221,8 @@ export async function render(api) {
   const root = api.element;
   let drawn = null;    // change-94f50b11 (FR-02): JSON text of the data last drawn
   let latest = null;   // the data fetched last
+  let models = null;   // change-9d647a8e (FR-06): GET /api/chat/models, read once per render
+  let branch = null;   // change-9d647a8e (FR-06): branch of GET /api/git/, read once per render
 
   async function refresh() {
     let data;
@@ -187,10 +248,13 @@ export async function render(api) {
     draw(latest);
   }
 
-  function draw(data) {
+  function draw(fetched) {
+    const data = { ...fetched, git: { ...fetched.git, branch } };  // change-9d647a8e (FR-06)
     const cards = el('div', 'grid');
-    cards.append(opens(api, engineCard(data.engine), 'engine'), budgetCard(data.budget),
-      opens(api, gitCard(data.git), 'git'));  // change-4ada53af (FR-08)
+    cards.append(openButton(api, opens(api, engineCard(data.engine), 'engine'), 'Open engine', 'engine', 'dashboard.open-engine'),
+      budgetCard(data.budget),
+      openButton(api, opens(api, gitCard(data.git), 'git'), 'Open git', 'git', 'dashboard.open-git'),
+      plannerCard(models));  // change-4ada53af (FR-08); change-9d647a8e (FR-06)
     const waitingHead = el('h2', '', 'Waiting for you ');
     waitingHead.append(el('span', 'muted small', data.waiting.length));
     root.replaceChildren(
@@ -202,5 +266,15 @@ export async function render(api) {
   }
 
   api.on('state', refresh);
+  try {
+    models = await api.get('/api/chat/models');  // change-9d647a8e (FR-06)
+  } catch (err) {
+    models = null;
+  }
+  try {
+    branch = (await api.get('/api/git/')).branch || null;
+  } catch (err) {
+    branch = null;
+  }
   await refresh();
 }

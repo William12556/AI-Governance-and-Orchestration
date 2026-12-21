@@ -69,6 +69,9 @@ class Manifest:
     paths: dict[str, dict[str, Any]]
     # change-b82c3087: template metadata; empty when the manifest has no documents:
     documents: dict[str, DocumentSpec] = field(default_factory=dict)
+    # change-9d647a8e (FR-01): help texts {stages, statuses, documents}; empty mappings without help:
+    help: dict[str, dict[str, str]] = field(
+        default_factory=lambda: {section: {} for section in HELP_SECTIONS})
 
     @property
     def model_dir(self) -> str:
@@ -255,6 +258,78 @@ def _load_documents(path: str, data: dict, folders: list[str]) -> dict[str, Docu
     return specs
 
 
+# --- help: (change-9d647a8e, FR-01; design-7d400678 §10.3) -----------------
+
+HELP_SECTIONS = ("stages", "statuses", "documents")
+
+
+def known_statuses(data: dict) -> list[str]:
+    """
+    The status names the manifest itself declares (change-9d647a8e, FR-01):
+    the stages' evidence complete_statuses, the documents' approval_status
+    values and, when present, task_register.statuses (design §10.2).
+    """
+    names: list[str] = []
+
+    def add(value: Any) -> None:
+        if isinstance(value, str) and value and value not in names:
+            names.append(value)
+
+    for st in data.get("stages") or []:
+        evidence = st.get("evidence") if isinstance(st, dict) else None
+        if isinstance(evidence, dict) and isinstance(evidence.get("complete_statuses"), list):
+            for s in evidence["complete_statuses"]:
+                add(s)
+    documents = data.get("documents")
+    if isinstance(documents, dict):
+        for spec in documents.values():
+            approval = spec.get("approval_status") if isinstance(spec, dict) else None
+            if isinstance(approval, dict):
+                add(approval.get("from"))
+                add(approval.get("to"))
+    register = data.get("task_register")
+    if isinstance(register, dict) and isinstance(register.get("statuses"), list):
+        for s in register["statuses"]:
+            add(s)
+    return names
+
+
+def _load_help(path: str, data: dict, stage_ids: list[str],
+               documents: dict[str, DocumentSpec]) -> dict[str, dict[str, str]]:
+    """
+    Validate help: (change-9d647a8e, FR-01). Optional; each section is a
+    mapping of a known key (a stage id, a declared status, a document kind)
+    to a non-empty string. An unknown section or key is an error naming it.
+    A manifest without a documents: block declares no document kinds and no
+    approval statuses: then unknown documents and statuses keys are dropped
+    instead (the texts apply to a model that declares them), so removing
+    documents: keeps the manifest loadable (change-b82c3087 FR-02).
+    """
+    out: dict[str, dict[str, str]] = {section: {} for section in HELP_SECTIONS}
+    if "help" not in data or data["help"] is None:
+        return out
+    raw = data["help"]
+    if not isinstance(raw, dict):
+        raise _err(path, "help", "must be a mapping of stages, statuses and documents")
+    known = {"stages": stage_ids, "statuses": known_statuses(data), "documents": list(documents)}
+    for section, texts in raw.items():
+        if section not in HELP_SECTIONS:
+            raise _err(path, f"help.{section}", f"unknown section; allowed: {', '.join(HELP_SECTIONS)}")
+        if texts is None:
+            continue
+        if not isinstance(texts, dict):
+            raise _err(path, f"help.{section}", "must be a mapping of names to texts")
+        for key, text in texts.items():
+            if str(key) not in known[section]:
+                if "documents" not in data and section in ("documents", "statuses"):
+                    continue
+                raise _err(path, f"help.{section}.{key}", f"unknown key '{key}'")
+            if not isinstance(text, str) or not text.strip():
+                raise _err(path, f"help.{section}.{key}", "must be a non-empty string")
+            out[section][str(key)] = text.strip()
+    return out
+
+
 def load_manifest(path: str) -> Manifest:
     """Load and validate a manifest file."""
     try:
@@ -372,7 +447,9 @@ def load_manifest(path: str) -> Manifest:
             raise _err(path, f"{where}.detect", "must name a stage on the path")
 
     documents = _load_documents(path, data, folders)  # change-b82c3087
+    help_texts = _load_help(path, data, ids, documents)  # change-9d647a8e (FR-01)
 
     return Manifest(path=path, name=str(model["name"]), version=str(model["version"]),
                     workspace_folders=folders, writable_paths=writable, run_types=run_types,
-                    gates=gates, stages=stages, paths=paths, documents=documents)
+                    gates=gates, stages=stages, paths=paths, documents=documents,
+                    help=help_texts)

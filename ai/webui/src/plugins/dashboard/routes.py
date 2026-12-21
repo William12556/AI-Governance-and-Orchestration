@@ -2,7 +2,8 @@
 Dashboard routes (design-7d400678 §5.2; change-1577d969).
 
 GET /api/dashboard/ returns the status service result (FR-08, read-only
-part). The service runs in a thread, so the poller and other requests are
+part). change-9d647a8e (FR-07): review entries of an acceptance stage carry
+tests, the item's latest test run (status.with_test_lines). The service runs in a thread, so the poller and other requests are
 not blocked.
 """
 
@@ -22,6 +23,8 @@ def register(app: web.Application, ctx) -> None:
     async def dashboard(request: web.Request) -> web.Response:
         try:
             result = await asyncio.to_thread(status.cached_dashboard, ctx.project_root, ctx.hub, ctx.manifest)
+            result = await asyncio.to_thread(status.with_test_lines, result, ctx.project_root,
+                                             await asyncio.to_thread(ctx.manifest))  # change-9d647a8e (FR-07)
         except ManifestError as e:
             return web.json_response({"error": str(e)}, status=500)
         return web.json_response(result)

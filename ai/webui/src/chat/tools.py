@@ -180,9 +180,14 @@ def _choice(values: list[str]) -> dict:
 
 
 def guide_files(project_root: str | Path, manifest: Any) -> dict[str, Path]:
-    """name -> path of the .md guides in ai/governance/<model>/doc/ and ai/engine/doc/."""
+    """
+    name -> path of the .md guides in ai/governance/<model>/doc/, ai/engine/doc/
+    and ai/webui/doc/, in that order; the first file of a name wins.
+    change-9d647a8e (FR-03): ai/webui/doc/ added (the web GUI guide, DEP-08).
+    """
     out: dict[str, Path] = {}
-    for folder in (Path(manifest.model_dir) / "doc", Path(project_root) / "ai" / "engine" / "doc"):
+    root = Path(project_root) / "ai"
+    for folder in (Path(manifest.model_dir) / "doc", root / "engine" / "doc", root / "webui" / "doc"):
         if not folder.is_dir():
             continue
         for entry in sorted(folder.iterdir()):
@@ -228,7 +233,11 @@ class ToolSet:
                  f"The governance template of one document kind. Kinds: {', '.join(self.kinds) or 'none'}.",
                  _schema({"kind": _choice(self.kinds)}, ["kind"])),
             tool("read_guide",
-                 f"One guide by exact file name. Available: {guides}.",
+                 # change-9d647a8e (FR-03, FR-17-05): help questions are answered from the guides
+                 f"One guide by exact file name. Available: {guides}. Answer help questions, the operator's questions "
+                 "about using the web GUI, the engine and the governance model from these guides "
+                 "(guide-webui.md for the GUI's screens, controls and sessions); name the guide and "
+                 "section you used.",
                  _schema({"name": _choice(list(self.guides))}, ["name"])),
             # change-4ada53af (FR-05)
             tool("propose_commit_message",

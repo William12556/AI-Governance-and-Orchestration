@@ -68,12 +68,12 @@ TARBALL="${TMPWORK}/${ASSET}"
 echo "==> Archiving ai/ as ${ASSET}..."
 
 # change-b82c3087: ai/chat/ (GUI profiles and sessions, design-7d400678 §9.1) is project-owned.
+# change-9d647a8e (FR-05): ai/dashboard-alerts.md is no longer a project file.
 tar -cz \
     --exclude='ai/state' \
     --exclude='ai/logs' \
     --exclude='ai/config.yaml' \
     --exclude='ai/workspace' \
-    --exclude='ai/dashboard-alerts.md' \
     --exclude='ai/chat' \
     --exclude='__pycache__' \
     --exclude='*.pyc' \

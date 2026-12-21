@@ -1221,6 +1221,7 @@ export function initChat(api) {
   async function openItem(uuid, focus) {
     // change-4ada53af (FR-03, FR-05): uuid null opens the Project session; focus {send} sends a message
     const send = focus && typeof focus.send === 'string' ? focus.send : null;
+    if (uuid === 'new') return openNew(send);  // change-9d647a8e (FR-08): api.openSession('new', focus)
     const body = uuid ? await post('/api/chat/sessions', { kind: 'item', uuid }) : { session: { id: 'project' } };
     if (show) show();
     await loadList();
@@ -1230,6 +1231,16 @@ export function initChat(api) {
       return body.session;
     }
     openSession(body.session.id, focus);
+    return body.session;
+  }
+
+  /* change-9d647a8e (FR-08): the New session path for api.openSession('new', {send}) */
+  async function openNew(send) {
+    const body = await post('/api/chat/sessions', { kind: 'new' });
+    if (show) show();
+    await loadList();
+    openSession(body.session.id);
+    if (send) await sendText(body.session.id, send);
     return body.session;
   }
 

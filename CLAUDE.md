@@ -6,7 +6,7 @@ Created: 2026 July 02
 
 **Name:** AI-Governance-and-Orchestration
 **Description:** Governance and orchestration framework for AI agents with frontier and open-weight models. Governance models are loadable packages; software engineering is the one currently provided.
-**Technology stack:** Python 3.11+; OpenAI Python SDK, MCP Python SDK, PyYAML, Rich (engine, engine-mcp); Anthropic Python SDK (optional, `anthropic` provider kind); PyYAML (overwatch)
+**Technology stack:** Python 3.11+; OpenAI Python SDK, MCP Python SDK, PyYAML, Rich (engine, engine-mcp); Anthropic Python SDK (optional, `anthropic` provider kind); aiohttp, PyYAML (web GUI)
 **Target platform:** macOS 14+ (Apple Silicon) required for the MLX/oMLX worker/reviewer profile; the framework tooling itself (`ai/webui/`, `ai/engine/`) is otherwise platform-agnostic Python.
 
 This repository is the framework itself, not a project consuming it. This file governs Claude Code sessions editing `ai/engine/`, `ai/webui/`, or other framework source, invoked via a `dev/` T03 prompt.
@@ -16,7 +16,7 @@ This repository is the framework itself, not a project consuming it. This file g
 | Action | Command |
 |---|---|
 | Install (engine) | `pip install -r ai/engine/requirements.txt` |
-| Install (overwatch) | `pip install -r ai/webui/requirements.txt` |
+| Install (web GUI) | `pip install -r ai/webui/requirements.txt` |
 | Install (tests) | `pip install pytest` |
 | Test | `python3 -m pytest tests/engine tests/webui -v` in the engine environment. Also verify changes against the T03 prompt's success criteria and direct source review. |
 | Governance checks | `python3 ai/engine/src/linter.py dev` and `python3 ai/engine/src/protocol_checker.py dev`; no code linter configured |
@@ -26,7 +26,7 @@ This repository is the framework itself, not a project consuming it. This file g
 
 - Python 3.11+, PEP 8
 - Type hints on new functions
-- Docstrings matching existing module convention (see `ai/webui/src/overwatch.py`, `ai/engine/src/orchestrator.py`)
+- Docstrings matching existing module convention (see `ai/webui/src/server.py`, `ai/engine/src/orchestrator.py`)
 
 ## 4.0 Repository Conventions
 
@@ -67,8 +67,9 @@ Source-code changes (`ai/engine/`, `ai/webui/`, `bin/`) require the standard T06
 | 0.6 | 2026-10-01 | Technology stack: optional Anthropic SDK (change-82dbf16a, audit-14e05e35 L-07) |
 | 0.7 | 2026-10-15 | Branches: cloud sessions work on their session branch; operator merges fast-forward only after planner review |
 | 0.8 | 2026-10-23 | §5.0: pointers to dev/README.md and dev/task.md |
-| 0.9 | 2026-10-23 | Component layout: ai/src/ → ai/webui/, ai/core/ added to layout; overwatch install, test and docstring paths updated (change-14cf601f) |
+| 0.9 | 2026-10-23 | Component layout: ai/src/ → ai/webui/, ai/core/ added to layout; monitor install, test and docstring paths updated (change-14cf601f) |
 | 0.10 | 2026-12-17 | §4.0: git workflow rules (fetch and pull before merging, merge commit when `main` has moved, no force-push, branch deletion with `-d`) after a rejected push caused by a nightly report commit (operator decision 2026-12-17) |
+| 0.11 | 2026-12-21 | Technology stack, install row and docstring reference: the former read-only monitor removed; web GUI named instead (change-9d647a8e, FR-05) |
 
 ---
 

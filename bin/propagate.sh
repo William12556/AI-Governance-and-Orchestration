@@ -174,6 +174,10 @@ fi
 # slash, so a symlink at a declared path is protected too. A symlink at
 # config.yaml, context.md or task.md with no regular file behind it is
 # refused, because seeding would follow it.
+# change-9d647a8e (FR-05): ai/dashboard-alerts.md is no longer declared. A
+# downstream copy is relocated like any other file absent from the source
+# (never deleted); a removed monitor module under ai/webui/src/ is recognised as
+# a 'retired framework file' from framework history (Labels below).
 
 EXCLUDES=(
     --exclude='/config.yaml'         # project-specific engine configuration; seeded when absent
@@ -182,7 +186,6 @@ EXCLUDES=(
     --exclude='/workspace'           # project governance documents
     --exclude='/state'               # engine runtime state
     --exclude='/logs'                # engine run-log archive (log_archive_dir)
-    --exclude='/dashboard-alerts.md' # overwatch write target
     --exclude='/approvals.yaml'      # operator approvals, committed by approve.py (change-ee5357ec)
     --exclude='/chat'                # GUI profiles and sessions (design-7d400678 §9.1) (change-b82c3087)
     --exclude='.DS_Store'
@@ -193,7 +196,7 @@ EXCLUDES=(
 
 is_declared() {
     case "$1" in
-        config.yaml|context.md|task.md|dashboard-alerts.md|approvals.yaml) return 0 ;;
+        config.yaml|context.md|task.md|approvals.yaml) return 0 ;;
         workspace|workspace/*|state|state/*|logs|logs/*) return 0 ;;
         chat|chat/*) return 0 ;;  # GUI profiles and sessions (change-b82c3087)
     esac

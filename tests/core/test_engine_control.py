@@ -1,7 +1,6 @@
 """Tests of ai/core/src/engine_control.py (change-1577d969).
 
-T1 (status values; the comparison with Overwatch is in
-tests/webui/test_webui_services.py), T2 (context budget), T3 (engine-mcp
+T1 (status values), T2 (context budget), T3 (engine-mcp
 engine_status output unchanged) and T15 (no import of other components) of
 prompt-1577d969. T3 imports engine-mcp's server.py: the prompt places this
 work item's tests in tests/core/ and tests/webui/ only.
@@ -47,7 +46,7 @@ def _alive(pid: int) -> bool:
     ({}, "idle"),
 ])
 def test_t1_engine_state_precedence(tmp_path, files, status):
-    """FR-01: Overwatch's precedence running, blocked, ship, ended, unknown, idle."""
+    """FR-01: precedence running, blocked, ship, ended, unknown, idle."""
     for name, text in files.items():
         (tmp_path / name).write_text(text)
     assert engine_control.engine_state(tmp_path, pid_alive=_alive)["status"] == status
@@ -103,7 +102,7 @@ def _budget(pct: float | None) -> str:
     (_budget(96), "abort", 96.0),
 ])
 def test_t2_read_budget(tmp_path, text, status, pct):
-    """FR-01: budget status and initial percentage as Overwatch's _read_budget gives them."""
+    """FR-01: budget status and initial percentage of context-budget.md."""
     if text is not None:
         (tmp_path / "context-budget.md").write_text(text)
     got = engine_control.read_budget(tmp_path)
@@ -190,7 +189,7 @@ def test_t3_helpers(tmp_path):
 # --- T15 ---
 
 def _component_modules() -> set[str]:
-    names = {"services", "plugins", "server", "events", "security", "overwatch", "orchestrator"}
+    names = {"services", "plugins", "server", "events", "security", "orchestrator"}
     for folder in ("ai/engine/src", "ai/engine/mcp", "ai/webui/src"):
         names |= {p.stem for p in (REPO / folder).glob("*.py")}
     return names

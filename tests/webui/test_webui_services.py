@@ -1,22 +1,20 @@
 """Tests of the web GUI services and the engine status rules (change-1577d969).
 
-T1 (comparison with Overwatch), T5 to T9 of prompt-1577d969. Fixture
+T1 (engine status cases), T5 to T9 of prompt-1577d969. Fixture
 projects are git repositories in tmp_path (fixture_project.py); no network.
 """
 
 from __future__ import annotations
 
 import datetime
-import importlib.util
 import json
 import os
-import sys
 import time
 from pathlib import Path
 
 import pytest
 
-from webui_support import REPO, WEBUI_SRC
+from webui_support import REPO
 
 import engine_control
 import events
@@ -29,16 +27,6 @@ from services import status as status_service
 MANIFEST = load_manifest(locate_manifest(str(REPO / "ai" / "governance")))
 
 
-def _overwatch():
-    if "overwatch" in sys.modules:
-        return sys.modules["overwatch"]
-    spec = importlib.util.spec_from_file_location("overwatch", WEBUI_SRC / "overwatch.py")
-    module = importlib.util.module_from_spec(spec)
-    sys.modules["overwatch"] = module
-    spec.loader.exec_module(module)
-    return module
-
-
 @pytest.fixture
 def project(tmp_path: Path) -> Path:
     return fx.build(tmp_path / "proj", MANIFEST)
@@ -48,7 +36,7 @@ def _by_uuid(result: dict) -> dict:
     return {i["uuid"]: i for i in result["items"]}
 
 
-# --- T1: engine_state equals Overwatch's _read_engine_state ---
+# --- T1: engine_state per state folder (comparison with the removed monitor dropped, change-9d647a8e FR-05) ---
 
 _STARTED = "2026-12-01T10:00:00"
 
@@ -94,19 +82,13 @@ T1_CASES = [("live", "running"), ("dead-pid", "ended"), ("blocked", "blocked"), 
 
 
 @pytest.mark.parametrize("case, expected", T1_CASES)
-def test_t1_engine_state_matches_overwatch(tmp_path, monkeypatch, case, expected):
-    """FR-01: the same state folder gives the same status in engine_control and Overwatch."""
-    overwatch = _overwatch()
-    paths = overwatch.resolve_paths(tmp_path)
-    _setup_state(paths.engine_state, case)
+def test_t1_engine_state_cases(tmp_path, case, expected):
+    """FR-01: the status engine_control gives for each state folder case."""
+    state = tmp_path / "ai" / "state"
+    _setup_state(state, case)
     alive = lambda pid: pid == 4242  # noqa: E731
-    monkeypatch.setattr(overwatch, "_pid_alive", alive)
-    mine = engine_control.engine_state(paths.engine_state, pid_alive=alive)
-    theirs = overwatch.Scanner(paths)._read_engine_state()
+    mine = engine_control.engine_state(state, pid_alive=alive)
     assert mine["status"] == expected
-    assert mine["status"] == theirs.status
-    for key in ("iteration", "task_ref", "task_file", "rc", "blocked_detail", "has_run_record"):
-        assert mine[key] == getattr(theirs, key), key
 
 
 # --- T5: work items ---

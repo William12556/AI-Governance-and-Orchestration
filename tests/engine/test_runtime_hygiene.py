@@ -363,7 +363,7 @@ def test_f68_t11_continuation_prompt_shows_y_n(orch, project, monkeypatch, capsy
 
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 CORE_SRC = os.path.join(REPO, "ai", "core", "src")
-_NOT_CORE = {"orchestrator", "approve", "gates", "linter", "protocol_checker", "overwatch", "server"}
+_NOT_CORE = {"orchestrator", "approve", "gates", "linter", "protocol_checker", "server"}
 
 
 def test_core_imports_no_engine_or_webui_module():

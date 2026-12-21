@@ -34,6 +34,12 @@ for a stopped rebase, else {kind: git, text: 'Push rejected: ...'} when the
 branch and its upstream have diverged (both ahead and behind after the last
 fetch), the state in which a push is rejected. They are computed on each
 call (git state is read with services/git.py), like the session entries.
+
+change-9d647a8e (FR-07): test_line() states the latest test run of a work
+item ('Tests: <passed> passed, <failed> failed (<date>)' or 'Tests: none
+recorded'); with_test_lines() adds it as tests to each review entry of an
+acceptance stage (approval, no evidence, no gates), for the Dashboard's
+review card. New functions only; dashboard() is unchanged.
 """
 
 from __future__ import annotations
@@ -239,3 +245,38 @@ def with_rc1_entries(result: dict[str, Any], entries: list[dict[str, Any]]) -> d
     waiting = list(result["waiting"])
     at = next((i for i, w in enumerate(waiting) if w["kind"] in ("uncommitted", "unpushed")), len(waiting))
     return {**result, "waiting": waiting[:at] + entries + waiting[at:]}
+
+
+# --- change-9d647a8e (FR-07): the test line of an acceptance review ---
+
+def test_line(project_root: str | Path, uuid: str) -> str:
+    """The latest test run of uuid (services/tests.py records, newest first) as one line."""
+    from services import tests as tests_service  # imported on use: the status module loads as before
+    found = tests_service.runs(project_root, uuid)
+    if not found:
+        return "Tests: none recorded"
+    run = found[0]
+    counts = run.get("counts") or {}
+    date = str(run.get("ended") or run.get("started") or "")[:10]
+    return f"Tests: {counts.get('passed') or 0} passed, {counts.get('failed') or 0} failed ({date})"
+
+
+def acceptance_stages(manifest) -> set[str]:
+    """Stage ids approved by the operator without a document or gates: the acceptance stage(s)."""
+    return {st.id for st in manifest.stages if st.approval and not st.evidence and not st.gates}
+
+
+def with_test_lines(result: dict[str, Any], project_root: str | Path, manifest) -> dict[str, Any]:
+    """
+    result with tests (test_line) on each review entry whose open review is of
+    an acceptance stage (change-9d647a8e, FR-07). Blocking.
+    """
+    accept = acceptance_stages(manifest)
+    wanted = [w for w in result["waiting"] if w.get("kind") == "review" and w.get("uuid")]
+    if not wanted or not accept or not (Path(project_root) / sessions.SESSIONS_REL).is_dir():
+        return result
+    stage_of = {r["id"]: r.get("stage") for r in reviews.open_all(sessions.SessionStore(project_root))}
+    waiting = [{**w, "tests": test_line(project_root, w["uuid"])}
+               if w in wanted and stage_of.get(w.get("review")) in accept else w
+               for w in result["waiting"]]
+    return {**result, "waiting": waiting}
