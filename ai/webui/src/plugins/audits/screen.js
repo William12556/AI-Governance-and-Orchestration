@@ -60,10 +60,10 @@ export async function render(api) {
   const st = { data: null, models: null, sel: null, target: 'project', model: '', reasons: {} };
 
   const startCard = el('div', 'card audits-start');
-  const reportsCard = el('div', 'card tscroll');
+  const reportsCard = el('div', 'card audits-reports');
   const detail = el('div', 'audits-detail');
   const noteLine = el('div', 'small muted');
-  const screen = el('div', 'fill audits-screen');
+  const screen = el('div', 'audits-screen');
   screen.append(el('h1', null, 'Audits'), startCard, el('h2', null, 'Reports'), reportsCard, detail, noteLine);
   root.replaceChildren(screen);
 

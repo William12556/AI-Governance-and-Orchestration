@@ -307,9 +307,9 @@ tr.tests-run{cursor:pointer}tr.tests-run:hover{background:var(--panel)}
 .tasks-screen .s-await{border-color:var(--warn);color:var(--warn)}
 /* audits */
 /* Audits screen (change-af917615 FR-08), after the prototype's vAudits; scoped to .audits-screen */
-.audits-screen{overflow:auto}
 .audits-screen .audits-start .row{flex-wrap:wrap;gap:8px}
-.audits-screen .tscroll{flex:0 1 auto;max-height:35%}
+.audits-screen .audits-reports{overflow-x:auto}
+.audits-screen .kv{display:grid;grid-template-columns:180px minmax(0,1fr);gap:6px 12px;align-items:center}
 .audits-screen .audits-head{margin-top:18px}
 .audits-screen .audits-head h2{margin:0}
 .audits-screen .audits-findings{margin-top:10px}
