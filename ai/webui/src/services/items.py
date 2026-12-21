@@ -22,6 +22,10 @@ first stage that needs approval before any other missing entry, and
 'complete the <stage> document' when the stage's document exists. (FR-05):
 each work item carries engine {status, rc} when the current run names it.
 
+change-9d647a8e (FR-07): item_activity lists the engine runs, audit reports
+and test runs of one work item, for the details panel; read-only, new
+functions only.
+
 change-c797fb0f (FR-04): run_git takes an optional environment addition
 (env), merged over os.environ; without it the command runs as before.
 """
@@ -318,3 +322,42 @@ def find(result: dict[str, Any], uuid: str) -> dict[str, Any] | None:
 def cached_items(project_root: str | Path, hub, manifest_fn) -> dict[str, Any]:
     """items() cached until the hub's next state event for workspace, engine or config (FR-05)."""
     return _cache.get(project_root, hub, lambda: items(project_root, manifest_fn()))
+
+
+# --- change-9d647a8e (FR-07): engine runs, audit reports and test runs of a work item ---
+
+AUDIT_REL = "ai/workspace/audit"
+
+
+def _audits(project_root: str | Path, uuid: str) -> list[dict[str, Any]]:
+    """Audit reports under ai/workspace/audit/ (status open) and its closed/ (status closed) naming uuid."""
+    out: list[dict[str, Any]] = []
+    for sub, status in (("", "open"), ("closed", "closed")):
+        folder = Path(project_root) / AUDIT_REL / sub if sub else Path(project_root) / AUDIT_REL
+        if not folder.is_dir():
+            continue
+        for f in sorted(folder.iterdir()):
+            if f.is_file() and f.suffix == ".md" and uuid in f.name:
+                rel = f"{AUDIT_REL}/{sub}/{f.name}" if sub else f"{AUDIT_REL}/{f.name}"
+                out.append({"path": rel, "status": status})
+    return out
+
+
+def item_activity(project_root: str | Path, uuid: str) -> dict[str, Any]:
+    """
+    {runs, audits, tests} of the work item uuid (change-9d647a8e, FR-07):
+    runs: the engine runs whose task names uuid (engine_control.runs), as
+    {id, date, result}; audits: the audit reports whose file name carries
+    uuid, as {path, status}; tests: its test run records (services.tests.runs),
+    as {id, date, passed, failed}. Newest first, as the sources list them.
+    Read-only.
+    """
+    from services import tests as tests_service  # imported on use: the items module loads as before
+    runs = [{"id": r.get("id"), "date": r.get("started"), "result": r.get("outcome")}
+            for r in engine_control.runs(project_root) if uuid in str(r.get("task") or "")]
+    tests = []
+    for t in tests_service.runs(project_root, uuid):
+        counts = t.get("counts") or {}
+        tests.append({"id": t.get("id"), "date": t.get("ended") or t.get("started"),
+                      "passed": counts.get("passed"), "failed": counts.get("failed")})
+    return {"runs": runs, "audits": _audits(project_root, uuid), "tests": tests}

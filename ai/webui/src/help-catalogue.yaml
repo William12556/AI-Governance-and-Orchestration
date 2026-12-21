@@ -57,6 +57,8 @@ controls:
   dashboard.planner-card: "The planner model the chat uses and its provider."
   dashboard.waiting: "A decision only you can make. Select it to open the place where you make it."
   dashboard.pipeline: "Work items by current stage. Select a count to open Work items filtered to that stage."
+  dashboard.open-engine: "Opens the Engine screen."
+  dashboard.open-git: "Opens the Git screen."
   # work items
   items.search: "Filters the list by UUID or title."
   items.itemFilter: "Shows only the work items whose current stage is this one."
@@ -66,7 +68,8 @@ controls:
   items.planner-session: "Opens this work item's planner session in the chat region."
   items.review-and-approve: "Opens a review card for this stage in the item's planner session. Only you can approve; Approve runs approve.py."
   items.doc-link: "Opens the document in the Documents screen."
-  items.run-link: "Opens the Engine screen at this run."
+  items.run-link: "Opens the Engine screen; its run history lists this run."
+  items.new-item: "Opens a new planner session for a new work item in the chat region."
   items.audit-link: "Opens the audit report in the Documents screen."
   items.test-link: "Opens the Tests screen at this work item's test runs."
   # documents

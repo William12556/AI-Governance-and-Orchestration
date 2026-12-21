@@ -5,6 +5,13 @@ GET /api/items/        {items, warnings} from the work items service, and
                        stages: the manifest's stage ids in order, for the
                        screen's stage filter and sort (FR-08)
 GET /api/items/{uuid}  one work item, or 404 {error}
+GET /api/items/activity?uuid=  engine runs, audit reports and test runs of
+                       a work item (change-9d647a8e, FR-07); 400 {error}
+                       for a uuid that is not 8 hex digits
+GET /api/items/stages  {stages: [{id, owner, gates, on_blocked, evidence}]}
+                       of the manifest, for the details' stage table
+                       (change-9d647a8e, FR-06; a separate route, so the
+                       list response is unchanged)
 
 The service runs in a thread, so the poller and other requests are not
 blocked.
@@ -13,6 +20,8 @@ blocked.
 from __future__ import annotations
 
 import asyncio
+
+import re
 
 from aiohttp import web
 
@@ -46,5 +55,24 @@ def register(app: web.Application, ctx) -> None:
             return web.json_response({"error": f"work item {uuid}: not found"}, status=404)
         return web.json_response(found)
 
+    async def activity(request: web.Request) -> web.Response:
+        """change-9d647a8e (FR-07): items_service.item_activity of ?uuid=."""
+        uuid = request.query.get("uuid", "")
+        if not re.fullmatch(r"[0-9a-f]{8}", uuid):
+            return web.json_response({"error": "uuid: must be 8 hex digits"}, status=400)
+        return web.json_response(await asyncio.to_thread(items_service.item_activity, ctx.project_root, uuid))
+
+    async def stage_info(request: web.Request) -> web.Response:
+        """change-9d647a8e (FR-06): owner, gates and evidence of each manifest stage."""
+        try:
+            manifest = await asyncio.to_thread(ctx.manifest)
+        except ManifestError as e:
+            return web.json_response({"error": str(e)}, status=500)
+        return web.json_response({"stages": [{"id": s.id, "owner": s.owner, "gates": list(s.gates),
+                                              "on_blocked": s.on_blocked, "evidence": bool(s.evidence)}
+                                             for s in manifest.stages]})
+
     app.router.add_get("/", list_items)
+    app.router.add_get("/activity", activity)  # before /{uuid}, which would match it
+    app.router.add_get("/stages", stage_info)
     app.router.add_get("/{uuid}", one_item)

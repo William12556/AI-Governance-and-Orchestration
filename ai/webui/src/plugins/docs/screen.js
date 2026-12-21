@@ -59,6 +59,10 @@
   change-c797fb0f (FR-02): the error element and the result notes of a
   proposal's actions are in head, below the action and reason rows (or the
   running notice); body holds the editor only.
+  change-9d647a8e (FR-06): parity with the prototype's vDocuments: status
+  and closed state as chips (a status chip carries the tip status.<status>,
+  FR-02) and the note under the list. The prototype's single State column
+  is not followed: kind, title and path stay, as the list holds every kind.
   Copyright (c) 2026 William Watson. MIT License.
 */
 
@@ -251,9 +255,11 @@ export async function render(api) {
   tableCard.append(table);
 
   const details = el('div', 'details');
+  // change-9d647a8e (FR-06): the prototype's note under the list
+  const listNote = el('div', 'note', 'Documents are written with the planner. Proposals from the chat open here for review.');
 
   const page = el('div', 'fill');
-  page.append(head, tableCard, details);
+  page.append(head, tableCard, listNote, details);
   root.replaceChildren(page);
   splitPane(page, tableCard, details, 'docs');  // change-7517d2b2
 
@@ -321,8 +327,14 @@ export async function render(api) {
       cell('—', 'small muted'),  // change-9796bd57 (FR-06): no summary as a path
     ], 'prow'));
     for (const d of visible()) {
-      const status = [d.status, d.closed ? 'closed' : null].filter(s => s !== null && s !== undefined);
-      const statusCell = cell(status.length ? status.join(' · ') : '—', 'small');
+      // change-9d647a8e (FR-06): the status and closed state as chips; a status chip has its tip (FR-02)
+      const statusCell = cell(d.status || d.closed ? '' : '—', 'small');
+      if (d.status) {
+        const c = el('span', 'chip', d.status);
+        c.dataset.tip = `status.${d.status}`;
+        statusCell.append(c);
+      }
+      if (d.closed) statusCell.append(document.createTextNode(' '), el('span', 'chip s-done', 'closed'));
       if (!d.closed && revisionsOf(d.path).length) {
         statusCell.append(document.createTextNode(' '), el('span', 'chip s-current', 'revision proposed'));
       }

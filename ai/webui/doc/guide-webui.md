@@ -104,7 +104,7 @@ A work item is one unit of governed work, identified by an 8-hex UUID that every
   - The stage table lists each stage of the item's path with its owner, its evidence document or gates, its state and its actions: **Open** a document, **Write with planner** (opens the item's session) for a missing document, **Review and approve** when a stage waits for your approval, **Start run** or **Open engine** for the loop stage.
   - **Documents:** every document of the item with its status; a path opens it in Documents.
   - **Anomalies:** inconsistencies the stage report found.
-  - **Engine runs:** the item's runs with date and result; a run opens the Engine screen at that run.
+  - **Engine runs:** the item's runs with date and result; a run opens the Engine screen, whose run history lists it.
   - **Audit reports:** reports in `ai/workspace/audit/` and `closed/` whose file name carries the UUID; a report opens in Documents (in the Audits screen once it exists).
   - **Test runs:** the item's test runs with date and counts; a run opens the Tests screen.
 
