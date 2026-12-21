@@ -40,6 +40,11 @@ item ('Tests: <passed> passed, <failed> failed (<date>)' or 'Tests: none
 recorded'); with_test_lines() adds it as tests to each review entry of an
 acceptance stage (approval, no evidence, no gates), for the Dashboard's
 review card. New functions only; dashboard() is unchanged.
+
+change-af917615 (FR-03): without_paused() leaves the ready entries of
+paused work items (services/tasks.py paused_map) out of Waiting for you; it
+wraps the existing list in dashboard() and cached_dashboard(), whose
+entries are otherwise unchanged. The register is read on each call.
 """
 
 from __future__ import annotations
@@ -55,6 +60,7 @@ from chat import proposals, reviews, sessions
 from services import Cache
 from services import git as git_service  # change-4ada53af (FR-08)
 from services import items as items_service
+from services import tasks as tasks_service  # change-af917615 (FR-03)
 
 BUDGET_NOTICE_PCT = 80
 GIT_C_LOCALE = {"LC_ALL": "C", "LANGUAGE": "C"}  # change-c797fb0f (FR-04)
@@ -140,9 +146,10 @@ def dashboard(project_root: str | Path, manifest, work: dict[str, Any] | None = 
     review and proposal entries of the chat sessions are included.
     """
     work = items_service.items(project_root, manifest) if work is None else work
-    return with_rc1_entries(with_session_entries(_dashboard(project_root, manifest, work, now),
-                                                 session_entries(project_root, manifest, work)),
-                            rc1_entries(project_root))  # change-4ada53af (FR-08)
+    return without_paused(with_rc1_entries(with_session_entries(_dashboard(project_root, manifest, work, now),
+                                                                session_entries(project_root, manifest, work)),
+                                           rc1_entries(project_root)),  # change-4ada53af (FR-08)
+                          tasks_service.paused_map(project_root, manifest))  # change-af917615 (FR-03)
 
 
 def _dashboard(project_root: str | Path, manifest, work: dict[str, Any],
@@ -205,8 +212,9 @@ def cached_dashboard(project_root: str | Path, hub, manifest_fn) -> dict[str, An
     manifest = manifest_fn()
     work = items_service.cached_items(project_root, hub, lambda: manifest)
     base = _cache.get(project_root, hub, lambda: _dashboard(project_root, manifest, work))
-    return with_rc1_entries(with_session_entries(base, session_entries(project_root, manifest, work)),
-                            rc1_entries(project_root))  # change-4ada53af (FR-08)
+    return without_paused(with_rc1_entries(with_session_entries(base, session_entries(project_root, manifest, work)),
+                                           rc1_entries(project_root)),  # change-4ada53af (FR-08)
+                          tasks_service.paused_map(project_root, manifest))  # change-af917615 (FR-03)
 
 
 # --- change-4ada53af (FR-08): stopped engine run, push rejected, rebase stopped ---
@@ -279,4 +287,16 @@ def with_test_lines(result: dict[str, Any], project_root: str | Path, manifest) 
     waiting = [{**w, "tests": test_line(project_root, w["uuid"])}
                if w in wanted and stage_of.get(w.get("review")) in accept else w
                for w in result["waiting"]]
+    return {**result, "waiting": waiting}
+
+
+# --- change-af917615 (FR-03): paused work items ---
+
+def without_paused(result: dict[str, Any], paused: dict[str, str]) -> dict[str, Any]:
+    """result without the ready entries of the paused work items (uuid -> status); others unchanged."""
+    if not paused:
+        return result
+    waiting = [w for w in result["waiting"] if not (w["kind"] == "ready" and w.get("uuid") in paused)]
+    if len(waiting) == len(result["waiting"]):
+        return result
     return {**result, "waiting": waiting}

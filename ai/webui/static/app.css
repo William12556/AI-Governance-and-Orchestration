@@ -318,3 +318,27 @@ tr.tests-run{cursor:pointer}tr.tests-run:hover{background:var(--panel)}
 /* tips */
 /* change-9d647a8e (FR-02, FR-17-04): the help button (?) in each screen's h1 */
 h1 .helpq{margin-left:10px;border-radius:50%;width:22px;height:22px;padding:0;font-weight:700;vertical-align:middle;line-height:1}
+/* tasks */
+/* Task register screen (change-af917615 FR-05): the table fills the screen and scrolls, the add card
+   stays below it, after the prototype's vTasks; scoped to .tasks-screen */
+.tasks-screen .grow{flex:1 1 auto;min-height:0}
+.tasks-screen .tasks-add{margin-top:10px}
+.tasks-screen .tasks-new{flex:1;min-width:0}
+.tasks-screen .tasks-acthead{text-align:right}
+.tasks-screen .tasks-actions{text-align:right}
+.tasks-screen .tasks-buttons{justify-content:flex-end;flex-wrap:wrap;gap:4px}
+.tasks-screen .tasks-reason{justify-content:flex-end;gap:4px}
+.tasks-screen .tasks-reason input{min-width:160px}
+.tasks-screen .s-await{border-color:var(--warn);color:var(--warn)}
+/* audits */
+/* Audits screen (change-af917615 FR-08), after the prototype's vAudits; scoped to .audits-screen */
+.audits-screen .audits-start .row{flex-wrap:wrap;gap:8px}
+.audits-screen .audits-reports{overflow-x:auto}
+.audits-screen .kv{display:grid;grid-template-columns:180px minmax(0,1fr);gap:6px 12px;align-items:center}
+.audits-screen .audits-head{margin-top:18px}
+.audits-screen .audits-head h2{margin:0}
+.audits-screen .audits-findings{margin-top:10px}
+.audits-screen .audits-none{margin-top:4px;gap:4px}
+.audits-screen .audits-none input{flex:1;min-width:140px}
+.audits-screen .audits-disp .row{flex-wrap:wrap;gap:4px}
+.audits-screen .s-await{border-color:var(--warn);color:var(--warn)}

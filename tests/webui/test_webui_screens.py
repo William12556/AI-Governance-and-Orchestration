@@ -55,8 +55,10 @@ def test_t10_routes(server, fixture_root):
     screens = [(s["id"], s["label"], s["order"]) for s in got["/api/shell"][2]["screens"]]
     assert screens == [("dashboard", "Dashboard", 10), ("items", "Work items", 20),
                        ("docs", "Documents", 30),  # docs: change-b82c3087 (amendment 2)
+                       ("tasks", "Task register", 40),  # change-af917615 FR-05
                        ("engine", "Engine", 50),  # change-4ada53af (operator decision 2026-12-19)
                        ("tests", "Tests", 60),  # change-c33c9452 (operator decision 2026-12-19)
+                       ("audits", "Audits", 70),  # change-af917615 FR-08
                        ("logs", "Logs", 80),  # change-c33c9452 (operator decision 2026-12-19)
                        ("git", "Git", 90),  # change-4ada53af (operator decision 2026-12-19)
                        ("help", "Help", 110)]  # change-9d647a8e (FR-03)

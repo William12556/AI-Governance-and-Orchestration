@@ -23,7 +23,15 @@ through the ToolSet's assess callable; it never approves (CON-08) and
 writes no project file. change-4ada53af (FR-05): propose_commit_message
 validates a commit proposal {paths, message} (proposals.validate_commit)
 and records it through the same record callable; it runs no git command
-and writes nothing (CON-09). The operator's accept commits. A reply uses at most
+and writes nothing (CON-09). The operator's accept commits. change-af917615
+(FR-04): propose_task_entry validates a task register row proposal
+(proposals.validate_task) and records it through the record callable; the
+operator's accept appends the row; propose_dispositions (FR-06) validates
+the dispositions of an audit report's findings
+(proposals.validate_dispositions); the operator's accept applies them
+together; propose_audit_index (FR-07) validates an audit index
+(proposals.validate_audit_index); the operator's accept writes it with the
+audit task file and starts the audit run. A reply uses at most
 MAX_ROUNDS tool rounds (runner.py). When mcp_servers is absent or fails to
 connect, only the GUI tools are offered and the failure is reported once.
 """
@@ -47,8 +55,9 @@ DEFAULT_MCP_TIMEOUT = 120.0
 PLACEHOLDER = "{PROJECT_ROOT}"
 # change-22173e83; change-6e97d1c0: assess_approval directly before propose_document, which stays last
 # change-4ada53af (FR-05): propose_commit_message before assess_approval
-GUI_TOOL_NAMES = ("work_status", "read_template", "read_guide", "propose_commit_message", "assess_approval",
-                  "propose_document")
+# change-af917615 (FR-04, FR-06, FR-07): the register and audit proposal tools after propose_commit_message
+GUI_TOOL_NAMES = ("work_status", "read_template", "read_guide", "propose_commit_message", "propose_task_entry",
+                  "propose_dispositions", "propose_audit_index", "assess_approval", "propose_document")
 
 
 def truncate(text: str, limit: int = MAX_RESULT_CHARS) -> str:
@@ -261,6 +270,55 @@ class ToolSet:
                                     "description": "the changed files to commit"},
                           "message": {"type": "string", "description": "the commit message"}},
                          ["paths", "message"])),
+            # change-af917615 (FR-04)
+            tool("propose_task_entry",
+                 "Record a task register entry (a row of ai/task.md) for the operator, who accepts or "
+                 "rejects it in the chat. This tool writes nothing; an accepted proposal appends the row. "
+                 "item: the row's text, one line without '|'; status: one of the governance model's "
+                 f"statuses ({self._statuses()}), default the initial status; references: optional "
+                 "references, one line; audit_ref: '<report path> <finding id>' when the entry disposes "
+                 "of an audit finding (the disposition is recorded on accept). An invalid proposal "
+                 "returns an error listing every problem.",
+                 _schema({"item": {"type": "string", "description": "the row's text"},
+                          "status": {"type": "string", "description": "a register status"},
+                          "references": {"type": "string", "description": "optional references"},
+                          "audit_ref": {"type": "string", "description": "'<report> <finding>' or omitted"},
+                          "summary": {"type": "string", "description": "one line: why"}},
+                         ["item"])),
+            # change-af917615 (FR-06)
+            tool("propose_dispositions",
+                 "Record dispositions of audit findings for the operator, who accepts or rejects them in "
+                 "the chat. This tool writes nothing; an accepted proposal applies every item in order. "
+                 "report: the report path (ai/workspace/audit/...); items: one per finding, each "
+                 "{finding: the finding id such as F-1, action: issue | task | none, reason: required "
+                 "for none, item: the task register text, required for task}. issue opens a planner "
+                 "session to raise the issue; task appends a task register row; none records the "
+                 "reason. An invalid proposal returns an error listing every problem.",
+                 _schema({"report": {"type": "string", "description": "the report path"},
+                          "items": {"type": "array", "description": "one disposition per finding",
+                                    "items": {"type": "object", "properties": {
+                                        "finding": {"type": "string"},
+                                        "action": _choice(["issue", "task", "none"]),
+                                        "reason": {"type": "string"},
+                                        "item": {"type": "string"}},
+                                        "required": ["finding", "action"]}},
+                          "summary": {"type": "string", "description": "one line: why"}},
+                         ["report", "items"])),
+            # change-af917615 (FR-07)
+            tool("propose_audit_index",
+                 "Record an audit index for an ad-hoc audit for the operator, who accepts or rejects it in "
+                 "the chat. This tool writes nothing and starts nothing; an accepted proposal writes the "
+                 "index and starts the audit run. target: 'project' or the work item UUID named in the "
+                 "operator's request; items: in audit order, one per significant file, class or function, "
+                 "each 'path' or 'path::name' with path project-relative, below the readable paths or "
+                 "among the target's deliverables (1 to 200 items); model: the auditor model when the "
+                 "request names one. An invalid proposal returns an error listing every problem.",
+                 _schema({"target": {"type": "string", "description": "'project' or a work item UUID"},
+                          "items": {"type": "array", "items": {"type": "string"},
+                                    "description": "'path' or 'path::name', in audit order"},
+                          "model": {"type": "string", "description": "the auditor model, optional"},
+                          "summary": {"type": "string", "description": "one line: why"}},
+                         ["target", "items"])),
             # change-6e97d1c0 (FR-03)
             tool("assess_approval",
                  "Record your assessment of an open review for the operator, who decides on the "
@@ -317,6 +375,15 @@ class ToolSet:
                 text = await asyncio.to_thread(self._propose_commit, arguments)
             elif name == "assess_approval":  # change-6e97d1c0 (FR-03)
                 text = await asyncio.to_thread(self._assess, arguments)
+            elif name == "propose_task_entry":  # change-af917615 (FR-04)
+                text = await asyncio.to_thread(lambda: self._propose_kind(name, proposals.validate_task(
+                    self.project_root, self.manifest, arguments)))
+            elif name == "propose_audit_index":  # change-af917615 (FR-07)
+                text = await asyncio.to_thread(lambda: self._propose_kind(name, proposals.validate_audit_index(
+                    self.project_root, self.manifest, arguments)))
+            elif name == "propose_dispositions":  # change-af917615 (FR-06)
+                text = await asyncio.to_thread(lambda: self._propose_kind(name, proposals.validate_dispositions(
+                    self.project_root, arguments)))
             else:
                 text = await self.mcp.call_tool(name, arguments)
         except Exception as e:  # noqa: BLE001 - a tool error goes back to the model
@@ -373,6 +440,24 @@ class ToolSet:
             return "Error: " + "; ".join(problems)
         if self.record is None:
             return "Error: propose_commit_message: a proposal is recorded only in a chat reply"
+        pid = self.record(proposal)
+        return f"Proposal {pid} recorded for the operator's decision."
+
+    def _statuses(self) -> str:
+        rules = getattr(self.manifest, "task_register", None)
+        return ", ".join(rules.statuses) if rules is not None else "none: the register is read-only"
+
+    def _propose_kind(self, name: str, validated: tuple[dict | None, list[str]]) -> str:
+        """
+        change-af917615 (FR-04, FR-06, FR-07): record a validated task,
+        dispositions or audit-index proposal; the same result texts as
+        _propose. No project file is written.
+        """
+        proposal, problems = validated
+        if problems:
+            return "Error: " + "; ".join(problems)
+        if self.record is None:
+            return f"Error: {name}: a proposal is recorded only in a chat reply"
         pid = self.record(proposal)
         return f"Proposal {pid} recorded for the operator's decision."
 

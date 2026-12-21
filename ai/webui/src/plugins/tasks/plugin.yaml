@@ -1,0 +1,6 @@
+# Task register (design-7d400678 §7.6, §7.13; requirements FR-10; change-af917615 FR-05)
+id: tasks
+label: Task register
+order: 40
+screen: screen.js
+routes: routes.py

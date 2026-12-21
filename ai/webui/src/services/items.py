@@ -28,6 +28,15 @@ functions only.
 
 change-c797fb0f (FR-04): run_git takes an optional environment addition
 (env), merged over os.environ; without it the command runs as before.
+
+change-af917615 (FR-03): an open work item whose task register row is
+paused (services/tasks.py paused_map: a linked row with a manifest paused
+status) has the next action {who: '', what: 'Paused (<status>)'}, unless
+its next action is an approval by the operator (its documents can still be
+written and approved, FR-10-05). Other next actions are unchanged. The
+register is read on each call of items() and cached_items(), because the
+hub's generation does not count changes of ai/task.md; the cached result is
+never changed in place.
 """
 
 from __future__ import annotations
@@ -297,6 +306,11 @@ def _build(project_root: str | Path, manifest, item, commits: dict[str, int], di
 
 def items(project_root: str | Path, manifest) -> dict[str, Any]:
     """{items: one dict per work item of stages.scan, sorted by UUID; warnings: the report's warnings}."""
+    return with_paused(_items(project_root, manifest), project_root, manifest)  # change-af917615 (FR-03)
+
+
+def _items(project_root: str | Path, manifest) -> dict[str, Any]:
+    """items() without the paused next actions (the cached part)."""
     report = stages.scan(str(project_root), manifest)
     prefix = _git_prefix(project_root)
     in_git = prefix is not None
@@ -304,9 +318,28 @@ def items(project_root: str | Path, manifest) -> dict[str, Any]:
     dirty = dirty_paths(project_root, prefix) if in_git else set()
     now = time.time()
     engine = engine_control.engine_state(paths.state_dir(project_root))  # change-6e97d1c0 amendment 1
-    return {"items": [_build(project_root, manifest, report.work_items[u], commits, dirty, in_git, now, engine)
-                      for u in sorted(report.work_items)],
-            "warnings": list(report.warnings)}
+    built = [_build(project_root, manifest, report.work_items[u], commits, dirty, in_git, now, engine)
+             for u in sorted(report.work_items)]
+    return {"items": built, "warnings": list(report.warnings)}
+
+
+def with_paused(result: dict[str, Any], project_root: str | Path, manifest) -> dict[str, Any]:
+    """
+    change-af917615 (FR-03): result with the next action 'Paused (<status>)'
+    for open items with a paused task register row, except an approval by
+    the operator. result is not changed; a changed item is a new dict.
+    """
+    from services import tasks as tasks_service  # local: tasks.py reads items() for its automatic facts
+    paused = tasks_service.paused_map(project_root, manifest)
+    if not paused:
+        return result
+    out = []
+    for it in result["items"]:
+        status = paused.get(it["uuid"])
+        if status is not None and not it["closed"] and it["next_action"]["who"] != "You":
+            it = {**it, "next_action": {"who": "", "what": f"Paused ({status})"}}
+        out.append(it)
+    return {**result, "items": out}
 
 
 def item(project_root: str | Path, manifest, uuid: str) -> dict[str, Any] | None:
@@ -320,8 +353,14 @@ def find(result: dict[str, Any], uuid: str) -> dict[str, Any] | None:
 
 
 def cached_items(project_root: str | Path, hub, manifest_fn) -> dict[str, Any]:
-    """items() cached until the hub's next state event for workspace, engine or config (FR-05)."""
-    return _cache.get(project_root, hub, lambda: items(project_root, manifest_fn()))
+    """
+    items() cached until the hub's next state event for workspace, engine or
+    config (FR-05); change-af917615 (FR-03): the paused next actions are
+    applied to the cached result on each call.
+    """
+    manifest = manifest_fn()
+    return with_paused(_cache.get(project_root, hub, lambda: _items(project_root, manifest)),
+                       project_root, manifest)
 
 
 # --- change-9d647a8e (FR-07): engine runs, audit reports and test runs of a work item ---

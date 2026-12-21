@@ -22,7 +22,10 @@ Under /api/engine/, behind the security middleware:
     POST /reset         orchestrator.py --mode reset; 409 while running
 
 Readiness is the rule of the dashboard's 'ready' entries (services/status.py):
-an open item whose next action is the engine running the loop. Commands are
+an open item whose next action is the engine running the loop.
+change-af917615 (FR-03): a paused work item (services/tasks.py paused) is not
+ready; POST /start refuses it with 409 'paused: <status>' before any other
+check of the item. Commands are
 fixed argument lists (engine_control); a model override is a model name of
 at most 200 characters from MODEL_NAME, so it cannot be read as an option.
 
@@ -55,6 +58,7 @@ import engine_control
 from chat import binding
 from manifest import ManifestError
 from services import items as items_service
+from services import tasks as tasks_service  # change-af917615 (FR-03)
 
 LOG_TAIL = 2000
 POLL_INTERVAL = 1.0
@@ -124,10 +128,13 @@ def _ready_items(project_root: Path, manifest, work: dict[str, Any], state_dir: 
     """The open items whose next action is the engine's loop run, with task and run type."""
     loop = manifest.loop_stage()
     run_type = "audit" if (state_dir / "audit-index.md").exists() and "audit" in manifest.run_types else "loop"
+    paused = tasks_service.paused_map(project_root, manifest)  # change-af917615 (FR-03)
     out = []
     for it in work["items"]:
         na = it["next_action"]
         if it["closed"] or na["who"] != "Engine" or na["what"] != "run the loop":
+            continue
+        if it["uuid"] in paused:  # change-af917615 (FR-03): a paused item is not ready
             continue
         ids = manifest.paths[it["path"]]["stages"] if it["path"] else []
         before = ids[ids.index(loop.id) - 1] if loop.id in ids and ids.index(loop.id) > 0 else None
@@ -331,6 +338,9 @@ def register(app: web.Application, ctx) -> None:
 
         def work() -> dict:
             manifest, items = manifest_and_work()
+            status_ = tasks_service.paused(root, uuid, manifest)  # change-af917615 (FR-03)
+            if status_ is not None:
+                raise engine_control.EngineError(f"paused: {status_}")
             ready = next((r for r in _ready_items(root, manifest, items, ctx.state_dir())
                           if r["uuid"] == uuid), None)
             if ready is None:
