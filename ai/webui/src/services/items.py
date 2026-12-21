@@ -24,6 +24,12 @@ each work item carries engine {status, rc} when the current run names it.
 
 change-c797fb0f (FR-04): run_git takes an optional environment addition
 (env), merged over os.environ; without it the command runs as before.
+
+change-af917615 (FR-03): an open work item whose task register row is
+paused (services/tasks.py paused_map: a linked row with a manifest paused
+status) has the next action {who: '', what: 'Paused (<status>)'}, unless
+its next action is an approval by the operator (its documents can still be
+written and approved, FR-10-05). Other next actions are unchanged.
 """
 
 from __future__ import annotations
@@ -300,9 +306,27 @@ def items(project_root: str | Path, manifest) -> dict[str, Any]:
     dirty = dirty_paths(project_root, prefix) if in_git else set()
     now = time.time()
     engine = engine_control.engine_state(paths.state_dir(project_root))  # change-6e97d1c0 amendment 1
-    return {"items": [_build(project_root, manifest, report.work_items[u], commits, dirty, in_git, now, engine)
-                      for u in sorted(report.work_items)],
+    built = [_build(project_root, manifest, report.work_items[u], commits, dirty, in_git, now, engine)
+             for u in sorted(report.work_items)]
+    return {"items": with_paused(built, project_root, manifest),  # change-af917615 (FR-03)
             "warnings": list(report.warnings)}
+
+
+def with_paused(built: list[dict[str, Any]], project_root: str | Path, manifest) -> list[dict[str, Any]]:
+    """
+    change-af917615 (FR-03): the next action 'Paused (<status>)' for open
+    items with a paused task register row, except an approval by the operator.
+    """
+    from services import tasks as tasks_service  # local: tasks.py reads items() for its automatic facts
+    paused = tasks_service.paused_map(project_root, manifest)
+    if not paused:
+        return built
+    for it in built:
+        status = paused.get(it["uuid"])
+        if status is None or it["closed"] or it["next_action"]["who"] == "You":
+            continue
+        it["next_action"] = {"who": "", "what": f"Paused ({status})"}
+    return built
 
 
 def item(project_root: str | Path, manifest, uuid: str) -> dict[str, Any] | None:
