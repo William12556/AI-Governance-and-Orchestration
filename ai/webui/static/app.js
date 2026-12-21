@@ -256,7 +256,10 @@ async function select(id, params) {
     // change-b6ea5352; change-94f50b11 (FR-04): focus {review} or {proposal}
     openPlannerSession(uuid, focus) { return chat ? chat.openItem(uuid, focus) : Promise.reject(new Error('chat not ready')); },
     // change-9d647a8e (FR-08): id 'project', 'new' or a work item uuid; focus {send: text}
-    openSession(id, focus) { return chat ? chat.openSession(id, focus) : Promise.reject(new Error('chat not ready')); },
+    openSession(id, focus) {
+      if (!chat) return Promise.reject(new Error('chat not ready'));
+      return chat.openItem(id === 'project' ? null : id, focus);  // 'new': chat.js's New session path
+    },
     help: loadHelp,           // change-9d647a8e (FR-02, FR-03)
     tips() { return tipsOn; },
     setTips,
