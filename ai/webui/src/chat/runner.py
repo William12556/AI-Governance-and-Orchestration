@@ -128,11 +128,27 @@ report is passed to the binding, the approvals are derived from it
 (items.approval_stages, as items() does) and the view's status comes from
 it. The 409 for a stage that no longer needs approval does not suggest
 Review and approve.
+
+change-af917615 (FR-04 to FR-08): the Task register and Audits screens
+open sessions server-side. send(target, text, settings) opens a new
+session ('new', with settings such as task_row recorded in a settings
+event and the index entry), the Project session ('project') or a work
+item's session (its UUID) and sends text as the operator's message; it
+returns {session, title, uuid, kind, reply}. service_of(request) finds this
+process's ChatService from a plugin route (the application's keys, through
+request.config_dict). accept() of a task proposal appends the register row
+(services/tasks.py) under writer.LOCK and, with audit_ref, records the
+audit disposition task in the same hold; a document accept in a new
+session with task_row that creates a work item writes the new UUID into
+that row and sets the linked status under the same writer lock hold as the
+document write (no second row). Proposals of the kinds task, dispositions
+and audit-index cannot be edited (400); they are accepted or rejected.
 """
 
 from __future__ import annotations
 
 import asyncio
+import datetime
 import logging
 import secrets
 import time
@@ -148,6 +164,7 @@ from services import approvals as approvals_service
 from services import git as git_service  # change-4ada53af (FR-05, FR-06)
 from services import config_writer  # change-b5ecda1f (FR-03 to FR-05)
 from services import items as items_service
+from services import tasks as tasks_service  # change-af917615 (FR-04)
 from services import writer
 
 from chat import binding, context, omlx_admin, profiles, proposals, reviews, sessions, tools
@@ -181,6 +198,21 @@ def _now() -> str:
 def _is_user(event: dict) -> bool:
     """An operator message (change-fba779c0)."""
     return event.get("type") == "message" and event.get("role") == "user"
+
+
+def service_of(request: Any) -> "ChatService":
+    """
+    change-af917615 (FR-04 to FR-08): the ChatService of the application a
+    plugin route belongs to. The server stores it under an application key
+    (server.CHAT_KEY); a plugin's sub-application reaches the parent's keys
+    through request.config_dict. RequestError 500 when there is none.
+    """
+    config = request.config_dict
+    for key in config:
+        value = config[key]
+        if isinstance(value, ChatService):
+            return value
+    raise RequestError(500, "the planner chat is not available")
 
 
 class ChatService:
@@ -1123,6 +1155,9 @@ class ChatService:
         def work() -> dict:
             if self._pending(session_id, proposal_id)["proposal"].get("kind") == proposals.COMMIT_KIND:
                 return self._accept_commit(session_id, proposal_id)  # change-4ada53af (FR-05, FR-06)
+            kind = self._pending(session_id, proposal_id)["proposal"].get("kind")
+            if kind in proposals.NEW_KINDS:  # change-af917615 (FR-04, FR-06, FR-07)
+                return self._accept_new_kind(session_id, proposal_id, kind)
             manifest = self.manifest()
             raw: dict = {}
 
@@ -1134,7 +1169,13 @@ class ChatService:
                     raise RequestError(422, "Proposal no longer valid: " + "; ".join(problems))
                 return proposal
 
-            result = writer.apply(self.project_root, manifest, None, proposal_id, validate=validate)
+            entry0 = self.store.get(session_id) or {}
+            row_key = (entry0.get("task_row") if entry0.get("kind") == "new" and not entry0.get("uuid")
+                       else None)
+            if isinstance(row_key, str) and row_key:  # change-af917615 (FR-04)
+                result = self._apply_linking_row(manifest, proposal_id, validate, row_key)
+            else:
+                result = writer.apply(self.project_root, manifest, None, proposal_id, validate=validate)
             proposals.decide(self.store, session_id, proposal_id, "accepted", path=result["path"],
                              warnings=result["warnings"])
             linked = None
@@ -1148,6 +1189,97 @@ class ChatService:
                     "view": self.view(session_id, fresh=True)}
 
         return await self._act(session_id, work)
+
+    # --- task register and audits (change-af917615) ---
+
+    def _apply_linking_row(self, manifest: Any, proposal_id: str, validate: Callable[[], dict],
+                           row_key: str) -> dict:
+        """
+        FR-04: writer.apply's steps under one hold of writer.LOCK, and, when
+        the proposal creates a new work item, the new UUID written into the
+        task register row of row_key with the linked status. Blocking.
+        """
+        with writer.LOCK:
+            proposal = validate()
+            result = writer._apply_locked(self.project_root, manifest, proposal, proposal_id,
+                                          datetime.date.today(), None, writer.LINTER_TIMEOUT, None)
+            if proposal.get("uuid") is None:
+                try:
+                    tasks_service.link_locked(self.project_root, manifest, row_key, result["uuid"])
+                except Exception as e:  # noqa: BLE001 - the document stays written; the row is reported
+                    log.warning("task register row %s not linked to %s: %s", row_key, result["uuid"], e)
+        self.publish("state", {"areas": ["tasks"]})
+        return result
+
+    def _accept_new_kind(self, session_id: str, proposal_id: str, kind: str) -> dict:
+        """
+        Accept a task, dispositions or audit-index proposal (FR-04, FR-06,
+        FR-07): validated again and applied by services/tasks.py or
+        services/audits.py; the accepted decision names the written file.
+        RequestError 422 when the proposal is no longer valid. Blocking.
+        Returns {path, kind, result, view}.
+        """
+        raw = self._pending(session_id, proposal_id)["proposal"]
+        manifest = self.manifest()
+        if kind == proposals.TASK_KIND:
+            result = self._accept_task(raw, manifest)
+            path = tasks_service.TASK_REL
+        else:
+            raise RequestError(422, f"proposal {proposal_id}: kind {kind} cannot be accepted here")
+        proposals.decide(self.store, session_id, proposal_id, "accepted", path=path)
+        return {"path": path, "kind": kind, "result": result, "view": self.view(session_id, fresh=True)}
+
+    def _accept_task(self, raw: dict, manifest: Any) -> dict:
+        """FR-04: append the proposed row (and record the audit disposition of audit_ref) under writer.LOCK."""
+        work = items_service.items(self.project_root, manifest)
+        with writer.LOCK:
+            proposal, problems = proposals.validate_task(self.project_root, manifest, {
+                key: raw.get(key) for key in ("item", "status", "references", "audit_ref", "summary")})
+            if problems:
+                raise RequestError(422, "Proposal no longer valid: " + "; ".join(problems))
+            try:
+                out = tasks_service.add_locked(self.project_root, manifest.task_register, proposal["item"],
+                                               proposal["status"], proposal["references"], work)
+            except tasks_service.TaskError as e:
+                raise RequestError(e.status, e.message, e.field) from None
+            if proposal.get("audit_ref"):
+                self._record_task_disposition(proposal["audit_ref"], out["row"]["key"])
+        self.publish("state", {"areas": ["tasks"]})
+        return {"row": out["row"]}
+
+    def _record_task_disposition(self, audit_ref: str, row_key: str) -> None:
+        """FR-06: the audit disposition task of audit_ref with ref the new row's key; writer.LOCK held."""
+        from services import audits as audits_service  # local: change-af917615 (FR-06)
+        report, finding = audits_service.check_ref(self.project_root, audit_ref)
+        audits_service.dispose_locked(self.project_root, report, finding, "task", None, f"task:{row_key}")
+
+    async def send(self, target: str, text: str, settings: dict | None = None) -> dict:
+        """
+        change-af917615 (FR-04 to FR-08): open the session of target ('new':
+        a new session with settings recorded in a settings event and its
+        index entry; 'project': the Project session; else a work item UUID:
+        its session) and send text as the operator's message with the
+        session's model and profile. For a new session the model and profile
+        are checked before the session is created. Returns {session, title,
+        uuid, kind, reply}. RequestError as start() and open_item() give.
+        """
+        if target == "new":
+            profile, binding_ = await asyncio.to_thread(self.defaults)
+            await self._choice(None, None, {"profile": profile, "model": binding_})
+            entry, _ = await asyncio.to_thread(self.open_new)
+            if settings:
+                def store() -> dict:
+                    self.store.append(entry["id"], {"type": "settings", **settings})
+                    return self.store.update(entry["id"], dict(settings))
+                entry = await asyncio.to_thread(store)
+        elif target == sessions.PROJECT:
+            entry = await asyncio.to_thread(self.entry, sessions.PROJECT)
+        else:
+            entry, _ = await asyncio.to_thread(self.open_item, target)
+        reply = await self.start(entry["id"], text)
+        entry = await asyncio.to_thread(self.entry, entry["id"]) or entry
+        return {"session": entry["id"], "title": entry.get("title"), "uuid": entry.get("uuid"),
+                "kind": entry.get("kind"), "reply": reply}
 
     # --- commit proposals (change-4ada53af, FR-05, FR-06) ---
 
@@ -1308,6 +1440,8 @@ class ChatService:
 
         def work() -> dict:
             raw = self._pending(session_id, proposal_id)["proposal"]
+            if raw.get("kind") in proposals.NEW_KINDS:  # change-af917615: accepted or rejected only
+                raise RequestError(400, f"a {raw.get('kind')} proposal cannot be edited; accept or reject it")
             if raw.get("kind") == proposals.COMMIT_KIND:  # change-4ada53af (FR-05): the message only
                 proposal, problems = proposals.validate_commit(self.project_root, {
                     "paths": raw.get("paths"), "message": body.get("message")})

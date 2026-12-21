@@ -616,6 +616,7 @@ def test_t8_tool_list(server, root):
     assert [(t["name"], t["source"]) for t in body["tools"]] == [
         ("fs_read", "mcp"), ("work_status", "gui"), ("read_template", "gui"), ("read_guide", "gui"),
         ("propose_commit_message", "gui"),  # change-4ada53af (operator decision 2026-12-19)
+        ("propose_task_entry", "gui"),  # change-af917615 FR-05
         ("assess_approval", "gui"), ("propose_document", "gui")]
     assert body["tools"][0]["description"] == "Read one file" and all(t["description"] for t in body["tools"])
     assert body["notice"] == "Only the GUI tools are offered: MCP servers not connected: git (see the GUI's terminal output)"

@@ -65,6 +65,28 @@ change-4ada53af (FR-05): commit proposals.
     decide(hash=)        the accepted decision of a commit proposal records
                          the commit's hash; annotate() passes it on and
                          context_line() names it.
+
+change-af917615 (FR-04, FR-06, FR-07): three more kinds, added beside the
+document and commit kinds (which are unchanged):
+
+    task          validate_task(): {item, status?, references?, audit_ref?}
+                  (FR-04): item a non-empty single line without '|';
+                  status, if given, a manifest task_register status
+                  (default the initial status); audit_ref '<report>
+                  <finding>' of an existing finding (services/audits.py).
+    dispositions  validate_dispositions(): {report, items: [{finding,
+                  action, reason?, item?}]} (FR-06), checked by
+                  services/audits.py.
+    audit-index   validate_audit_index(): {target, items: [str]} (FR-07),
+                  checked by services/audits.py.
+
+record() stores each with op 'create', doc '<kind>', uuid (the audit
+target's work item, else null) and fields/groups holding the proposed
+values, so the chat's generic proposal card (chat.js, not changed by this
+batch) shows them; the kind's own keys hold the values the accept uses. A
+later pending proposal of the same kind and key (task: item; dispositions:
+report; audit-index: target) supersedes the earlier one. pending_all()
+leaves these kinds out, as it does commit proposals.
 """
 
 from __future__ import annotations
@@ -95,6 +117,10 @@ REMOVED_REASON = "Its reply was removed."            # change-b93e1a9b (FR-06)
 COMMIT_KIND = "commit"                               # change-4ada53af (FR-05)
 COMMIT_SUBJECT = re.compile(r"^(feat|fix|docs|test|refactor|chore|style|perf|build|ci)(\([^)]+\))?!?: .+$")
 COMMIT_SUBJECT_MAX = 72
+TASK_KIND = "task"                                   # change-af917615 (FR-04)
+DISPOSITIONS_KIND = "dispositions"                   # change-af917615 (FR-06)
+AUDIT_INDEX_KIND = "audit-index"                     # change-af917615 (FR-07)
+NEW_KINDS = (TASK_KIND, DISPOSITIONS_KIND, AUDIT_INDEX_KIND)
 
 
 # --- template ---
@@ -397,6 +423,12 @@ def new_proposal_id() -> str:
 def _key(proposal: dict) -> tuple:
     if proposal.get("kind") == COMMIT_KIND:  # change-4ada53af (FR-05): one pending proposal per path set
         return (COMMIT_KIND, tuple(sorted(proposal.get("paths") or [])))
+    if proposal.get("kind") == TASK_KIND:  # change-af917615 (FR-04): one pending proposal per item text
+        return (TASK_KIND, proposal.get("item"))
+    if proposal.get("kind") == DISPOSITIONS_KIND:  # change-af917615 (FR-06): one per report
+        return (DISPOSITIONS_KIND, proposal.get("report"))
+    if proposal.get("kind") == AUDIT_INDEX_KIND:  # change-af917615 (FR-07): one per target
+        return (AUDIT_INDEX_KIND, proposal.get("target"))
     group = next(iter(proposal.get("groups") or {}), None) if proposal.get("op") == "group" else None
     return (proposal.get("op"), proposal.get("uuid"), proposal.get("doc"), group)
 
@@ -461,6 +493,8 @@ def record(store: Any, session_id: str, proposal: dict, *, origin: str | None = 
                       "state": "pending"}
             if proposal.get("review"):
                 stored["review"] = proposal["review"]  # change-4ada53af (FR-06): commit-first
+        elif proposal.get("kind") in NEW_KINDS:  # change-af917615 (FR-04, FR-06, FR-07)
+            stored = {**copy.deepcopy(proposal), "id": pid, "state": "pending"}
         else:
             stored = {"id": pid, "kind": "document", "op": proposal["op"], "uuid": proposal["uuid"],
                       "doc": proposal["doc"], "fields": proposal["fields"], "groups": proposal["groups"],
@@ -550,6 +584,8 @@ def pending_all(store: Any, project_root: str | Path, manifest: Any, *, uuid: st
                 continue
             if p.get("kind") == COMMIT_KIND:  # change-4ada53af (FR-05): decided on its chat card only
                 continue
+            if p.get("kind") in NEW_KINDS:  # change-af917615: decided on their chat cards only
+                continue
             if uuid is not None and p.get("uuid") != uuid:
                 continue
             target = None
@@ -636,3 +672,93 @@ def supersede_removed(store: Any, session_id: str, ids: list[str]) -> list[str]:
                 decide(store, session_id, p["id"], "superseded", reason=REMOVED_REASON)
                 out.append(p["id"])
         return out
+
+
+# --- task, dispositions and audit-index proposals (change-af917615) ---
+
+def _summary(args: dict, default: str) -> str:
+    value = args.get("summary")
+    text = " ".join(value.split()) if isinstance(value, str) and value.strip() else default
+    return text[:300]
+
+
+def validate_task(project_root: str | Path, manifest: Any, args: Any) -> tuple[dict | None, list[str]]:
+    """
+    (proposal, problems) of propose_task_entry {item, status?, references?,
+    audit_ref?, summary?} (FR-04). The proposal is {kind: task, op: create,
+    doc: task, uuid: None, item, status, references, audit_ref, fields,
+    groups, summary}.
+    """
+    from services import tasks  # local: services/tasks.py imports services/writer.py lazily
+    if not isinstance(args, dict):
+        return None, ["arguments: must be an object"]
+    rules = getattr(manifest, "task_register", None)
+    if rules is None:
+        return None, ["the governance model has no task_register rules; no row can be proposed"]
+    problems: list[str] = []
+    item = status = references = None
+    try:
+        item = tasks.check_item(args.get("item"))
+    except tasks.TaskError as e:
+        problems.append(e.message)
+    status = args.get("status")
+    if status in (None, ""):
+        status = rules.initial
+    elif not isinstance(status, str) or status not in rules.statuses:
+        problems.append(f"status: must be one of {', '.join(rules.statuses)}")
+    try:
+        references = tasks._check_text(args.get("references"), "references", tasks.MAX_ITEM_CHARS,
+                                       required=False)
+    except tasks.TaskError as e:
+        problems.append(e.message)
+    audit_ref = args.get("audit_ref")
+    if audit_ref in (None, ""):
+        audit_ref = None
+    else:
+        from services import audits  # local: change-af917615 (FR-06)
+        try:
+            audits.check_ref(project_root, audit_ref)
+        except audits.AuditError as e:
+            problems.append(f"audit_ref: {e.message}")
+    if problems:
+        return None, problems
+    fields = {"item": item, "status": status}
+    if references:
+        fields["references"] = references
+    if audit_ref:
+        fields["audit_ref"] = audit_ref
+    return {"kind": TASK_KIND, "op": "create", "doc": TASK_KIND, "uuid": None, "item": item,
+            "status": status, "references": references or "", "audit_ref": audit_ref,
+            "fields": fields, "groups": {},
+            "summary": _summary(args, f"Task register entry: {item}")}, []
+
+
+def validate_dispositions(project_root: str | Path, args: Any) -> tuple[dict | None, list[str]]:
+    """(proposal, problems) of propose_dispositions {report, items} (FR-06); see services/audits.py."""
+    from services import audits  # local: change-af917615 (FR-06)
+    if not isinstance(args, dict):
+        return None, ["arguments: must be an object"]
+    report, items, problems = audits.check_dispositions(project_root, args.get("report"), args.get("items"))
+    if problems:
+        return None, problems
+    return {"kind": DISPOSITIONS_KIND, "op": "create", "doc": DISPOSITIONS_KIND, "uuid": None,
+            "report": report, "items": items, "fields": {"report": report}, "groups": {"items": items},
+            "summary": _summary(args, f"Dispositions for {report}")}, []
+
+
+def validate_audit_index(project_root: str | Path, manifest: Any, args: Any) -> tuple[dict | None, list[str]]:
+    """(proposal, problems) of propose_audit_index {target, items, model?} (FR-07); see services/audits.py."""
+    from services import audits  # local: change-af917615 (FR-07)
+    if not isinstance(args, dict):
+        return None, ["arguments: must be an object"]
+    target, items, model, problems = audits.check_index(project_root, manifest, args.get("target"),
+                                                        args.get("items"), args.get("model"))
+    if problems:
+        return None, problems
+    fields = {"target": target}
+    if model:
+        fields["model"] = model
+    return {"kind": AUDIT_INDEX_KIND, "op": "create", "doc": AUDIT_INDEX_KIND,
+            "uuid": target if target != "project" else None, "target": target, "items": items,
+            "model": model, "fields": fields, "groups": {"items": items},
+            "summary": _summary(args, f"Audit index for {target}: {len(items)} item(s)")}, []

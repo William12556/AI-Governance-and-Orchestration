@@ -293,3 +293,15 @@ tr.tests-run{cursor:pointer}tr.tests-run:hover{background:var(--panel)}
 .git-screen .alert.warn{border-color:var(--warn)}
 .git-screen tr.grp td{background:var(--panel);font-weight:600;font-size:12px;padding:5px 8px}
 .git-screen .s-await{border-color:var(--warn);color:var(--warn)}
+/* tasks */
+/* Task register screen (change-af917615 FR-05): the table fills the screen and scrolls, the add card
+   stays below it, after the prototype's vTasks; scoped to .tasks-screen */
+.tasks-screen .grow{flex:1 1 auto;min-height:0}
+.tasks-screen .tasks-add{margin-top:10px}
+.tasks-screen .tasks-new{flex:1;min-width:0}
+.tasks-screen .tasks-acthead{text-align:right}
+.tasks-screen .tasks-actions{text-align:right}
+.tasks-screen .tasks-buttons{justify-content:flex-end;flex-wrap:wrap;gap:4px}
+.tasks-screen .tasks-reason{justify-content:flex-end;gap:4px}
+.tasks-screen .tasks-reason input{min-width:160px}
+.tasks-screen .s-await{border-color:var(--warn);color:var(--warn)}

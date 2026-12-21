@@ -40,8 +40,8 @@ paused(project_root, uuid) gives the status text of a linked row whose
 status is one of the manifest's paused statuses, else None (FR-03).
 
 All writes run under writer.LOCK with one atomic replacement of the file
-(atomic.write_atomic), and each write re-reads the file first. No model
-call (NFR-06).
+(atomic.write_atomic), and each write re-reads the file first; a write
+clears the Dashboard's cached result (_invalidate). No model call (NFR-06).
 """
 
 from __future__ import annotations
@@ -249,7 +249,19 @@ def _write(project_root: str | Path, reg: Register, before: str) -> bool:
     path = task_path(project_root)
     path.parent.mkdir(parents=True, exist_ok=True)
     write_atomic(path, text)
+    _invalidate()
     return True
+
+
+def _invalidate() -> None:
+    """
+    The Dashboard's cached result holds the ready entries; the hub's
+    generation does not count ai/task.md, so a register write clears that
+    cache (Cache.clear). The items cache needs nothing: paused next actions
+    are applied on each call (services/items.py).
+    """
+    from services import status  # local: status.py imports this module
+    status._cache.clear()
 
 
 def _lock():
@@ -374,7 +386,7 @@ def find(reg: Register, key: Any) -> Row:
 
 def _check_text(value: Any, name: str, limit: int, required: bool = True) -> str:
     """A single line of text without '|' (it would split a table cell); TaskError 400 otherwise."""
-    if value is None and not required:
+    if not required and (value is None or (isinstance(value, str) and not value.strip())):
         return ""
     if not isinstance(value, str) or not value.strip():
         raise TaskError(400, f"{name}: required", name)
