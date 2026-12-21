@@ -5,7 +5,7 @@ change_info:
   id: "change-250201d5"
   title: "Remediation of change-9d647a8e: review card test line, symlinked guides, openSession with session ids"
   date: "2026-12-21"
-  status: "proposed"
+  status: "approved"
   priority: "high"
   iteration: 1
   coupled_docs:
@@ -93,6 +93,9 @@ version_history:
   - version: "1.0"
     date: "2026-12-21"
     changes: ["Initial change record"]
+  - version: "1.1"
+    date: "2026-12-21"
+    changes: ["Approved by the operator"]
 
 metadata:
   copyright: "Copyright (c) 2026 William Watson. MIT License."
