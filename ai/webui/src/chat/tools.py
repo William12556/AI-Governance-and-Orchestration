@@ -184,15 +184,23 @@ def guide_files(project_root: str | Path, manifest: Any) -> dict[str, Path]:
     name -> path of the .md guides in ai/governance/<model>/doc/, ai/engine/doc/
     and ai/webui/doc/, in that order; the first file of a name wins.
     change-9d647a8e (FR-03): ai/webui/doc/ added (the web GUI guide, DEP-08).
+    change-250201d5 (FR-02; audit-9d647a8e F-02): an entry is listed only when
+    it is not a symlink, is a regular file and its resolved path lies inside
+    the resolved guide folder (the folder itself may be a link); other entries
+    are neither listed nor served.
     """
     out: dict[str, Path] = {}
     root = Path(project_root) / "ai"
     for folder in (Path(manifest.model_dir) / "doc", root / "engine" / "doc", root / "webui" / "doc"):
         if not folder.is_dir():
             continue
+        base = folder.resolve()
         for entry in sorted(folder.iterdir()):
-            if entry.suffix == ".md" and entry.is_file() and entry.name not in out:
-                out[entry.name] = entry
+            if entry.suffix != ".md" or entry.is_symlink() or not entry.is_file() or entry.name in out:
+                continue
+            if not entry.resolve().is_relative_to(base):  # change-250201d5 (FR-02)
+                continue
+            out[entry.name] = entry
     return out
 
 
