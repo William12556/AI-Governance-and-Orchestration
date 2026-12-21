@@ -1,0 +1,339 @@
+"""Audit reports, dispositions, close, audit start and the Audits screen
+(change-af917615 FR-06 to FR-08; prompt-af917615 T9 to T18).
+
+The fixture project is the services fixture (fixture_project.build), a git
+repository. Engine and T08 reports are written into ai/workspace/audit/.
+The provider is a stub; no network, no model, no engine process.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from pathlib import Path
+
+import pytest
+
+import fixture_project as fx
+from chat_support import CONFIG, StubProvider, factory_for, text_reply, tool_reply
+from fixture_project import A, B
+from proposal_support import MANIFEST
+from webui_support import HOST_HEADER, PORT, REPO, TOKEN, headers, with_client
+
+from chat import proposals
+from services import audits, tasks
+
+ORIGIN = f"http://{HOST_HEADER}"
+AUDITS_JS = REPO / "ai" / "webui" / "src" / "plugins" / "audits" / "screen.js"
+ENGINE_ID = "1a2b3c4d"
+ENGINE_REL = f"ai/workspace/audit/audit-{ENGINE_ID}-report.md"
+INDEX_REL = f"ai/workspace/audit/audit-{ENGINE_ID}-index.md"
+T08_REL = f"ai/workspace/audit/audit-{A}-verification.md"
+
+ENGINE_REPORT = """# Audit report
+
+---
+## src/a.py :: load  [iteration 1]
+- **Type:** error-handling
+- **Location:** line 12
+- **Description:** The read error is swallowed.
+- **Severity:** medium
+
+---
+## src/a.py :: save  [iteration 1]
+- No findings.
+
+---
+## src/b.py :: Writer  [iteration 2]
+- **Type:** style
+- **Location:** lines 3–9
+- **Description:** The method is long.
+- **Severity:** low
+"""
+
+T08_REPORT = f"""Created: 2026 December 20
+
+# Verification audit
+
+```yaml
+audit_info:
+  id: "audit-{A}"
+  title: "Verification of change-{A}"
+  date: "2026-12-20"
+  mode: "strategic"
+  class: "verification"
+  status: "complete"
+  auditor: "planner"
+  autonomy_recommendation: "hold"
+scope:
+  target: "src/"
+findings:
+  high:
+    - id: "H-01"
+      location: "src/a.py::load"
+      description: "No test for the final failure."
+      origin: "implementation"
+  low:
+    - location: "change-{A}"
+      description: "The scope names the wrong module."
+```
+
+## Version History
+
+| Version | Date | Description |
+|---|---|---|
+| 1.0 | 2026-12-20 | Initial |
+"""
+
+
+def post_headers() -> dict[str, str]:
+    return headers(**{"X-AIGO-Token": TOKEN, "Origin": ORIGIN})
+
+
+@pytest.fixture
+def root(tmp_path: Path) -> Path:
+    r = fx.build(tmp_path / "proj", MANIFEST)
+    (r / "ai" / "config.yaml").write_text(CONFIG)
+    folder = r / "ai" / "workspace" / "audit"
+    folder.mkdir(parents=True, exist_ok=True)
+    (r / ENGINE_REL).write_text(ENGINE_REPORT, encoding="utf-8")
+    (r / INDEX_REL).write_text("# Audit index\n\n- [x] src/a.py\n", encoding="utf-8")
+    (r / T08_REL).write_text(T08_REPORT, encoding="utf-8")
+    return r
+
+
+def view_of(root: Path, rel: str) -> dict:
+    return audits.report(root, rel, {A, B})
+
+
+def chat_app(server, root, provider=None):
+    app = server.create_app(root, TOKEN, PORT)
+    svc = app[server.CHAT_KEY]
+    svc.providers.factory = factory_for(provider or StubProvider())
+    svc.window_query = lambda m, u: None
+    return app, svc
+
+
+async def wait_idle(svc, timeout: float = 10.0) -> None:
+    deadline = asyncio.get_running_loop().time() + timeout
+    while svc.running:
+        assert asyncio.get_running_loop().time() < deadline, "reply did not finish"
+        await asyncio.sleep(0.01)
+
+
+async def post(client, path: str, body: dict) -> tuple[int, dict]:
+    r = await client.post(path, headers=post_headers(), json=body)
+    return r.status, await r.json()
+
+
+def fences(text: str) -> list[str]:
+    return [line for line in text.splitlines() if line.startswith("```")]
+
+
+# --- T9 (FR-06): parsing ---
+
+def test_t9_engine_report(root):
+    view = view_of(root, ENGINE_REL)
+    assert view["format"] == "engine" and view["class"] == "ad-hoc" and view["status"] == "open"
+    assert view["target"] == "project" and view["id"] == f"audit-{ENGINE_ID}" and view["index"] == INDEX_REL
+    assert [(f["id"], f["severity"], f["location"]) for f in view["findings"]] == [
+        ("F-1", "medium", "src/a.py :: load, line 12"), ("F-2", "low", "src/b.py :: Writer, lines 3–9")]
+    assert view["findings"][0]["text"] == "The read error is swallowed."
+    assert view["counts"]["medium"] == 1 and view["counts"]["low"] == 1 and view["open"] == ["F-1", "F-2"]
+
+
+def test_t9_t08_document(root):
+    view = view_of(root, T08_REL)
+    assert view["format"] == "t08" and view["class"] == "verification" and view["target"] == A
+    assert view["autonomy"] == "hold" and view["auditor"] == "planner"
+    assert [(f["id"], f["severity"], f["origin"]) for f in view["findings"]] == [
+        ("H-01", "high", "implementation"), ("F-2", "low", "unknown")]
+
+
+def test_t9_listing_skips_index_and_other_files(root):
+    (root / "ai" / "workspace" / "audit" / "notes.md").write_text("# Notes\n")
+    paths = [r["path"] for r in audits.reports(root, {A, B})]
+    assert sorted(paths) == sorted([ENGINE_REL, T08_REL])
+
+
+# --- T10 (FR-06): dispose ---
+
+def test_t10_dispose_none(root):
+    with pytest.raises(audits.AuditError) as e:
+        audits.dispose(root, ENGINE_REL, "F-1", "none")
+    assert e.value.status == 400 and e.value.field == "reason"
+    assert "dispositions" not in (root / ENGINE_REL).read_text()
+    audits.dispose(root, ENGINE_REL, "F-1", "none", "Accepted risk.")
+    audits.dispose(root, ENGINE_REL, "F-1", "none", "Fixed in passing.")
+    text = (root / ENGINE_REL).read_text()
+    assert text.count("dispositions:") == 1
+    assert text.rstrip("\n").endswith("```") and text.startswith(ENGINE_REPORT.rstrip("\n"))
+    d = view_of(root, ENGINE_REL)["findings"][0]["disposition"]
+    assert d["action"] == "none" and d["reason"] == "Fixed in passing." and d["ref"] is None and d["date"]
+
+
+def test_t10_t08_block_after_record(root):
+    audits.dispose(root, T08_REL, "H-01", "none", "Covered by the next change.")
+    audits.dispose(root, T08_REL, "F-2", "none", "Corrected.")
+    text = (root / T08_REL).read_text()
+    assert text.count("dispositions:") == 1 and text.rstrip().endswith("| 1.0 | 2026-12-20 | Initial |")
+    assert len(fences(text)) == 4
+    assert text.index("dispositions:") < text.index("## Version History")
+    view = view_of(root, T08_REL)
+    assert view["open"] == [] and view["findings"][1]["disposition"]["reason"] == "Corrected."
+
+
+def test_t10_dispose_refusals(root):
+    for args, status in [((ENGINE_REL, "F-9", "none", "x"), 404), ((ENGINE_REL, "F-1", "later", "x"), 400),
+                         (("ai/workspace/audit/../x.md", "F-1", "none", "x"), 400),
+                         (("ai/workspace/other.md", "F-1", "none", "x"), 400),
+                         ((ENGINE_REL, "F-1; rm", "none", "x"), 400)]:
+        with pytest.raises(audits.AuditError) as e:
+            audits.dispose(root, *args)
+        assert e.value.status == status, args
+
+
+# --- T11 (FR-06): issue ---
+
+def test_t11_issue_opens_session_and_resolves(server, root):
+    provider = StubProvider()
+    app, svc = chat_app(server, root, provider)
+
+    async def go(client):
+        out = await svc.audit_issue(ENGINE_REL, "F-1")
+        await wait_idle(svc)
+        return out
+
+    out = with_client(app, go)
+    sid = out["session"]
+    assert sid.startswith("new-")
+    first = provider.calls[0]["messages"]
+    sent = next(m["content"] for m in first if m.get("role") == "user")
+    assert sent.startswith(audits.ISSUE_TEXT) and "F-1" in sent and "medium" in sent
+    assert "src/a.py :: load, line 12" in sent and "The read error is swallowed." in sent
+    d = view_of(root, ENGINE_REL)["findings"][0]["disposition"]
+    assert d["action"] == "issue" and d["ref"] == f"session:{sid}"
+    resolve = lambda s: (svc.store.get(s) or {}).get("uuid")  # noqa: E731
+    view = next(r for r in audits.reports(root, {A, B}, resolve) if r["path"] == ENGINE_REL)
+    assert view["findings"][0]["disposition"]["uuid"] is None
+    svc.store.update(sid, {"uuid": "e0e0e0e1"})
+    view = next(r for r in audits.reports(root, {A, B}, resolve) if r["path"] == ENGINE_REL)
+    assert view["findings"][0]["disposition"]["uuid"] == "e0e0e0e1"
+
+
+# --- T12 (FR-04, FR-06): task through propose_task_entry with audit_ref ---
+
+def test_t12_task_disposition(server, root):
+    ref = f"{ENGINE_REL} F-2"
+    provider = StubProvider(script=[tool_reply("propose_task_entry", {"item": "Split Writer.write", "audit_ref": ref}),
+                                    text_reply("Proposed.")])
+    app, svc = chat_app(server, root, provider)
+
+    async def go(client):
+        out = {"task": await svc.audit_task(ENGINE_REL, "F-2")}
+        await wait_idle(svc)
+        view = svc.view("project", fresh=True)
+        pid = next(e["proposal"]["id"] for e in view["events"] if e.get("type") == "proposal")
+        out["accept"] = await post(client, f"/api/proposals/{pid}/accept", {"session": "project"})
+        return out
+
+    out = with_client(app, go)
+    sent = next(m["content"] for m in provider.calls[0]["messages"] if m.get("role") == "user")
+    assert sent.startswith(audits.TASK_TEXT.format(ref=ref))
+    assert out["accept"][0] == 200, out["accept"]
+    row = next(r for r in tasks.read(root).rows if r.cells[1] == "Split Writer.write")
+    d = view_of(root, ENGINE_REL)["findings"][1]["disposition"]
+    assert d["action"] == "task" and d["ref"] == f"task:{row.key}"
+
+
+def test_t12_audit_ref_refused(root):
+    for ref in ("x", f"{ENGINE_REL} F-9", "ai/workspace/audit/none.md F-1"):
+        _, problems = proposals.validate_task(root, MANIFEST, {"item": "x", "audit_ref": ref})
+        assert problems and problems[0].startswith("audit_ref:"), ref
+
+
+# --- T13 (FR-06): close ---
+
+def test_t13_close_refused_with_open_findings(root):
+    audits.dispose(root, ENGINE_REL, "F-1", "none", "x")
+    with pytest.raises(audits.AuditError) as e:
+        audits.close(root, ENGINE_REL)
+    assert e.value.status == 409 and "F-2" in e.value.message and "F-1" not in e.value.message
+    assert (root / ENGINE_REL).exists()
+
+
+def test_t13_close_untracked(root):
+    for f in ("F-1", "F-2"):
+        audits.dispose(root, ENGINE_REL, f, "none", "x")
+    out = audits.close(root, ENGINE_REL)
+    closed = root / "ai" / "workspace" / "audit" / "closed"
+    assert out == {"path": f"ai/workspace/audit/closed/audit-{ENGINE_ID}-report.md",
+                   "index": f"ai/workspace/audit/closed/audit-{ENGINE_ID}-index.md"}
+    assert not (root / ENGINE_REL).exists() and not (root / INDEX_REL).exists()
+    assert (closed / f"audit-{ENGINE_ID}-report.md").exists() and (closed / f"audit-{ENGINE_ID}-index.md").exists()
+    view = audits.report(root, out["path"])
+    assert view["status"] == "closed"
+    with pytest.raises(audits.AuditError) as e:
+        audits.dispose(root, out["path"], "F-1", "none", "y")
+    assert e.value.status == 409
+
+
+def test_t13_close_tracked(root):
+    for f in ("H-01", "F-2"):
+        audits.dispose(root, T08_REL, f, "none", "x")
+    fx.git(root, "add", "-A")
+    fx.git(root, "commit", "-q", "-m", "audit")
+    out = audits.close(root, T08_REL)
+    assert out["path"] == f"ai/workspace/audit/closed/audit-{A}-verification.md"
+    status = fx.git(root, "status", "--porcelain")
+    assert f"R  {T08_REL} -> {out['path']}" in status
+
+
+# --- T14 (FR-06): propose_dispositions ---
+
+def test_t14_validation(root):
+    _, problems = proposals.validate_dispositions(root, {"report": ENGINE_REL, "items": [
+        {"finding": "F-9", "action": "none", "reason": "x"},
+        {"finding": "F-1", "action": "later"},
+        {"finding": "F-2", "action": "none"},
+        {"finding": "F-2", "action": "task"}]})
+    assert any("F-9" in p for p in problems) and any("action" in p for p in problems)
+    assert any("reason" in p for p in problems) and any("item" in p for p in problems)
+    _, problems = proposals.validate_dispositions(root, {"report": "ai/workspace/audit/x.md", "items": []})
+    assert problems
+    _, problems = proposals.validate_dispositions(root, {"report": ENGINE_REL, "items": [
+        {"finding": "F-1", "action": "none", "reason": "x"}, {"finding": "F-1", "action": "issue"}]})
+    assert any("twice" in p for p in problems)
+
+
+def test_t14_accept_mixed_set(server, root):
+    items = [{"finding": "H-01", "action": "issue"},
+             {"finding": "F-2", "action": "task", "item": "Correct the scope's module name"}]
+    provider = StubProvider(script=[tool_reply("propose_dispositions", {"report": T08_REL, "items": items}),
+                                    text_reply("Proposed.")])
+    app, svc = chat_app(server, root, provider)
+
+    async def go(client):
+        out = {"ask": await svc.audit_ask(T08_REL)}
+        await wait_idle(svc)
+        view = svc.view("project", fresh=True)
+        pid = next(e["proposal"]["id"] for e in view["events"] if e.get("type") == "proposal")
+        out["accept"] = await post(client, f"/api/proposals/{pid}/accept", {"session": "project"})
+        await wait_idle(svc)
+        out["again"] = await post(client, f"/api/proposals/{pid}/accept", {"session": "project"})
+        return out
+
+    out = with_client(app, go)
+    sent = next(m["content"] for m in provider.calls[0]["messages"] if m.get("role") == "user")
+    assert sent.startswith(audits.ASK_TEXT) and "H-01" in sent and "F-2" in sent
+    status, body = out["accept"]
+    assert status == 200, body
+    assert body["kind"] == "dispositions" and body["path"] == T08_REL
+    view = view_of(root, T08_REL)
+    first, second = (f["disposition"] for f in view["findings"])
+    assert first["action"] == "issue" and first["ref"] == f"session:{body['result']['opened']['H-01']}"
+    row = next(r for r in tasks.read(root).rows if r.cells[1] == "Correct the scope's module name")
+    assert second["action"] == "task" and second["ref"] == f"task:{row.key}"
+    assert view["open"] == [] and out["again"][0] == 409
+    text = (root / T08_REL).read_text()
+    assert text.index("action: issue") < text.index("action: task")

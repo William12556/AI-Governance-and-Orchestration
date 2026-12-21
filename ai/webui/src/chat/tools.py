@@ -26,7 +26,10 @@ and records it through the same record callable; it runs no git command
 and writes nothing (CON-09). The operator's accept commits. change-af917615
 (FR-04): propose_task_entry validates a task register row proposal
 (proposals.validate_task) and records it through the record callable; the
-operator's accept appends the row. A reply uses at most
+operator's accept appends the row; propose_dispositions (FR-06) validates
+the dispositions of an audit report's findings
+(proposals.validate_dispositions); the operator's accept applies them
+together. A reply uses at most
 MAX_ROUNDS tool rounds (runner.py). When mcp_servers is absent or fails to
 connect, only the GUI tools are offered and the failure is reported once.
 """
@@ -52,7 +55,7 @@ PLACEHOLDER = "{PROJECT_ROOT}"
 # change-4ada53af (FR-05): propose_commit_message before assess_approval
 # change-af917615 (FR-04, FR-06, FR-07): the register and audit proposal tools after propose_commit_message
 GUI_TOOL_NAMES = ("work_status", "read_template", "read_guide", "propose_commit_message", "propose_task_entry",
-                  "assess_approval", "propose_document")
+                  "propose_dispositions", "assess_approval", "propose_document")
 
 
 def truncate(text: str, limit: int = MAX_RESULT_CHARS) -> str:
@@ -263,6 +266,25 @@ class ToolSet:
                           "audit_ref": {"type": "string", "description": "'<report> <finding>' or omitted"},
                           "summary": {"type": "string", "description": "one line: why"}},
                          ["item"])),
+            # change-af917615 (FR-06)
+            tool("propose_dispositions",
+                 "Record dispositions of audit findings for the operator, who accepts or rejects them in "
+                 "the chat. This tool writes nothing; an accepted proposal applies every item in order. "
+                 "report: the report path (ai/workspace/audit/...); items: one per finding, each "
+                 "{finding: the finding id such as F-1, action: issue | task | none, reason: required "
+                 "for none, item: the task register text, required for task}. issue opens a planner "
+                 "session to raise the issue; task appends a task register row; none records the "
+                 "reason. An invalid proposal returns an error listing every problem.",
+                 _schema({"report": {"type": "string", "description": "the report path"},
+                          "items": {"type": "array", "description": "one disposition per finding",
+                                    "items": {"type": "object", "properties": {
+                                        "finding": {"type": "string"},
+                                        "action": _choice(["issue", "task", "none"]),
+                                        "reason": {"type": "string"},
+                                        "item": {"type": "string"}},
+                                        "required": ["finding", "action"]}},
+                          "summary": {"type": "string", "description": "one line: why"}},
+                         ["report", "items"])),
             # change-6e97d1c0 (FR-03)
             tool("assess_approval",
                  "Record your assessment of an open review for the operator, who decides on the "
@@ -320,8 +342,11 @@ class ToolSet:
             elif name == "assess_approval":  # change-6e97d1c0 (FR-03)
                 text = await asyncio.to_thread(self._assess, arguments)
             elif name == "propose_task_entry":  # change-af917615 (FR-04)
-                text = await asyncio.to_thread(self._propose_kind, name, proposals.validate_task(
-                    self.project_root, self.manifest, arguments))
+                text = await asyncio.to_thread(lambda: self._propose_kind(name, proposals.validate_task(
+                    self.project_root, self.manifest, arguments)))
+            elif name == "propose_dispositions":  # change-af917615 (FR-06)
+                text = await asyncio.to_thread(lambda: self._propose_kind(name, proposals.validate_dispositions(
+                    self.project_root, arguments)))
             else:
                 text = await self.mcp.call_tool(name, arguments)
         except Exception as e:  # noqa: BLE001 - a tool error goes back to the model

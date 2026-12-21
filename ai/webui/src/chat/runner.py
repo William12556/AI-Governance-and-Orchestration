@@ -1151,6 +1151,14 @@ class ChatService:
         """
         proposal_id = self._proposal_id(proposal_id)
         session_id = self._session_of(body)
+        kind0 = await asyncio.to_thread(lambda: self._pending(session_id, proposal_id)["proposal"].get("kind"))
+        if kind0 == proposals.DISPOSITIONS_KIND:  # change-af917615 (FR-06): sessions open before the write
+            from services import audits as audits_service
+            try:
+                return await self._accept_dispositions(session_id, proposal_id)
+            except (audits_service.AuditError, tasks_service.TaskError) as e:
+                raise RequestError(422 if e.status in (400, 404) else e.status,
+                                   "Proposal no longer valid: " + e.message) from None
 
         def work() -> dict:
             if self._pending(session_id, proposal_id)["proposal"].get("kind") == proposals.COMMIT_KIND:
@@ -1252,6 +1260,102 @@ class ChatService:
         from services import audits as audits_service  # local: change-af917615 (FR-06)
         report, finding = audits_service.check_ref(self.project_root, audit_ref)
         audits_service.dispose_locked(self.project_root, report, finding, "task", None, f"task:{row_key}")
+
+    def _check_dispositions(self, raw: dict, manifest: Any) -> dict:
+        proposal, problems = proposals.validate_dispositions(self.project_root, {
+            "report": raw.get("report"), "items": raw.get("items")})
+        if not problems and manifest.task_register is None and any(
+                i["action"] == "task" for i in proposal["items"]):
+            problems = ["task: the governance model defines no task register"]
+        if problems:
+            raise RequestError(422, "Proposal no longer valid: " + "; ".join(problems))
+        return proposal
+
+    async def _accept_dispositions(self, session_id: str, proposal_id: str) -> dict:
+        """
+        FR-06: accept a dispositions proposal. The issue items' sessions are
+        opened first (each seeded with the finding, as POST
+        /api/audits/issue does); then, under one writer.LOCK hold, the task
+        rows are appended and every disposition is recorded in one write of
+        the report, in the proposal's order. 422 when the proposal is no
+        longer valid (nothing recorded). Returns {path, kind, result, view}.
+        """
+        from services import audits as audits_service
+        self._check_idle(session_id)
+        raw = await asyncio.to_thread(lambda: dict(self._pending(session_id, proposal_id)["proposal"]))
+        manifest = await asyncio.to_thread(self.manifest)
+        proposal = await asyncio.to_thread(self._check_dispositions, raw, manifest)
+        view = await asyncio.to_thread(audits_service.report, self.project_root, proposal["report"])
+        opened: dict[str, str] = {}
+        for item in proposal["items"]:
+            if item["action"] == "issue":
+                finding = audits_service.finding_of(view, item["finding"])
+                out = await self.send("new", f"{audits_service.ISSUE_TEXT}\n\n"
+                                      f"{audits_service.finding_text(view, finding)}")
+                opened[item["finding"]] = out["session"]
+
+        def work() -> dict:
+            work_items = items_service.items(self.project_root, manifest)
+            with writer.LOCK:
+                current = self._check_dispositions(raw, manifest)
+                entries = []
+                for item in current["items"]:
+                    ref = None
+                    if item["action"] == "issue":
+                        ref = f"session:{opened[item['finding']]}" if item["finding"] in opened else None
+                    elif item["action"] == "task":
+                        rules = manifest.task_register
+                        out = tasks_service.add_locked(
+                            self.project_root, rules, item["item"], rules.initial,
+                            f"{Path(current['report']).name} {item['finding']}", work_items)
+                        ref = f"task:{out['row']['key']}"
+                    entries.append((item["finding"], item["action"], item.get("reason"), ref))
+                audits_service.dispose_many_locked(self.project_root, current["report"], entries)
+            proposals.decide(self.store, session_id, proposal_id, "accepted", path=current["report"])
+            self.publish("state", {"areas": ["tasks", "audits"]})
+            return {"path": current["report"], "kind": proposals.DISPOSITIONS_KIND,
+                    "result": {"opened": opened}, "view": self.view(session_id, fresh=True)}
+
+        return await self._act(session_id, work)
+
+    async def audit_issue(self, report: Any, finding: Any) -> dict:
+        """
+        POST /api/audits/issue (FR-06): a new session seeded with the
+        finding; the disposition issue is recorded with ref session:<id>.
+        Returns send()'s result with the report view.
+        """
+        from services import audits as audits_service
+        view = await asyncio.to_thread(audits_service.report, self.project_root, report)
+        if view["status"] != "open":
+            raise audits_service.AuditError(409, f"report {report}: the audit is closed", "report")
+        f = audits_service.finding_of(view, finding)
+        out = await self.send("new", f"{audits_service.ISSUE_TEXT}\n\n{audits_service.finding_text(view, f)}")
+        out["report"] = await asyncio.to_thread(audits_service.dispose, self.project_root, view["path"], f["id"],
+                                                "issue", None, f"session:{out['session']}")
+        self.publish("state", {"areas": ["audits"]})
+        return out
+
+    async def audit_task(self, report: Any, finding: Any) -> dict:
+        """POST /api/audits/task (FR-06): the Project session asked to word the finding as a register entry."""
+        from services import audits as audits_service
+        view = await asyncio.to_thread(audits_service.report, self.project_root, report)
+        if view["status"] != "open":
+            raise audits_service.AuditError(409, f"report {report}: the audit is closed", "report")
+        f = audits_service.finding_of(view, finding)
+        text = audits_service.TASK_TEXT.format(ref=f"{view['path']} {f['id']}")
+        return await self.send(sessions.PROJECT, f"{text}\n\n{audits_service.finding_text(view, f)}")
+
+    async def audit_ask(self, report: Any) -> dict:
+        """POST /api/audits/ask (FR-06): the Project session asked for dispositions of the open findings."""
+        from services import audits as audits_service
+        view = await asyncio.to_thread(audits_service.report, self.project_root, report)
+        if view["status"] != "open":
+            raise audits_service.AuditError(409, f"report {report}: the audit is closed", "report")
+        open_findings = [f for f in view["findings"] if not f["disposition"]]
+        if not open_findings:
+            raise audits_service.AuditError(409, f"report {report}: every finding has a disposition", "report")
+        body = "\n\n".join(audits_service.finding_text(view, f) for f in open_findings)
+        return await self.send(sessions.PROJECT, f"{audits_service.ASK_TEXT}\n\n{body}")
 
     async def send(self, target: str, text: str, settings: dict | None = None) -> dict:
         """
