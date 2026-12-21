@@ -133,6 +133,12 @@
   usable planner model it offers the editable message 'docs(<uuid>):
   <stage> documents' with 'Commit and approve' (POST /api/approvals with
   commit_message, NFR-06).
+  change-250201d5 (FR-01; audit-9d647a8e F-01): a review card of a stage
+  without evidence (review.engine set) shows the item's latest test run below
+  the engine line, 'Tests: …' as GET /api/items/activity returns it in
+  test_line, or 'Tests: not available (<message>)'. Each loadSession fetches
+  it once per distinct valid uuid; the lines (state.testLines) are part of the
+  drawn data, so a new line redraws.
   Copyright (c) 2026 William Watson. MIT License.
 */
 
@@ -146,6 +152,7 @@ const RESULT_CHARS = 2000;   // tool result shown in the browser; the model gets
 const COPIED_MS = 1500;      // change-fba779c0 (FR-07): how long Copy reads 'Copied'
 const END_SLACK = 24;        // change-94f50b11 (FR-04): px from the end that count as 'at the end'
 const STATE_DEBOUNCE = 300;  // change-94f50b11 (FR-05)
+const UUID_RE = /^[0-9a-f]{8}$/;  // change-250201d5 (FR-01): a work item id
 
 /* ---------- small helpers ---------- */
 function el(tag, className, text) {
@@ -272,6 +279,7 @@ export function initChat(api) {
     modelError: null,   // change-9796bd57 (FR-10): session id of a shown 'Model: ' error of the picker
     archived: false,    // change-d94195f2 (FR-05): the Sessions pane lists the archived sessions
     listSeq: 0,         // change-d94195f2 (FR-05): only the latest list request is drawn
+    testLines: new Map(),  // change-250201d5 (FR-01): uuid -> 'Tests: …' of the acceptance review cards
   };
 
   /* --- skeleton --- */
@@ -931,6 +939,8 @@ export function initChat(api) {
     if (r.engine) {
       const rc = r.engine.rc !== null && r.engine.rc !== undefined ? ` · rc ${r.engine.rc}` : '';
       card.append(el('div', 'small', `Engine: ${r.engine.status || 'unknown'}${rc}`));
+      const tests = state.testLines.get(r.uuid);  // change-250201d5 (FR-01): every review state
+      if (tests) card.append(el('div', 'small', tests));
     }
 
     const findings = r.findings || [];
@@ -1141,7 +1151,8 @@ export function initChat(api) {
   /* change-94f50b11 (FR-02): what a render shows, as JSON text */
   function drawKey() {
     return JSON.stringify({ view: state.view, models: state.models, profiles: state.profiles,
-      cardNotes: [...state.cardNotes], reviewNotes: [...state.reviewNotes] });
+      cardNotes: [...state.cardNotes], reviewNotes: [...state.reviewNotes],
+      testLines: [...state.testLines] });  // change-250201d5 (FR-01)
   }
 
   /* change-94f50b11 (FR-02): render only changed data, and not while the operator interacts */
@@ -1202,6 +1213,27 @@ export function initChat(api) {
     }
     requestDraw();  // change-94f50b11 (FR-02)
     refreshContext();
+    loadTestLines(id, state.view.events);  // change-250201d5 (FR-01)
+  }
+
+  /* change-250201d5 (FR-01): the latest test run of the item of each review of a stage without
+     evidence (review.engine set); one request per distinct valid uuid of this load */
+  function loadTestLines(id, events) {
+    const uuids = new Set();
+    for (const e of events || []) {
+      const r = e.type === 'review' ? e.review || {} : {};
+      if (r.engine && typeof r.uuid === 'string' && UUID_RE.test(r.uuid)) uuids.add(r.uuid);
+    }
+    for (const uuid of uuids) {
+      get(`/api/items/activity?uuid=${encodeURIComponent(uuid)}`)
+        .then(body => (body && typeof body.test_line === 'string' ? body.test_line : 'Tests: not available (no test line)'),
+          err => `Tests: not available (${err.message})`)
+        .then(line => {
+          if (id !== state.current) return;
+          state.testLines.set(uuid, line);
+          requestDraw();
+        });
+    }
   }
 
   function openSession(id, focus) {
@@ -1212,6 +1244,7 @@ export function initChat(api) {
     state.focus = focus || null;
     composerErr.textContent = '';
     state.modelError = null;  // change-9796bd57 (FR-10)
+    state.testLines = new Map();  // change-250201d5 (FR-01): the lines of this session's loads
     renderList();
     loadSession().then(() => settings.refresh());
   }

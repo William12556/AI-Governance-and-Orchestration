@@ -7,7 +7,9 @@ GET /api/items/        {items, warnings} from the work items service, and
 GET /api/items/{uuid}  one work item, or 404 {error}
 GET /api/items/activity?uuid=  engine runs, audit reports and test runs of
                        a work item (change-9d647a8e, FR-07); 400 {error}
-                       for a uuid that is not 8 hex digits
+                       for a uuid that is not 8 hex digits; test_line:
+                       status.test_line of the item, for the chat's
+                       acceptance review card (change-250201d5, FR-01)
 GET /api/items/stages  {stages: [{id, owner, gates, on_blocked, evidence}]}
                        of the manifest, for the details' stage table
                        (change-9d647a8e, FR-06; a separate route, so the
@@ -27,6 +29,7 @@ from aiohttp import web
 
 from manifest import ManifestError
 from services import items as items_service
+from services import status as status_service  # change-250201d5 (FR-01): test_line only
 
 
 def register(app: web.Application, ctx) -> None:
@@ -56,11 +59,16 @@ def register(app: web.Application, ctx) -> None:
         return web.json_response(found)
 
     async def activity(request: web.Request) -> web.Response:
-        """change-9d647a8e (FR-07): items_service.item_activity of ?uuid=."""
+        """
+        change-9d647a8e (FR-07): items_service.item_activity of ?uuid=;
+        change-250201d5 (FR-01): with test_line, status.test_line of the item.
+        """
         uuid = request.query.get("uuid", "")
         if not re.fullmatch(r"[0-9a-f]{8}", uuid):
             return web.json_response({"error": "uuid: must be 8 hex digits"}, status=400)
-        return web.json_response(await asyncio.to_thread(items_service.item_activity, ctx.project_root, uuid))
+        found = await asyncio.to_thread(items_service.item_activity, ctx.project_root, uuid)
+        line = await asyncio.to_thread(status_service.test_line, ctx.project_root, uuid)
+        return web.json_response({**found, "test_line": line})
 
     async def stage_info(request: web.Request) -> web.Response:
         """change-9d647a8e (FR-06): owner, gates and evidence of each manifest stage."""
