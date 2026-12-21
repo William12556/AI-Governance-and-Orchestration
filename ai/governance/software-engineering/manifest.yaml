@@ -201,3 +201,22 @@ documents:
       traceability: [design_refs, issue_refs, related_audits]
       notes: []
     approval_status: {from: null, to: null}
+
+# Task register rules of the web GUI (design-7d400678 §10.2, DEP-04;
+# change-af917615 FR-01). statuses: the Status keywords of ai/task.md
+# (P00.20); initial: a new row; linked: a row whose work item is in
+# progress; paused: statuses that pause a linked work item; reason_required:
+# actions that need the operator's reason; actions: the actions allowed per
+# status (plan, defer, park, drop, start, resume).
+task_register:
+  statuses: [Active, Planned, "Open — not raised", Deferred, Parked]
+  initial: "Open — not raised"
+  linked: Active
+  paused: [Deferred, Parked]
+  reason_required: [defer, park, drop]
+  actions:
+    "Open — not raised": [plan, defer, park, drop, start]
+    Planned: [defer, park, drop, start]
+    Active: [defer, park]
+    Deferred: [resume]
+    Parked: [resume]

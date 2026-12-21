@@ -6,6 +6,13 @@ model is installed per project (D-05). The engine locates the manifest next
 to its own ai/engine/ folder, validates it, and reads run types, gates,
 stages and paths from it. Every validation error names the file and field
 and stops the engine before any model call (FR-01-05, NFR-04).
+
+change-af917615 (FR-01): the optional task_register: block (design-7d400678
+§10.2, DEP-04) holds the web GUI's task register rules: statuses (a
+non-empty list of strings), initial and linked (among the statuses), paused
+(a subset of them), reason_required (among the actions) and actions (keys
+among the statuses, values among TASK_ACTIONS). A manifest without the
+block stays valid; Manifest.task_register is then None.
 """
 
 from __future__ import annotations
@@ -22,6 +29,10 @@ BUILT_IN_GATES = ("syntax", "reviewer")
 # change-3ea20c48 (amendment 1): ai/ derived from ai/core/src/; ENGINE_DIR unchanged
 AI_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 ENGINE_DIR = os.path.join(AI_DIR, "engine")
+
+
+# change-af917615 (FR-01): the actions a task_register: rule may name
+TASK_ACTIONS = ("plan", "defer", "park", "drop", "start", "resume")
 
 
 class ManifestError(Exception):
@@ -57,6 +68,20 @@ class DocumentSpec:
 
 
 @dataclass
+class TaskRegister:
+    """
+    The task register rules (manifest task_register:; design-7d400678 §10.2;
+    change-af917615 FR-01).
+    """
+    statuses: list[str]
+    initial: str
+    linked: str
+    paused: list[str]
+    reason_required: list[str]
+    actions: dict[str, list[str]]
+
+
+@dataclass
 class Manifest:
     path: str
     name: str
@@ -69,6 +94,8 @@ class Manifest:
     paths: dict[str, dict[str, Any]]
     # change-b82c3087: template metadata; empty when the manifest has no documents:
     documents: dict[str, DocumentSpec] = field(default_factory=dict)
+    # change-af917615 (FR-01): task register rules; None when the manifest has no task_register:
+    task_register: TaskRegister | None = None
 
     @property
     def model_dir(self) -> str:
@@ -255,6 +282,54 @@ def _load_documents(path: str, data: dict, folders: list[str]) -> dict[str, Docu
     return specs
 
 
+def _load_task_register(path: str, data: dict) -> TaskRegister | None:
+    """Validate the task_register: block (change-af917615, FR-01); None when absent."""
+    if "task_register" not in data:
+        return None
+    raw = data["task_register"]
+    base = "task_register"
+    if not isinstance(raw, dict):
+        raise _err(path, base, "must be a mapping")
+    statuses = raw.get("statuses")
+    if not isinstance(statuses, list) or not statuses or not all(isinstance(v, str) and v for v in statuses):
+        raise _err(path, f"{base}.statuses", "must be a non-empty list of non-empty strings")
+    if len(set(statuses)) != len(statuses):
+        raise _err(path, f"{base}.statuses", "must not repeat a status")
+    for key in ("initial", "linked"):
+        value = raw.get(key)
+        if not isinstance(value, str) or value not in statuses:
+            raise _err(path, f"{base}.{key}", f"must be one of the statuses: {', '.join(statuses)}")
+    paused = raw.get("paused", [])
+    if not isinstance(paused, list) or not all(isinstance(v, str) for v in paused):
+        raise _err(path, f"{base}.paused", "must be a list of statuses")
+    unknown = [v for v in paused if v not in statuses]
+    if unknown:
+        raise _err(path, f"{base}.paused", f"not a status: {', '.join(unknown)}")
+    reasons = raw.get("reason_required", [])
+    if not isinstance(reasons, list) or not all(isinstance(v, str) for v in reasons):
+        raise _err(path, f"{base}.reason_required", "must be a list of actions")
+    unknown = [v for v in reasons if v not in TASK_ACTIONS]
+    if unknown:
+        raise _err(path, f"{base}.reason_required",
+                   f"not an action: {', '.join(unknown)}; actions: {', '.join(TASK_ACTIONS)}")
+    actions = raw.get("actions")
+    if not isinstance(actions, dict):
+        raise _err(path, f"{base}.actions", "must be a mapping of status to a list of actions")
+    out: dict[str, list[str]] = {}
+    for status, allowed in actions.items():
+        if status not in statuses:
+            raise _err(path, f"{base}.actions", f"'{status}' is not a status")
+        where = f"{base}.actions.{status}"
+        if not isinstance(allowed, list) or not all(isinstance(v, str) for v in allowed):
+            raise _err(path, where, "must be a list of actions")
+        unknown = [v for v in allowed if v not in TASK_ACTIONS]
+        if unknown:
+            raise _err(path, where, f"not an action: {', '.join(unknown)}; actions: {', '.join(TASK_ACTIONS)}")
+        out[str(status)] = list(allowed)
+    return TaskRegister(statuses=list(statuses), initial=raw["initial"], linked=raw["linked"],
+                        paused=list(paused), reason_required=list(reasons), actions=out)
+
+
 def load_manifest(path: str) -> Manifest:
     """Load and validate a manifest file."""
     try:
@@ -372,7 +447,9 @@ def load_manifest(path: str) -> Manifest:
             raise _err(path, f"{where}.detect", "must name a stage on the path")
 
     documents = _load_documents(path, data, folders)  # change-b82c3087
+    task_register = _load_task_register(path, data)  # change-af917615 (FR-01)
 
     return Manifest(path=path, name=str(model["name"]), version=str(model["version"]),
                     workspace_folders=folders, writable_paths=writable, run_types=run_types,
-                    gates=gates, stages=stages, paths=paths, documents=documents)
+                    gates=gates, stages=stages, paths=paths, documents=documents,
+                    task_register=task_register)
