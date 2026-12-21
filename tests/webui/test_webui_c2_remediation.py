@@ -226,7 +226,7 @@ async function get(path) {
     const id = decodeURIComponent(one[1]);
     return { session: { id, title: id }, events: (CFG.events || {})[id] || [], reply: null, status: null };
   }
-  if (path.startsWith('/api/chat/sessions')) return { sessions: [] };
+  if (path.startsWith('/api/chat/sessions')) return { sessions: CFG.sessions || [] };
   throw new Error(`unexpected GET ${path}`);
 }
 async function post(path, body) {
@@ -345,21 +345,24 @@ def test_r3_r4_review_card_test_line(tmp_path):
 
 # --- R5, R6 (FR-03): api.openSession with session ids ---
 
-def _open(tmp_path: Path, calls: list) -> list[dict]:
-    out = run_chat(tmp_path, {"mode": "open", "openSession": _app_open_session(), "calls": calls, "lines": {}})
+def _open(tmp_path: Path, calls: list, sessions: list | None = None) -> list[dict]:
+    out = run_chat(tmp_path, {"mode": "open", "openSession": _app_open_session(), "calls": calls, "lines": {},
+                              "sessions": sessions or []})
     return out["calls"]
 
 
 @needs_node
 def test_r5_open_session_by_id(tmp_path):
     item, new, x = "item-1a2b3c4d", "new-5e6f7a8b", "x"
-    got = _open(tmp_path, [[item, None], [new, {"send": x}], ["project", None], ["new", None], ["1a2b3c4d", None]])
+    got = _open(tmp_path, [[item, None], [new, {"send": x}], ["project", None], ["new", None], ["1a2b3c4d", None]],
+                sessions=[{"id": new, "title": "New session N"}])
     by = {c["id"]: c for c in got}
     for c in got:
         assert c.get("error") is None, c
     # existing sessions: opened as they are, nothing created
     assert by[item]["result"] == {"id": item} and by[item]["posts"] == [] and by[item]["loaded"][-1] == item
-    assert by[new]["result"] == {"id": new} and new in by[new]["loaded"]
+    # resolves to the session's list entry, or {id} when it is not listed
+    assert by[new]["result"] == {"id": new, "title": "New session N"} and new in by[new]["loaded"]
     assert by[new]["posts"] == [f"/api/chat/sessions/{new}/messages " + json.dumps({"content": x}, separators=(",", ":"))]
     assert by["project"]["posts"] == [] and by["project"]["loaded"][-1] == "project"
     # 'new': a new session; an 8-hex id: the work item's session

@@ -1273,17 +1273,19 @@ export function initChat(api) {
     return body.session;
   }
 
-  /* change-250201d5 (FR-03): an existing session by its id; focus {send} sends text in it */
+  /* change-250201d5 (FR-03): an existing session by its id; focus {send} sends text in it.
+     Resolves to the session's list entry ({id, title, ...}), or {id} when it is not listed. */
   async function openExisting(id, focus, send) {
     if (show) show();
     await loadList();
+    const entry = state.sessions.find(s => s.id === id) || { id };
     if (send) {
       openSession(id);
       await sendText(id, send);
-      return { id };
+      return entry;
     }
     openSession(id, focus);
-    return { id };
+    return entry;
   }
 
   /* change-9d647a8e (FR-08): the New session path for api.openSession('new', {send}) */
