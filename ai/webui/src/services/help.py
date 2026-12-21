@@ -15,6 +15,7 @@ Serves three things, all read-only:
 
 from __future__ import annotations
 
+import os
 import re
 from pathlib import Path
 from typing import Any
@@ -84,13 +85,12 @@ def help_texts(project_root: str | Path, manifest: Any) -> dict[str, Any]:
     guides: [names], paths: {name: project-relative path}}.
     """
     found = guides(project_root, manifest)
-    root = Path(project_root).resolve()
+    root = Path(os.path.abspath(project_root))
     paths: dict[str, str] = {}
     for name, path in found.items():
-        try:
-            paths[name] = path.resolve().relative_to(root).as_posix()
-        except ValueError:
-            paths[name] = name
+        # not resolved: ai/governance may be a link to the framework's folder
+        rel = Path(os.path.relpath(os.path.abspath(path), root))
+        paths[name] = rel.as_posix() if not rel.as_posix().startswith("..") else name
     return {"manifest": manifest.help, "gui": load_catalogue(), "guides": list(found), "paths": paths}
 
 

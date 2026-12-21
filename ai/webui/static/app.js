@@ -13,6 +13,19 @@
   change-347c1afe (FR-02): api.active() is true while the screen is the one
   shown (the generation api.open checks); a queued redraw of an inactive
   screen draws nothing.
+  change-9d647a8e (FR-02): mouse-over tips. Every control of the active screen
+  and every navigation button gets its title from the help catalogue
+  (GET /api/help/): its data-tip id, else <screen>.<element id>, else
+  <screen>.<label slug>, else <screen>.<input kind>; stage.<id>, status.<name>
+  and doc.<kind> use the manifest help. A MutationObserver applies them after
+  each redraw. 'Show tips' is stored in localStorage key 'tips' (default on);
+  off removes the titles set from the catalogue. Each screen's h1 gets a help
+  button (?) that opens the Help screen at the screen's guide anchor.
+  api.help() returns the help texts, api.tips() and api.setTips(on) read and
+  set the switch.
+  change-9d647a8e (FR-08): api.openSession(id, focus) opens the Project
+  session ('project'), a new session ('new') or a work item's session (uuid)
+  in the chat region; focus {send: text} sends text as the operator message.
   No external library, no inline script or style (Content-Security-Policy).
   Copyright (c) 2026 William Watson. MIT License.
 */
@@ -104,12 +117,124 @@ function renderNav() {
     b.type = 'button';
     b.textContent = s.label;
     b.dataset.id = s.id;
+    b.dataset.tip = `screen.${s.id}`;  // change-9d647a8e (FR-02)
     b.classList.toggle('active', s.id === active);
     b.addEventListener('click', () => select(s.id));
     return b;
   });
   $('nav').replaceChildren(...buttons);
+  applyTips($('nav'), null);
 }
+
+/* ---------- help and tips (change-9d647a8e FR-02) ---------- */
+const TIPS_KEY = 'tips';
+let tipsOn = (() => { try { return localStorage.getItem(TIPS_KEY) !== 'off'; } catch { return true; } })();
+let helpData = null;      // GET /api/help/ result
+let helpRequest = null;   // its promise
+
+function loadHelp() {
+  if (!helpRequest) {
+    helpRequest = get('/api/help/').then(data => { helpData = data; refreshTips(); return data; },
+      err => { helpRequest = null; throw err; });
+  }
+  return helpRequest;
+}
+
+function tipText(id) {
+  if (!helpData || !id) return '';
+  const m = helpData.manifest || {}, gui = helpData.gui || {};
+  const [head, ...rest] = id.split('.');
+  const key = rest.join('.');
+  if (head === 'stage') return (m.stages || {})[key] || '';
+  if (head === 'status') return (m.statuses || {})[key] || '';
+  if (head === 'doc') return (m.documents || {})[key] || '';
+  if (head === 'screen') return ((gui.screens || {})[key] || {}).purpose || '';
+  return (gui.controls || {})[id] || '';
+}
+
+function tipSlug(text) {
+  return String(text || '').toLowerCase().replace(/[0-9]+/g, '').replace(/[^a-z]+/g, '-').replace(/^-+|-+$/g, '');
+}
+
+function labelOf(node) {
+  if (node.tagName === 'BUTTON') return node.textContent;
+  const own = node.getAttribute('aria-label') || node.getAttribute('placeholder');
+  if (own) return own;
+  if (node.id) {
+    const lab = document.querySelector(`label[for="${CSS.escape(node.id)}"]`);
+    if (lab) return lab.textContent;
+  }
+  const parent = node.closest('label');
+  return parent ? parent.textContent : '';
+}
+
+function kindOf(node) {
+  if (node.tagName === 'SELECT') return 'select';
+  if (node.tagName === 'TEXTAREA') return 'textarea';
+  if (node.tagName === 'INPUT') return node.type === 'checkbox' || node.type === 'search' ? node.type : 'text';
+  return '';
+}
+
+/* The tip text of one element of screen (null: the navigation) */
+function tipFor(node, screen) {
+  if (node.dataset.tip) return tipText(node.dataset.tip);
+  if (!screen) return '';
+  const ids = [];
+  if (node.id) ids.push(`${screen}.${node.id}`);
+  const slug = tipSlug(labelOf(node));
+  if (slug && !(node.tagName === 'BUTTON' && node.classList.contains('link'))) ids.push(`${screen}.${slug}`);
+  if (kindOf(node)) ids.push(`${screen}.${kindOf(node)}`);
+  for (const id of ids) { const text = tipText(id); if (text) return text; }
+  return '';
+}
+
+function applyTips(container, screen) {
+  if (!container) return;
+  for (const node of container.querySelectorAll('[data-tip], button, select, input, textarea')) {
+    if (node.dataset.tipSet === undefined && node.hasAttribute('title')) continue;  // the screen's own title
+    const text = tipsOn ? tipFor(node, screen) : '';
+    if (text) {
+      node.title = text;
+      node.dataset.tipSet = '1';
+    } else if (node.dataset.tipSet !== undefined) {
+      node.removeAttribute('title');
+      delete node.dataset.tipSet;
+    }
+  }
+}
+
+function refreshTips() {
+  applyTips($('nav'), null);
+  applyTips($('main'), active);
+}
+
+function setTips(on) {
+  tipsOn = !!on;
+  try { localStorage.setItem(TIPS_KEY, tipsOn ? 'on' : 'off'); } catch { /* storage unavailable: this page only */ }
+  refreshTips();
+}
+
+/* The help button (?) in the active screen's h1 (FR-17-04) */
+const helpButton = document.createElement('button');
+helpButton.type = 'button';
+helpButton.className = 'b sm helpq';
+helpButton.textContent = '?';
+helpButton.setAttribute('aria-label', 'Help for this screen');
+helpButton.dataset.tip = 'shell.help';
+helpButton.addEventListener('click', () => { if (active && active !== 'help') select('help', { screen: active }); });
+
+let tipQueued = false;
+const observer = new MutationObserver(() => {
+  if (tipQueued) return;
+  tipQueued = true;
+  requestAnimationFrame(() => {
+    tipQueued = false;
+    const h1 = $('main').querySelector('h1');
+    if (active && active !== 'help' && h1 && helpButton.parentNode !== h1) h1.append(helpButton);
+    applyTips($('main'), active);
+  });
+});
+observer.observe($('main'), { childList: true, subtree: true });
 
 async function select(id, params) {
   const screen = screens.find(s => s.id === id);
@@ -130,6 +255,11 @@ async function select(id, params) {
     active() { return mine === generation; },  // change-347c1afe (FR-02)
     // change-b6ea5352; change-94f50b11 (FR-04): focus {review} or {proposal}
     openPlannerSession(uuid, focus) { return chat ? chat.openItem(uuid, focus) : Promise.reject(new Error('chat not ready')); },
+    // change-9d647a8e (FR-08): id 'project', 'new' or a work item uuid; focus {send: text}
+    openSession(id, focus) { return chat ? chat.openSession(id, focus) : Promise.reject(new Error('chat not ready')); },
+    help: loadHelp,           // change-9d647a8e (FR-02, FR-03)
+    tips() { return tipsOn; },
+    setTips,
     on(type, callback) {
       if (mine !== generation) return;
       listen(type);
@@ -211,6 +341,7 @@ async function start() {
   $('address').textContent = shell.address;
   document.title = `AI-G&O · ${shell.project}`;
   screens = shell.screens;
+  loadHelp().catch(() => { /* no tips without the help texts */ });  // change-9d647a8e (FR-02)
   if (!screens.length) {
     renderNav();
     message('No screens installed.', false);

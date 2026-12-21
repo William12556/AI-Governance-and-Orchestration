@@ -179,3 +179,70 @@ def test_h13_help_plugin_listed(server, proj):
         return [(s["id"], s["label"], s["order"]) for s in (await r.json())["screens"]]
 
     assert ("help", "Help", 110) in with_client(app, go)
+
+
+# --- H5: tip ids and anchors ---
+
+_TIP_LITERAL = re.compile(r"""dataset\.tip\s*=\s*(['"])([^'"]+)\1""")
+_TIP_TEMPLATE = re.compile(r"dataset\.tip\s*=\s*`([a-z]+)\.\$\{")
+_SCREEN_JS = sorted(PLUGINS.glob("*/screen.js")) + [WEBUI / "static" / "app.js"]
+
+
+def _tip_ids() -> dict[str, set[str]]:
+    literal: set[str] = set()
+    prefixes: set[str] = set()
+    for path in _SCREEN_JS:
+        text = path.read_text()
+        literal |= {m.group(2) for m in _TIP_LITERAL.finditer(text)}
+        prefixes |= {m.group(1) for m in _TIP_TEMPLATE.finditer(text)}
+    return {"literal": literal, "prefixes": prefixes}
+
+
+def test_h5_every_data_tip_id_is_in_the_catalogue():
+    catalogue = help_service.load_catalogue()
+    ids = _tip_ids()
+    assert ids["literal"], "no data-tip ids found"
+    missing = sorted(i for i in ids["literal"] if i not in catalogue["controls"])
+    assert not missing, missing
+    # dynamic ids: only the manifest prefixes and screen.<plugin id>
+    assert ids["prefixes"] <= {"stage", "status", "doc", "screen"}, ids["prefixes"]
+
+
+def test_h5_every_screen_has_a_catalogue_entry():
+    catalogue = help_service.load_catalogue()
+    installed = {p.parent.name for p in PLUGINS.glob("*/plugin.yaml")}
+    assert installed <= set(catalogue["screens"]), installed - set(catalogue["screens"])
+
+
+# --- H14: static checks of the help screen and the changed screens ---
+
+CHANGED_JS = [PLUGINS / "help" / "screen.js", PLUGINS / "dashboard" / "screen.js", PLUGINS / "items" / "screen.js",
+              PLUGINS / "docs" / "screen.js", PLUGINS / "engine" / "screen.js", PLUGINS / "tests" / "screen.js",
+              PLUGINS / "logs" / "screen.js", WEBUI / "static" / "app.js", WEBUI / "static" / "chat.js"]
+
+
+def _code(path: Path) -> str:
+    """The script without /* */ and // comments (a // inside a string or regex may cut a line short)."""
+    text = re.sub(r"/\*.*?\*/", "", path.read_text(), flags=re.S)
+    return re.sub(r"(?m)(^|[^:'\"`\\])//.*$", r"\1", text)
+
+
+@pytest.mark.parametrize("path", CHANGED_JS, ids=lambda p: f"{p.parent.name}/{p.name}")
+def test_h14_no_inner_html_inline_style_or_script(path):
+    text = _code(path)
+    for banned in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(",
+                   "new Function", ".style.cssText", "setAttribute('style'", 'setAttribute("style"',
+                   "<script", "import('http", 'from "http', "from 'http"):
+        assert banned not in text, (path.name, banned)
+    assert not re.search(r"\.style\.(?!setProperty\('--)[a-zA-Z]+\s*=", text), path.name
+
+
+def test_h14_markdown_renderer_uses_create_element_and_text_content_only():
+    text = _code(PLUGINS / "help" / "screen.js")
+    start = text.index("export function renderMarkdown")
+    end = text.index("\n}\n", start)
+    body = text[start:end]
+    assert "createElement" in text and "textContent" in text
+    for banned in ("innerHTML", "innerText", "DOMParser", "createContextualFragment", "srcdoc"):
+        assert banned not in body
+    assert "noopener" in text and "_blank" in text

@@ -293,3 +293,22 @@ tr.tests-run{cursor:pointer}tr.tests-run:hover{background:var(--panel)}
 .git-screen .alert.warn{border-color:var(--warn)}
 .git-screen tr.grp td{background:var(--panel);font-weight:600;font-size:12px;padding:5px 8px}
 .git-screen .s-await{border-color:var(--warn);color:var(--warn)}
+/* help */
+/* change-9d647a8e (FR-03): Help screen, after the prototype's vHelp: guide list beside the rendered
+   guide; Markdown output of plugins/help/screen.js; search results */
+.help-bar{margin-bottom:6px}.help-bar input[type=search]{flex:1}
+.help-body{display:grid;grid-template-columns:minmax(160px,230px) minmax(0,1fr);gap:12px;margin-top:10px;align-items:start}
+.help-list{display:flex;flex-direction:column;gap:6px}
+.help-guide{display:flex;flex-direction:column;gap:1px}.help-guide.on{font-weight:600}
+.help-results .card{margin-top:6px;display:flex;flex-direction:column;gap:3px}
+.help-view{overflow-wrap:anywhere}.help-view>:first-child{margin-top:0}
+.help-view .mdh{scroll-margin-top:8px}.help-view .mdh.sel{background:var(--panel);border-radius:4px}
+.help-view h2.mdh{font-size:18px}.help-view h3.mdh{font-size:15px;margin:20px 0 6px}
+.help-view h4.mdh,.help-view h5.mdh,.help-view h6.mdh{font-size:14px;margin:14px 0 4px}
+.help-view .mdcode{font-family:var(--mono);font-size:12px;background:var(--panel);border-radius:6px;padding:8px 10px;white-space:pre-wrap;margin:6px 0}
+.help-view .mdtable{margin:6px 0}.help-view .mdlist{padding-left:22px}
+.help-view hr{border:0;border-top:1px solid var(--border)}.help-view .mdref{text-decoration:underline dotted}
+@media(max-width:900px){.help-body{grid-template-columns:minmax(0,1fr)}}
+/* tips */
+/* change-9d647a8e (FR-02, FR-17-04): the help button (?) in each screen's h1 */
+h1 .helpq{margin-left:10px;border-radius:50%;width:22px;height:22px;padding:0;font-weight:700;vertical-align:middle;line-height:1}

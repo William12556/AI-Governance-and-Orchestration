@@ -1309,5 +1309,18 @@ export function initChat(api) {
     openSession('project');
   }
   start();
-  return { openItem };  // change-b6ea5352 (FR-08); change-94f50b11 (FR-04): openItem(uuid, focus)
+  /* change-9d647a8e (FR-08): any session for the shell's api.openSession: 'project' and a work item
+     uuid through openItem, 'new' through the New session path; focus {send: text} sends text */
+  async function openAny(id, focus) {
+    if (id !== 'new') return openItem(id === 'project' ? null : id, focus);
+    const send = focus && typeof focus.send === 'string' ? focus.send : null;
+    const body = await post('/api/chat/sessions', { kind: 'new' });
+    if (show) show();
+    await loadList();
+    openSession(body.session.id);
+    if (send) await sendText(body.session.id, send);
+    return body.session;
+  }
+
+  return { openItem, openSession: openAny };  // change-b6ea5352 (FR-08); change-94f50b11 (FR-04); change-9d647a8e (FR-08)
 }
