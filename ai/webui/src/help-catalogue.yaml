@@ -1,0 +1,144 @@
+# Web GUI help catalogue (design-7d400678 §7.12; requirements FR-17-01;
+# change-9d647a8e FR-01, FR-02).
+#
+# screens: one entry per installed screen: title, one-line purpose (the
+#   navigation tip) and the anchor of the screen's section in
+#   ai/webui/doc/guide-webui.md (opened by the screen's help button).
+# controls: one text per control id. app.js gives each control of the active
+#   screen its tip from, in this order: its data-tip id; <screen>.<element id>;
+#   <screen>.<label slug> (the label in lower case, digits dropped, other
+#   characters joined by '-'); <screen>.<input kind> (checkbox, select,
+#   search, text, textarea). Ids stage.<id>, status.<name> and doc.<kind>
+#   take their text from the governance model's manifest help.
+# Screens of later batches (Task register, Audits, Settings) add their own
+# entries.
+
+screens:
+  dashboard:
+    title: Dashboard
+    purpose: "Start here: engine, budget, git and planner cards, the decisions waiting for you, the pipeline and notices."
+    anchor: 40-dashboard
+  items:
+    title: Work items
+    purpose: "Every work item with its stages, next action and details; approve stages from here."
+    anchor: 50-work-items
+  docs:
+    title: Documents
+    purpose: "Governance documents and the planner's proposals: review, accept, edit or reject."
+    anchor: 60-documents
+  engine:
+    title: Engine
+    purpose: "Start, stop and watch engine runs; gate results, the live log and the run history."
+    anchor: 80-engine
+  tests:
+    title: Tests
+    purpose: "Test plans, test runs on the configured targets and test results per work item."
+    anchor: 90-tests
+  logs:
+    title: Logs
+    purpose: "Engine logs and project log files; follow them and ask the planner about lines."
+    anchor: 110-logs
+  git:
+    title: Git
+    purpose: "Uncommitted changes by work item, commit, push and history."
+    anchor: 120-git
+  help:
+    title: Help
+    purpose: "The guides shipped in ai/, searchable, and the tips switch."
+    anchor: 140-help
+
+controls:
+  # shell
+  shell.help: "Opens the Help screen at this screen's section of the web GUI guide."
+  # dashboard
+  dashboard.engine-card: "The engine's state. Select the card to open the Engine screen."
+  dashboard.git-card: "Changed files and commits not pushed. Select the card to open the Git screen."
+  dashboard.budget-card: "The context budget the engine reported for its last run (warn at 80 %)."
+  dashboard.planner-card: "The planner model the chat uses and its provider."
+  dashboard.waiting: "A decision only you can make. Select it to open the place where you make it."
+  dashboard.pipeline: "Work items by current stage. Select a count to open Work items filtered to that stage."
+  # work items
+  items.search: "Filters the list by UUID or title."
+  items.itemFilter: "Shows only the work items whose current stage is this one."
+  items.show-closed: "Also lists work items whose documents are all closed."
+  items.checkbox: "Also lists work items whose documents are all closed."
+  items.row: "Select a work item to show its details below."
+  items.planner-session: "Opens this work item's planner session in the chat region."
+  items.review-and-approve: "Opens a review card for this stage in the item's planner session. Only you can approve; Approve runs approve.py."
+  items.doc-link: "Opens the document in the Documents screen."
+  items.run-link: "Opens the Engine screen at this run."
+  items.audit-link: "Opens the audit report in the Documents screen."
+  items.test-link: "Opens the Tests screen at this work item's test runs."
+  # documents
+  docs.search: "Filters the list by UUID, title or path."
+  docs.docKind: "Shows only documents of this kind."
+  docs.show-closed: "Also lists documents in closed/ folders."
+  docs.checkbox: "Also lists documents in closed/ folders."
+  docs.row: "Select a document or proposal to show it below."
+  docs.accept: "Writes the proposal to the file after a linter check."
+  docs.edit: "Edits the proposal's YAML before accepting it."
+  docs.save: "Saves your edit after the same checks as Accept."
+  docs.reject: "Rejects the proposal; the reason goes to the planner."
+  docs.send-rejection: "Rejects the proposal with your reason."
+  docs.cancel: "Closes the editor without a change."
+  docs.ask-planner-to-revise: "Sends your note on this group to the planner, which proposes a revision."
+  docs.send-to-planner: "Posts your note to the work item's planner session."
+  docs.edit-directly: "Edits this group yourself; a saved change resets the stage's approval."
+  docs.textarea: "YAML of the group; it is checked before it is written."
+  docs.text: "Your reason or note for the planner."
+  # engine
+  engine.engineTask: "The work item to run: only items whose loop stage is ready are listed."
+  engine.worker-model: "Worker model for this run only; the default comes from Settings."
+  engine.reviewer-model: "Reviewer model for this run only; the default comes from Settings."
+  engine.start-run: "Starts the engine's worker and reviewer loop for the selected work item."
+  engine.stop: "Asks the run to stop at its next check point; forced after 60 seconds."
+  engine.reset: "Clears the engine state (orchestrator.py --mode reset)."
+  engine.review-and-accept: "Opens the acceptance review of the shipped work item in its planner session."
+  engine.review-changes-in-git: "Opens the Git screen to review the changes of the run."
+  engine.stage-to-return-to: "The stage the BLOCKED work item returns to."
+  engine.return-to-stage: "Returns the BLOCKED work item to the selected stage."
+  engine.ask-planner-about-this-run: "Sends the run's gate results and log tail to the planner."
+  engine.back-to-current-run: "Shows the current run again instead of the history entry."
+  engine.all: "Shows all log lines."
+  engine.worker: "Shows the worker's log lines only."
+  engine.reviewer: "Shows the reviewer's log lines only."
+  engine.gates: "Shows the gate lines only."
+  engine.checkbox: "Keeps the log scrolled to the newest line."
+  # tests
+  tests.testSel: "The work item whose tests are shown and run."
+  tests.testTarget: "The test target: a named sequence of prepare, run and collect commands."
+  tests.testLevel: "Progressive validation level: targeted, integration or the full suite."
+  tests.testTargets: "Test paths for a targeted run, one per line; empty runs the whole suite."
+  tests.testRun: "Runs the target's prepare, run and collect commands; refused while the engine runs."
+  tests.testCancel: "Stops the running test run."
+  tests.testNext: "Selects the next validation level."
+  tests.write-test-plan-with-planner: "Asks the planner to propose a T04 test plan for this work item."
+  tests.propose-result-document-t: "Asks the planner to propose a T05 result document from the run output."
+  tests.create-issue-with-planner: "Asks the planner to propose a T06 issue for the failures."
+  tests.ask-planner-about-the-failures: "Sends the failures to the planner for an explanation."
+  # logs
+  logs.logSel: "The log file to show."
+  logs.logFilter: "Shows only lines containing this text."
+  logs.logFollow: "Keeps the newest lines in view as the file grows."
+  logs.logSession: "The planner session that receives Ask planner."
+  logs.logAsk: "Sends the filtered lines (at most 200) to the selected planner session."
+  logs.collect-from-local: "Runs the target's collect command to fetch its logs."
+  logs.file: "Opens this log file."
+  # git
+  git.checkbox: "Includes this file (or group) in the commit."
+  git.textarea: "The commit message, in Conventional Commits form."
+  git.draft-message-with-planner: "Asks the planner to propose a commit message for the selected files."
+  git.commit-file-s: "Commits only the selected files with this message."
+  git.fetch: "Fetches the remote to update ahead and behind."
+  git.push: "Pushes the branch's commits to its upstream."
+  git.pull-rebase-then-push: "Rebases on the upstream after a rejected push, then pushes."
+  git.continue-rebase-then-push: "Continues the stopped rebase after you resolved the conflicts, then pushes."
+  git.abort-rebase: "Abandons the stopped rebase and restores the branch."
+  # help
+  help.guide: "Opens this guide."
+  help.search: "Searches the headings and text of all guides."
+  help.result: "Opens the guide at this heading."
+  help.tips: "Shows or hides these mouse-over tips; stored in this browser."
+  help.question: "Your question for the planner."
+  help.ask: "Opens the Project session and sends your question; the planner answers from the guides."
+  help.link: "Opens the linked guide or section."

@@ -58,7 +58,8 @@ def test_t10_routes(server, fixture_root):
                        ("engine", "Engine", 50),  # change-4ada53af (operator decision 2026-12-19)
                        ("tests", "Tests", 60),  # change-c33c9452 (operator decision 2026-12-19)
                        ("logs", "Logs", 80),  # change-c33c9452 (operator decision 2026-12-19)
-                       ("git", "Git", 90)]  # change-4ada53af (operator decision 2026-12-19)
+                       ("git", "Git", 90),  # change-4ada53af (operator decision 2026-12-19)
+                       ("help", "Help", 110)]  # change-9d647a8e (FR-03)
 
     status, ctype, body = got["/api/dashboard/"]
     assert status == 200 and ctype.startswith("application/json")

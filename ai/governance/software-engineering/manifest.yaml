@@ -201,3 +201,31 @@ documents:
       traceability: [design_refs, issue_refs, related_audits]
       notes: []
     approval_status: {from: null, to: null}
+
+# Help texts for tips and the Help screen (design-7d400678 §10.3, DEP-10;
+# change-9d647a8e FR-01). Keys are this manifest's stage ids, the statuses it
+# declares (evidence complete_statuses, approval_status values,
+# task_register.statuses) and its document kinds. One or two sentences each.
+help:
+  stages:
+    issue: "The problem is recorded in a T06 issue document. The planner drafts it with you; the stage is complete when the issue has a recorded status."
+    change: "The fix is specified in a T07 change document. You approve it before a prompt is written."
+    prompt: "The planner writes the T03 prompt that the engine or a coding session implements. You approve it before the run."
+    implement: "The engine's worker and reviewer implement the prompt in a loop, with the syntax, pytest and reviewer gates. A BLOCKED run returns the item to the prompt stage."
+    accept: "You review the result, the gate outcomes and the latest test run, then approve acceptance. Approval closes the work item."
+  statuses:
+    open: "The issue is recorded and not yet investigated."
+    investigating: "The cause of the issue is being analysed."
+    resolved: "A change addressing the issue has been implemented."
+    verified: "The fix or change has been checked against its criteria."
+    closed: "The issue is finished; its documents move to closed/."
+    proposed: "The change is written and waits for your approval."
+    approved: "You approved the change; the prompt can be written."
+    implemented: "The change has been implemented and waits for verification."
+  documents:
+    issue: "T06 issue: what is wrong, how to reproduce it and its impact."
+    change: "T07 change: the requirements, design impact and implementation approach of a fix or feature."
+    prompt: "T03 prompt: the self-contained task for the engine or a coding session."
+    test: "T04 test plan: the test cases, scope and environment of a work item."
+    result: "T05 test result: counts, failures and coverage of a test run."
+    audit: "T08 audit: findings of a review of code or documents, with severity."
