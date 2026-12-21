@@ -11,9 +11,10 @@
   after a finished run 'Propose result document (T05)', after a failure
   'Create issue with planner' and 'Ask planner about the failures'; the
   item's test runs (a row shows that run's output).
-  Messages to the planner are sent through the chat routes: the item's
-  session (POST /api/chat/sessions {kind: item}, then the item session is
-  opened with api.openPlannerSession) or a new session ({kind: new}).
+  Messages to the planner are sent with api.openSession (change-9d647a8e
+  FR-08): the item's session (api.openSession(uuid, {send})) or a new
+  session (api.openSession('new', {send})); the session is opened in the
+  chat region.
   With no open work item the full-suite run is offered without an item.
   The prototype's "Simulated outcome" control is not built (design §7.13).
   Text is set with textContent only; no inline script or style (CSP).
@@ -152,14 +153,8 @@ export async function render(api) {
   }
 
   async function ask(kind, text) {
-    let session;
-    if (kind === 'item') {
-      session = (await api.post('/api/chat/sessions', { kind: 'item', uuid: st.uuid })).session;
-    } else {
-      session = (await api.post('/api/chat/sessions', { kind: 'new' })).session;
-    }
-    await api.post(`/api/chat/sessions/${encodeURIComponent(session.id)}/messages`, { content: text });
-    if (kind === 'item') await api.openPlannerSession(st.uuid);
+    // change-9d647a8e (FR-08): the shell opens the session and sends the text
+    const session = await api.openSession(kind === 'item' ? st.uuid : 'new', { send: text });
     st.note = kind === 'item' ? `Sent to the planner session of ${st.uuid}.` : `Sent to the new planner session "${session.title}".`;
     noteLine.textContent = st.note;
   }

@@ -8,7 +8,9 @@ Under /api/engine/, behind the security middleware:
                         (mcp-run.json) and its overrides, the engine roles of
                         ai/config.yaml, the items ready to run with their run
                         type, the current run's id, the item the run names,
-                        the stage after the loop stage and the stages before it
+                        the stage after the loop stage and the stages before it,
+                        and loop_gates: the loop stage's gates in manifest order
+                        (change-9d647a8e FR-09)
     GET  /runs          engine_control.runs(), newest first
     GET  /runs/{id}     {run, gates, log (last LOG_TAIL lines)}; 404 unknown id
     POST /start         {uuid, worker_model?, reviewer_model?}: a loop run of the
@@ -169,6 +171,7 @@ def status(project_root: Path, manifest, work: dict[str, Any], state_dir: Path) 
         "item": {"uuid": item["uuid"], "title": item["title"]} if item else (
             {"uuid": named, "title": ""} if named else None),
         "loop_stage": loop.id,
+        "loop_gates": list(loop.gates),  # change-9d647a8e (FR-09): gate table columns in manifest order
         "accept_stage": accept.id if accept else None,
         "stages_before": before,
     }

@@ -9,8 +9,8 @@
   and lists the collected files. "Ask planner about these lines" sends
   'Explain these log lines.' with the file name and the filtered lines (at
   most 200; the message says when they were cut) to the chosen session:
-  Project, or an open work item's session (opened in the chat region with
-  api.openPlannerSession).
+  Project, or an open work item's session, opened in the chat region with
+  api.openSession(id, {send}) (change-9d647a8e FR-08).
   A file larger than one read shows its last part only.
   Text is set with textContent only; no inline script or style (CSP).
   Copyright (c) 2026 William Watson. MIT License.
@@ -151,12 +151,7 @@ export async function render(api) {
     const cut = lines.length > MAX_LINES_SENT ? ` (the last ${MAX_LINES_SENT} of ${lines.length} lines)` : '';
     const filterText = st.filter ? `, filter "${st.filter}"` : '';
     const content = `${ASK_TEXT}\n\nFile: ${st.sel}${filterText}${cut}\n\`\`\`\n${sent.join('\n')}\n\`\`\``;
-    let id = 'project';
-    if (st.session !== 'project') {
-      id = (await api.post('/api/chat/sessions', { kind: 'item', uuid: st.session })).session.id;
-    }
-    await api.post(`/api/chat/sessions/${encodeURIComponent(id)}/messages`, { content });
-    if (st.session !== 'project') await api.openPlannerSession(st.session);
+    await api.openSession(st.session, { send: content });  // change-9d647a8e (FR-08): 'project' or a uuid
     setNote(`Sent ${sent.length} line(s) to the ${st.session === 'project' ? 'Project session' : `planner session of ${st.session}`}.`);
   }
 
