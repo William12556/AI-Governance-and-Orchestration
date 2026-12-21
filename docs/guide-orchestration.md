@@ -10,7 +10,7 @@ Created: 2026 June 18
 - [2.0 State Directory](#20-state-directory)
 - [3.0 Invocation](#30-invocation)
 - [4.0 Audit Loop](#40-audit-loop)
-- [5.0 overwatch](#50-overwatch)
+- [5.0 Web GUI](#50-web-gui)
 - [6.0 engine-mcp](#60-engine-mcp)
 - [Version History](#version-history)
 
@@ -108,18 +108,9 @@ See `docs/guide-audit-loop.md` for an overview and `ai/governance/software-engin
 
 ---
 
-## 5.0 overwatch
+## 5.0 Web GUI
 
-A read-only monitor for a downstream project's governance state, rendered to a self-contained browser page. Scans `ai/workspace/` and `ai/state/` each polling cycle and reports:
-
-- Inferred workflow phase (Idle, Change cycle, Loop execution, etc.)
-- Two-tier compliance alerts: coupling violations, UUID mismatches, invalid `tactical_brief`, naming convention failures
-- Open document registry grouped by UUID
-- Output: `overwatch.html` (project root, auto-refreshing) and `ai/dashboard-alerts.md`
-
-```bash
-python ai/webui/src/overwatch.py [--project PATH] [--interval N]
-```
+The web GUI (`ai/webui/start`) is the operator console of a downstream project. Its Dashboard and Engine screens show the engine state, context budget, workflow phase and pending decisions that the former read-only monitor reported; the Work items screen groups documents by UUID. The former monitor and its `ai/dashboard-alerts.md` output are removed (change-9d647a8e). See `ai/webui/doc/guide-webui.md`.
 
 The govwatch TUI is retired (change-5bcd46ad).
 
@@ -150,15 +141,16 @@ Setup instructions: P10.8 in `ai/governance/software-engineering/governance.md`
 | Version | Date | Description |
 |---|---|---|
 | 1.0 | 2026-06-18 | Initial document; content relocated from README.md Orchestration section |
-| 1.1 | 2026-09-25 | change-5bcd46ad: engine and governance paths; terms AEL → engine, Ralph Loop → loop, ael-mcp → engine-mcp; §5.0 govwatch replaced by overwatch |
+| 1.1 | 2026-09-25 | change-5bcd46ad: engine and governance paths; terms AEL → engine, Ralph Loop → loop, ael-mcp → engine-mcp; §5.0 govwatch replaced by the former monitor |
 | 1.2 | 2026-10-01 | engine-mcp: work_status; tracked prompt tasks only (change-793992ae) |
 | 1.3 | 2026-10-01 | Terminology: Strategic Domain → planner, Tactical Domain → worker and reviewer (change-155cc014) |
-| 1.4 | 2026-10-01 | Overwatch phase label: Loop execution (audit-14e05e35 M-03, change-82dbf16a) |
+| 1.4 | 2026-10-01 | Monitor phase label: Loop execution (audit-14e05e35 M-03, change-82dbf16a) |
 | 1.5 | 2026-10-01 | State files: review-result.txt not read (change-82dbf16a iteration 2, audit-14e05e35 follow-up, F-06) |
-| 1.6 | 2026-10-23 | Overwatch command path: ai/src/overwatch.py → ai/webui/src/overwatch.py (change-14cf601f) |
+| 1.6 | 2026-10-23 | Monitor command path: ai/src/ → ai/webui/src/ (change-14cf601f) |
 | 1.7 | 2026-11-03 | Internal links changed from Obsidian anchor syntax to GitHub heading anchors; Table of Contents formatted as a bulleted list |
 | 1.8 | 2026-11-14 | §1.0 `context` row: context-window configuration as built; model directory path and `config.json` removed (report-53b0e016 F-02; change-d42e64a9, change-86c958dd) |
 | 1.9 | 2026-12-16 | §1.0 `context` row: the provider's live context window first (change-0ba10345) |
+| 1.10 | 2026-12-21 | §5.0: the former read-only monitor removed; section now describes the web GUI (change-9d647a8e, FR-05) |
 
 ---
 

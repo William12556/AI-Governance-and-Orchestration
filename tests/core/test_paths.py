@@ -46,6 +46,6 @@ def test_t16_paths_imports_no_other_component():
         elif isinstance(node, ast.ImportFrom):
             names.append(node.module or "")
     forbidden = {"orchestrator", "approve", "gates", "linter", "protocol_checker", "server",
-                 "overwatch", "security", "plugins", "events"}
+                 "security", "plugins", "events"}
     assert not [n for n in names if n.split(".")[0] in forbidden or n.startswith("ai.")], names
     assert set(n.split(".")[0] for n in names) <= {"__future__", "os", "pathlib", "yaml"}

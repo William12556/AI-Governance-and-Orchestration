@@ -208,15 +208,6 @@ def test_work_status_validates_project(tmp_path):
     assert "error" in json.loads(server.work_status(str(tmp_path / "missing")))
 
 
-def test_overwatch_reads_configured_state_dir(tmp_path):
-    sys.path.insert(0, os.path.join(REPO, "ai", "webui", "src"))
-    import overwatch
-    (tmp_path / "ai").mkdir()
-    assert overwatch.resolve_paths(tmp_path).engine_state == tmp_path / "ai" / "state"
-    (tmp_path / "ai" / "config.yaml").write_text('loop:\n  state_dir: "ai/runtime"\n')
-    assert overwatch.resolve_paths(tmp_path).engine_state == tmp_path / "ai" / "runtime"
-
-
 # --- change-3ea20c48: stages.py lookup (ai/core/src/, fallback ai/engine/src/) ---
 
 def _bare_project(tmp_path):

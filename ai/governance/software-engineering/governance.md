@@ -585,7 +585,6 @@ deprecated/
 ai/workspace/report/
 ai/workspace/ai/
 ai/state/
-ai/dashboard-alerts.md
 ai/chat/sessions/
 ai-local/
 
@@ -611,7 +610,7 @@ test.txt
   - P10.5 Traceability Matrix
      - Create skeleton trace-traceability-matrix-master.md in ai/workspace/trace/
   - P10.6 Project folder structure
-    - ai/ holds framework files plus only the project files declared in the layout below (config.yaml, context.md, task.md, approvals.yaml, state/, logs/, dashboard-alerts.md, chat/, workspace/)
+    - ai/ holds framework files plus only the project files declared in the layout below (config.yaml, context.md, task.md, approvals.yaml, state/, logs/, chat/, workspace/)
     - Framework-owned folders: ai/engine/, ai/core/, ai/webui/, ai/governance/<model>/, ai/profiles/; propagation replaces their contents. All other ai/ content is project-owned (proposal-5bcd46ad)
     - A project in the pre-5bcd46ad layout (ai/ael/, ai/governance.md) is migrated once with bin/migrate-layout.sh before propagation
     - Any other project file belongs outside ai/; bin/propagate.sh relocates such files, and retired framework files, to ai-local/ and logs them in ai-local/RELOCATED.md
@@ -625,14 +624,13 @@ test.txt
         │   │   └── software-engineering/  # Framework-owned: governance model (this document, templates, planner-profile.yaml)
         │   ├── profiles/             # Framework-owned: model profiles
         │   ├── core/                 # Framework-owned: code shared by engine and web GUI
-        │   ├── webui/                # Framework-owned: web GUI (ai/webui/start) and Overwatch
+        │   ├── webui/                # Framework-owned: web GUI (ai/webui/start)
         │   ├── config.yaml           # Engine configuration (project-owned, git-tracked)
         │   ├── context.md            # engine profile only — worker/reviewer context (team shared)
         │   ├── task.md                # open-work register (git-tracked)
         │   ├── approvals.yaml        # operator approvals, written and committed by ai/engine/src/approve.py (git-tracked)
         │   ├── state/                # engine loop state (ephemeral, excluded from git)
         │   ├── logs/                 # engine run-log archive (log_archive_dir)
-        │   ├── dashboard-alerts.md   # overwatch output (excluded from git)
         │   ├── chat/                 # web GUI planner chat: profiles.yaml (git-tracked), sessions/ (excluded from git); never changed by propagation
         │   └── workspace/            # Framework execution space
         │       ├── report/            # Reports (excluded from git)
@@ -1294,7 +1292,7 @@ See [workflow.md](workflow.md).
 | 10.4    | 2026-09-23 | P10.6: logs/ added to the declared project set and layout; bin/propagate.sh never deletes — retired framework files are relocated to ai-local/ with project files, labelled, for human deletion. Non-breaking. |
 | 10.5    | 2026-09-23 | P10.6: locally edited framework files are backed up to ai-local/ before propagation overwrites them. Non-breaking. |
 | 10.6 | 2026-09-25 | Project rename: title LLM Orchestration Framework → AI Governance and Orchestration Framework; LLM-G&O → AI-G&O in P10 and P11 notes. Historical row 5.4 unchanged. Non-breaking. |
-| 11.0 | 2026-09-25 | Layout and terminology migration (change-5bcd46ad): governance model at ai/governance/software-engineering/; ai/ael/ → ai/engine/; project configuration ai/ael/config.yaml → ai/config.yaml; state ai/state/ralph/ → ai/state/; terms AEL → engine, Ralph Loop → loop, RALPH-BLOCKED.md → BLOCKED.md, .ralph-complete/.ralph-timeout → .complete/.timeout, target_profile ael → engine (legacy value accepted); ael-mcp → engine-mcp in ai/engine/mcp/; govwatch retired (overwatch remains). P10.6 layout and ownership updated. Breaking: downstream projects run bin/migrate-layout.sh, then bin/propagate.sh --allow-major. |
+| 11.0 | 2026-09-25 | Layout and terminology migration (change-5bcd46ad): governance model at ai/governance/software-engineering/; ai/ael/ → ai/engine/; project configuration ai/ael/config.yaml → ai/config.yaml; state ai/state/ralph/ → ai/state/; terms AEL → engine, Ralph Loop → loop, RALPH-BLOCKED.md → BLOCKED.md, .ralph-complete/.ralph-timeout → .complete/.timeout, target_profile ael → engine (legacy value accepted); ael-mcp → engine-mcp in ai/engine/mcp/; govwatch retired (the former monitor remained). P10.6 layout and ownership updated. Breaking: downstream projects run bin/migrate-layout.sh, then bin/propagate.sh --allow-major. |
 | 11.1 | 2026-10-01 | P10.4 recipe location: audit recipes moved to the governance model; run types declared in manifest.yaml (change-e58fd295) |
 | 11.2 | 2026-10-01 | P10.6: ai/approvals.yaml declared as a project file (operator approvals, change-ee5357ec) |
 | 11.3 | 2026-10-01 | P00 engine-mcp: work_status tool; loop and worker runs only for T03 prompts inside ai/workspace/ (change-793992ae) |
@@ -1303,7 +1301,7 @@ See [workflow.md](workflow.md).
 | 12.2 | 2026-10-01 | P00.11 state files: review-result.txt not read; P13.3 task file must be the approved prompt in ai/workspace/prompt/ (change-82dbf16a iteration 2, audit-14e05e35 follow-up) |
 | 12.3 | 2026-10-09 | P15.3, P15.7, P15.10, P15.11, P15.15, P15.18: every file under tests/ is permanent and is never archived; ephemeral validation scripts retired; diagnostics run outside the repository; component subdirectories optional; test files named by behaviour with covered UUIDs in the module docstring; T04 closes after a full-suite pass with pytest path and commit in notes; closed tests change only under P03/P04 (sourced from GTach). Non-breaking. |
 | 12.4 | 2026-10-23 | P00.20: task register holds all open work (open triples, items not yet raised, deferred and parked items) in a four-column table with a leading Status keyword (sourced from GTach). P11.7 (framework-development requirements) and the P10.6 framework-repository notes removed; they apply only to the framework repository and are kept there. P11.7 reserved. Non-breaking. |
-| 12.5 | 2026-10-23 | P10.6: framework source organised by component; ai/src/ replaced by ai/webui/ (Overwatch) and ai/core/ (reserved) (change-14cf601f). Non-breaking. |
+| 12.5 | 2026-10-23 | P10.6: framework source organised by component; ai/src/ replaced by ai/webui/ (the former monitor) and ai/core/ (reserved) (change-14cf601f). Non-breaking. |
 | 12.6 | 2026-11-03 | Internal links changed from Obsidian anchor syntax to GitHub heading anchors; Table of Contents formatted as a bulleted list. Non-breaking. |
 | 12.7 | 2026-11-04 | P00.10 cross-linking and P12.9: GitHub heading anchors replace Obsidian internal link syntax for all documents; anchor rule stated. Non-breaking. |
 | 12.8 | 2026-11-05 | P00.11 state files: `run.json` run record (change-b8a6c445). Non-breaking. |
@@ -1317,6 +1315,7 @@ See [workflow.md](workflow.md).
 | 12.16 | 2026-12-04 | P10.2 .gitignore: `ai/chat/sessions/`; P10.6: `ai/chat/` declared project-owned (web GUI profiles and sessions; never changed by propagation) and shown in the layout; layout comments for `ai/core/` and `ai/webui/` updated; manifest `documents:` block (template metadata) added (change-b82c3087). Non-breaking. |
 | 12.17 | 2026-12-06 | P10.6 layout: the governance model folder holds `planner-profile.yaml`, the planner profile used by the web GUI planner chat (requirements-7d400678 DEP-05; change-e534ddb0). Non-breaking. |
 | 12.18 | 2026-12-17 | P10.8 engine setup: context-window resolution order corrected to the provider's live value first, then context.model_context_windows, context.context_window and the default 32,768 (change-0ba10345; audit-0ba10345 O-06); P13.2 tactical_brief gate wording aligned. Non-breaking. |
+| 12.19 | 2026-12-21 | P10.6: the former read-only monitor (ai/webui/src/) and its ai/dashboard-alerts.md output removed; dashboard-alerts.md is no longer a declared project file and is dropped from the .gitignore template; the Dashboard and Engine screens of the web GUI show the state it reported. Propagation relocates a downstream copy to ai-local/ (change-9d647a8e, FR-05; requirements-7d400678 FR-14-03, DEP-11). Non-breaking. |
 
 ---
 [Return to Table of Contents](#table-of-contents)

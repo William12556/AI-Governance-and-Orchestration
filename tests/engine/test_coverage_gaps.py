@@ -2,8 +2,8 @@
 
 B: audit-b8c75bac F-03 (X05, X06, X16, X17).
 A: audit-caab2052 §8.0, re-measured 2026-11-14: pure helper functions that had
-no direct test. The stage tests of the change (E, F) are in test_stages.py and
-the Overwatch tests (C) in tests/webui/test_overwatch.py.
+no direct test. The stage tests of the change (E, F) are in test_stages.py;
+the monitor tests (C) were removed with the monitor (change-9d647a8e, FR-05).
 """
 
 import argparse

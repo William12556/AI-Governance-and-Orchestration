@@ -70,7 +70,7 @@ bin/propagate.sh /path/to/your/projects/<project-name>
 cd /path/to/your/projects/<project-name>
 ```
 
-`bin/propagate.sh` copies the `ai/` directory into the downstream project, skipping project-local files (`config.yaml`, `context.md`, `task.md`, `workspace/`, `state/`, `logs/`, `dashboard-alerts.md`). Other target files absent from the source are moved to `ai-local/` and labelled as retired framework files or project content; the script never deletes, and locally edited framework files are backed up to `ai-local/` before being overwritten. The preview lists each relocation and backup before confirmation. Run from the framework repository root.
+`bin/propagate.sh` copies the `ai/` directory into the downstream project, skipping project-local files (`config.yaml`, `context.md`, `task.md`, `workspace/`, `state/`, `logs/`, `approvals.yaml`, `chat/`). Other target files absent from the source are moved to `ai-local/` and labelled as retired framework files or project content; the script never deletes, and locally edited framework files are backed up to `ai-local/` before being overwritten. The preview lists each relocation and backup before confirmation. Run from the framework repository root.
 
 ### 3.3 Create a Python virtual environment
 
@@ -220,6 +220,7 @@ The planner coordinates each step. Human approval gates are required before requ
 | 1.14 | 2026-11-03 | Internal links changed from Obsidian anchor syntax to GitHub heading anchors; Table of Contents formatted as a bulleted list |
 | 1.15 | 2026-11-06 | §5.1: model_context_windows used before the live oMLX query (change-86c958dd) |
 | 1.16 | 2026-12-16 | §5.1: model_context_windows used when the provider gives no live value (change-0ba10345) |
+| 1.17 | 2026-12-21 | §3.2: `dashboard-alerts.md` no longer a project-local file; `approvals.yaml` and `chat/` listed (change-9d647a8e, FR-05) |
 
 ---
 

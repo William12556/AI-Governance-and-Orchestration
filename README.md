@@ -128,7 +128,7 @@ Full walkthrough: [docs/guide-getting-started.md](docs/guide-getting-started.md)
 | Local inference setup | [Devstral](docs/setup-apple-silicon-mlx.md), [Magistral reviewer](docs/setup-apple-silicon-mlx-magistral.md), [North Mini Code](docs/setup-apple-silicon-mlx-north-mini-code.md) |
 | Engine orchestration | [docs/guide-orchestration.md](docs/guide-orchestration.md) |
 | Starting the engine from the planner (engine-mcp) | [docs/guide-orchestration.md](docs/guide-orchestration.md) §6.0 |
-| Monitoring (overwatch) | [docs/guide-orchestration.md](docs/guide-orchestration.md) §5.0 |
+| Monitoring (web GUI) | [docs/guide-orchestration.md](docs/guide-orchestration.md) §5.0; `ai/webui/doc/guide-webui.md` |
 | Software engineering governance | [ai/governance/software-engineering/governance.md](ai/governance/software-engineering/governance.md) |
 | Developers | [docs/guide-install.md](docs/guide-install.md) §3.0 (developer install, propagation, migration, release); [CLAUDE.md](CLAUDE.md); `dev/` |
 
@@ -187,13 +187,14 @@ This framework is experimental, serving as a learning exercise in AI agent gover
 | 3.8 | 2026-09-25 | Project rename: LLM-G&O → AI-G&O (report-rename-ai-go-2026-09-25) |
 | 3.9 | 2026-09-25 | change-5bcd46ad: layout and terminology migration (engine and governance paths; AEL → engine, Ralph Loop → loop, ael-mcp → engine-mcp) |
 | 4.0 | 2026-09-29 | Simplified to user content; reframed for AI-G&O pivot (governance models, planner/worker/reviewer roles, provider choice per D-16); Status section marks planned items; developer content moved to docs/guide-install.md §3.0; RATIONALE.md link and motivation paragraph removed; profile table and requirements condensed |
-| 4.1 | 2026-09-29 | Review corrections: leading blank line removed; scope sentence (D-01, D-02); planner client wording matches §2.2; Node.js requirement; web interface wording; engine-mcp and overwatch documentation rows |
+| 4.1 | 2026-09-29 | Review corrections: leading blank line removed; scope sentence (D-01, D-02); planner client wording matches §2.2; Node.js requirement; web interface wording; engine-mcp and monitor documentation rows |
 | 4.2 | 2026-10-14 | §2.2: Mistral API engine roles available, Anthropic API live check pending, per-role provider binding replaces the single-oMLX statement; §3.0: inference row covers API roles |
 | 4.3 | 2026-10-31 | §1.0: added GTach as an example project |
 | 4.4 | 2026-11-03 | Internal links changed from Obsidian anchor syntax to GitHub heading anchors |
 | 4.5 | 2026-11-03 | Table of Contents formatted as a bulleted list |
 | 4.6 | 2026-11-14 | §2.2: manual worker with Mistral Vibe has a profile (documented, not tested) |
 | 4.7 | 2026-12-08 | §2.3: web interface prototype image, marked *Planned* |
+| 4.8 | 2026-12-21 | §6.0: monitoring row points to the web GUI; the former read-only monitor is removed (change-9d647a8e, FR-05) |
 
 ---
 

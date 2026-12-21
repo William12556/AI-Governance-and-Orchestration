@@ -91,18 +91,18 @@ determines the worker/reviewer context file name, skills directory, and engine c
 
 ## 2.2 Monitoring Tools
 
-**overwatch** — a read-only monitor that renders a downstream project's
-governance state to a self-contained browser page. Run from the project root:
+**web GUI** — the operator console of a downstream project. Run from the
+project root:
 
 ```bash
-python ai/webui/src/overwatch.py [--project PATH] [--interval N]
+ai/webui/start [--no-browser]
 ```
 
-Provides: inferred workflow phase, two-tier compliance alerts (coupling
-violations, `tactical_brief` validity, naming convention) and a document
-registry grouped by UUID. Writes `overwatch.html` (project root) and
-`ai/dashboard-alerts.md` each scan cycle. govwatch (TUI) is retired
-(change-5bcd46ad).
+The Dashboard and Engine screens show the engine state, context budget,
+workflow phase and pending decisions that the former read-only monitor
+reported; the Work items screen groups documents by UUID. The operator guide
+is `ai/webui/doc/guide-webui.md`. govwatch (TUI) is retired
+(change-5bcd46ad); the former monitor is removed (change-9d647a8e).
 
 [Return to Table of Contents](#table-of-contents)
 
@@ -329,13 +329,14 @@ any document.
 | 0.12 | 2026-07-08 | §4.0/§5.0/§7.0: replaced retired `budget.py` file-existence gate with direct `omlx_model_status` (mcp_omlx) query before authoring AEL-targeted T04 prompts; `context-budget.md` now written automatically by the orchestrator at AEL runtime (change-d42e64a9) |
 | 0.13 | 2026-08-19 | Synced with governance v9.13: added Option C (Claude Code manual invocation) to §2.0 alongside Options A/B; corrected stale `ai/profiles/claude.md` → `ai/profiles/claude-code.md` reference in §2.0 and §2.1; flattened §4.0 workflow block to present Options A/B/C as one selection set, matching governance §1.10.3 structure |
 | 0.14 | 2026-08-21 | Synced with governance v9.16: added §3.0 Governance bullet for `ai/task.md` open-work register maintenance (P00 §1.1.20); added §6.1 exemption note for `ai/task.md` |
-| 0.15 | 2026-09-25 | Synced with governance v11.0 (change-5bcd46ad): paths under ai/governance/software-engineering/ and ai/engine/; terms AEL → engine, Ralph Loop → loop, ael-mcp → engine-mcp; §2.2 govwatch replaced by overwatch |
+| 0.15 | 2026-09-25 | Synced with governance v11.0 (change-5bcd46ad): paths under ai/governance/software-engineering/ and ai/engine/; terms AEL → engine, Ralph Loop → loop, ael-mcp → engine-mcp; §2.2 govwatch replaced by the former monitor |
 | 0.16 | 2026-10-01 | Option B: work_status tool; tracked prompt tasks only (change-793992ae) |
 | 0.17 | 2026-10-01 | Terminology: Strategic Domain → planner, Tactical Domain → worker and reviewer (change-155cc014) |
 | 0.18 | 2026-10-01 | §2.0 three agent roles replace the two-domain table; §2.1 heading; context file wording; §4.0 approvals recorded with approve.py (audit-14e05e35 M-03, change-82dbf16a, L-15) |
 | 0.19 | 2026-10-23 | Synced with governance v12.4: §3.0 and §6.1 task register holds all open work with a Status keyword (P00.20) |
-| 0.20 | 2026-10-23 | Overwatch command path: ai/src/overwatch.py → ai/webui/src/overwatch.py (change-14cf601f) |
+| 0.20 | 2026-10-23 | Monitor command path: ai/src/ → ai/webui/src/ (change-14cf601f) |
 | 0.21 | 2026-11-14 | Layout conformance with README.md v4.5: Table of Contents formatted as a bulleted list (dev/task.md work item 7a) |
+| 0.22 | 2026-12-21 | §2.2: the former read-only monitor removed; the web GUI replaces it (change-9d647a8e, FR-05) |
 
 ---
 

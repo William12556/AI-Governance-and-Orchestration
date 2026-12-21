@@ -45,7 +45,7 @@ State files reside in `ai/state/` (configured via `loop.state_dir` in `config.ya
 | `.complete` | Orchestrator | Completion marker (see §5.0 for content variants) |
 | `BLOCKED.md` | Worker | Unrecoverable failure details; seeds T06 issue |
 | `context-budget.md` | Orchestrator | Context window sizing report for planner |
-| `run.json` | Orchestrator | Run record: mode, task file, pid, start and end time, exit code. Written at start and again at the end of every run after logging starts; Overwatch derives the engine status from it (change-b8a6c445). When the run ends with an exception, `rc` is null and `error` names the exception type (change-86c958dd); an interrupt (Ctrl-C) is recorded as `CancelledError` |
+| `run.json` | Orchestrator | Run record: mode, task file, pid, start and end time, exit code. Written at start and again at the end of every run after logging starts; the web GUI and engine-mcp derive the engine status from it (change-b8a6c445). When the run ends with an exception, `rc` is null and `error` names the exception type (change-86c958dd); an interrupt (Ctrl-C) is recorded as `CancelledError` |
 | `STOP` | Operator (GUI, `engine-mcp` `stop_engine`) | Stop request: requester on the first line, then the time. The run ends at its next check point (before a model call, after a tool call, between phases and iterations) with exit code 4 and removes it; a `STOP` older than the run's start is removed with a warning and ignored; removed by reset (change-4ada53af) |
 | `STOPPED.md` | Orchestrator | Written when a run stops on `STOP`: time, iteration, phase (work, review, gate, start) and requester; `run.json` then has `stopped: "requested"` and `rc` 4 (a forced stop from the GUI: `stopped: "forced"`, `rc` null); removed by reset (change-4ada53af) |
 | `engine_<timestamp>.LOG` | Orchestrator | Full debug log; preserved across reset |
@@ -382,6 +382,7 @@ Related refusals (change-82dbf16a): `write refused: … is or contains an engine
 | 1.36 | 2026-11-18 | §3.0: null and non-mapping `context:` and `execution:` blocks; unconvertible YAML values (change-f68d51c2) |
 | 1.37 | 2026-12-16 | §3.0 and §6.5: context-window order, provider's live value first, default 32,768 (change-0ba10345) |
 | 1.38 | 2026-12-19 | §2.1: `STOP` and `STOPPED.md`; §5.0: exit code 4, stopped on request (change-4ada53af) |
+| 1.39 | 2026-12-21 | §2.1 `run.json`: the engine status reader is the web GUI and engine-mcp; the former monitor is removed (change-9d647a8e, FR-05) |
 
 ---
 

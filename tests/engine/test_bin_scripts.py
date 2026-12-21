@@ -115,7 +115,7 @@ def _tarball(tmp_path, layout):
         (stage / "ai" / "governance.md").write_text("# old layout\n")
     else:
         shutil.copytree(os.path.join(REPO, "ai"), stage / "ai", ignore=_IGNORE)
-        for name in ("state", "logs", "workspace", "config.yaml", "dashboard-alerts.md"):
+        for name in ("state", "logs", "workspace", "config.yaml"):
             target = stage / "ai" / name
             if target.is_dir():
                 shutil.rmtree(target)
