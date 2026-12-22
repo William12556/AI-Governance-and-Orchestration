@@ -3,7 +3,7 @@
 Created: 2026 November 30
 
 **UUID:** `7d400678`
-**Status:** Approved 2026-11-30 (v1.0); amended 2026-12-03 (v1.1 to v1.3) and 2026-12-04 (v1.4 to v1.6) and 2026-12-07 (v1.7 and v1.8) and 2026-12-08 (v1.9) and 2026-12-11 (v1.10 and v1.11) and 2026-12-12 (v1.12 and v1.13) and 2026-12-16 (v1.14 and v1.15) and 2026-12-17 (v1.16 to v1.21) and 2026-12-18 (v1.22); 2026-12-19 (v1.23 to v1.25, approved by the operator); 2026-12-20 (v1.26, operator decisions).
+**Status:** Approved 2026-11-30 (v1.0); amended 2026-12-03 (v1.1 to v1.3) and 2026-12-04 (v1.4 to v1.6) and 2026-12-07 (v1.7 and v1.8) and 2026-12-08 (v1.9) and 2026-12-11 (v1.10 and v1.11) and 2026-12-12 (v1.12 and v1.13) and 2026-12-16 (v1.14 and v1.15) and 2026-12-17 (v1.16 to v1.21) and 2026-12-18 (v1.22); 2026-12-19 (v1.23 to v1.25, approved by the operator); 2026-12-20 (v1.26, operator decisions); 2026-12-22 (v1.27, operator decisions).
 **Requirements:** `dev/requirements/requirements-7d400678-web-gui.md` v1.1 (v1.0 approved 2026-11-30)
 **Prototype:** `dev/mockups/webui-prototype.html`
 
@@ -121,15 +121,16 @@ browser ──HTTP/SSE──> GUI server (one process, asyncio)
 | Documents | `GET /api/docs`, `GET /api/docs/view?path=<document>`, `POST /api/docs/{uuid}/{kind}` | List, read in structured form (v1.5: by the path of a listed document, so closed documents and several documents of one kind are unambiguous; no other path is read), direct edit (FR-05-05) |
 | Proposals | `POST /api/proposals/{id}/accept`, `…/reject`, `…/edit` | Decide on a proposal (FR-04) |
 | Approvals | `POST /api/approvals` `{uuid, stage, commit_first}` | Run the approval sequence (FR-07) |
-| Engine | `GET /api/engine`, `POST /api/engine/start`, `…/stop`, `…/reset`, `GET /api/engine/runs/{id}` | FR-09 |
-| Tests | `GET /api/tests/{uuid}`, `POST /api/tests/run`, `POST /api/tests/cancel` | FR-15 |
-| Audits | `GET /api/audits`, `POST /api/audits/start`, `POST /api/audits/{id}/disposition`, `…/close` | FR-11 |
-| Task register | `GET /api/tasks`, `POST /api/tasks` `{action, row, reason}` | FR-10 |
-| Git | `GET /api/git`, `POST /api/git/commit`, `…/fetch`, `…/push`, `…/pull-rebase`, `…/rebase-continue`, `…/rebase-abort` | FR-12 |
-| Logs | `GET /api/logs`, `GET /api/logs/{file}?tail=n`, `POST /api/logs/collect` | FR-16 |
-| Settings | `GET /api/settings`, `POST /api/settings` (whole draft, validated together) | FR-13 |
+| Reviews | `POST /api/reviews`, `POST /api/reviews/commit-first` | Open a review card; ask the planner for the commit proposal of its documents (FR-07; v1.27) |
+| Engine | `GET /api/engine/`, `GET /api/engine/runs`, `GET /api/engine/runs/{id}`, `POST /api/engine/start`, `…/stop`, `…/reset` | FR-09 |
+| Tests | `GET /api/tests/?uuid=`, `GET /api/tests/runs/{id}`, `POST /api/tests/run`, `POST /api/tests/cancel` | FR-15 |
+| Audits | `GET /api/audits/`, `GET /api/audits/report?path=`, `POST /api/audits/dispose`, `…/issue`, `…/task`, `…/ask`, `…/close`, `…/start` | FR-11 |
+| Task register | `GET /api/tasks/`, `POST /api/tasks/action`, `…/add`, `…/start`, `…/ask` | FR-10 |
+| Git | `GET /api/git/`, `GET /api/git/diff?path=`, `GET /api/git/diff-stat?path=`, `GET /api/git/log`, `GET /api/git/show?hash=`, `POST /api/git/commit`, `…/fetch`, `…/push`, `…/pull-rebase`, `…/rebase-continue`, `…/rebase-abort` | FR-12 |
+| Logs | `GET /api/logs/`, `GET /api/logs/read?path=&offset=`, `POST /api/logs/collect` | FR-16 |
+| Settings | `GET /api/settings/`, `POST /api/settings/` `{revision, values}` (whole draft, validated together), `GET /api/settings/data`, `POST /api/settings/trace` `{session}` or `{all: true}`, `GET /api/settings/release` | FR-13 |
 | Chat | `GET /api/chat/sessions`, `POST /api/chat/sessions`, `POST /api/chat/{session}/messages`, profiles and model endpoints | FR-03 |
-| Help | `GET /api/help`, `GET /api/help/{guide}` | FR-17 |
+| Help | `GET /api/help/`, `GET /api/help/guide?name=` | FR-17 |
 
 ### 5.3 Events
 
@@ -246,7 +247,8 @@ Review binding (v1.10, operator decisions 2026-12-11): a review records the cont
 
 - Starts ad-hoc audits as engine runs (§7.5), lists `ai/workspace/audit/` reports, reads findings from the report's YAML.
 - Records dispositions in the report (a `dispositions` block per finding) and closes the audit by moving the report and index to `closed/` (FR-11-05).
-- Report formats (v1.26): engine audit reports `audit-<id>-report.md` use the finding format of the governance model's audit worker recipe (`## <path> :: <name>  [iteration N]` with Type, Location, Description and Severity lines; "No findings." entries are not findings); their findings are numbered F-1, F-2, … in file order. T08 audit documents carry their findings in YAML. Dispositions are kept in one fenced YAML block headed `dispositions:` at the end of the report, one entry per finding (`id`, `action` issue | task | none, `reason`, `ref`, `date`); the block is rewritten atomically under the writer lock.
+- Report formats (v1.26): engine audit reports `audit-<id>-report.md` use the finding format of the governance model's audit worker recipe (`## <path> :: <name>  [iteration N]` with Type, Location, Description and Severity lines; "No findings." entries are not findings); their findings are numbered F-1, F-2, … in file order. T08 audit documents carry their findings in YAML. Dispositions are kept in one fenced YAML block headed `dispositions:` at the end of the report, one entry per finding (`id`, `action` issue | task | none, `reason`, `ref`, `date`); the block is rewritten atomically under the writer lock. From v1.27 the GUI writes the line `<!-- aigo-gui: recorded dispositions -->` directly before the block and reads only a block with that line; the engine removes the marker from model-written text when it archives a report, and a block without it is ignored and reported (change-6a18c2a1).
+- An audit run writes in the state folder only: when the audit recipes are selected and the task is not a T03 prompt, the worker's write scope is the state folder (v1.27, change-6a18c2a1).
 - Ad-hoc audit start (v1.26, operator decision 2026-12-20): Start audit takes a target (the project or a work item) and an auditor model, opens the target's planner session and asks the planner to propose the audit index with the proposal tool `propose_audit_index` (kind `audit-index`: target and an ordered list of items, each a project-relative path below the readable paths or the work item's deliverables, optionally `::<name>`). On Accept, under the writer lock, the GUI writes `<state_dir>/audit-index.md` (one unchecked line per item) and an audit task file `<state_dir>/audit-<id>-task.md` (id: the work item's UUID, or a new 8-hex id for the project; content: target, items file, criteria of the audit recipe) and starts a loop run with that task through `engine_control.start(..., audit=True)`. With `audit=True` the T03 tracking check is skipped only when the task file lies in the state folder and `audit-index.md` exists. The auditor model is passed as worker and reviewer model for the run; its default is the reviewer role's model (FR-11-02). The run is refused while the engine is busy or the item is paused (FR-11-01, FR-10-05). The engine selects the audit recipes and archives index and report at SHIP as `audit-<id>-index.md` and `audit-<id>-report.md`.
 
 ### 7.10 Logs
@@ -257,7 +259,8 @@ Review binding (v1.10, operator decisions 2026-12-11): a review records the cont
 ### 7.11 Settings
 
 - Reads `ai/config.yaml`, validates a whole draft (FR-13-04) and writes it once. Comments in the file are kept by editing only the changed keys' lines; a value that cannot be placed that way is reported, not guessed. *(See §16.0, DP-02.)*
-- Release tab (v1.26, operator decision 2026-12-20): the installed version is the governance model's version (as the shell shows it); the update command is `<framework>/bin/propagate.sh <project root>`. The release check compares it with the governance version of a local framework clone when `webui.framework_path` is set (read from that clone's `ai/governance/<name>/governance.md`), else it says that no framework path is configured. No network call.
+- Settings screen (v1.27, batch B2): editable are the roles and the default planner, the gate commands, the whole-number values of `loop:`, the readable paths, log patterns and test targets, the port and the framework path; everything else in the file is edited by hand. All changes of a draft are placed in one text, checked together and written once. A list is rewritten as a whole; when it holds comments, the save is refused rather than losing them. Save is refused when the file changed since the draft was opened; the screen then takes over the new values and keeps the operator's own changes. Role changes are refused during an engine run; other changes apply to the next run. When a provider does not answer, an unchanged role is not checked against its model list.
+- Release tab (v1.26, operator decision 2026-12-20): the installed version is the governance model's version (as the shell shows it); the update command is `<framework>/bin/propagate.sh <project root>`. The release check compares it with the governance version of a local framework clone when `webui.framework_path` is set (v1.27: read as `model.version` from that clone's `ai/governance/<name>/manifest.yaml`, which tracks `governance.md`), else it says that no framework path is configured. No network call.
 - Model settings (v1.15): the GUI writes three kinds of value to `ai/config.yaml`: `roles.worker` and `roles.reviewer`, `webui.planner`, and `context.model_context_windows` entries. Only the lines of the changed value are edited or inserted; the new text must parse to the old configuration with exactly that change, or nothing is written; a layout that cannot be edited that way is reported. A project with only the legacy `omlx:` block gets a `roles:` block. Role changes are refused while an engine run is in progress (change-b5ecda1f; operator decisions 2026-12-16). A parent key the GUI cannot find as written (a quoted key, a byte order mark) is refused, never added a second time. The file is checked again immediately before the new file replaces it; an editor save in the instant of that replacement can still be lost (change-fede76db).
 
 ### 7.12 Help
@@ -367,7 +370,7 @@ The GUI validates a proposal against the template metadata before showing it; an
 - Sessions are append-only: a decision on a proposal is a new event, so a crash never corrupts earlier content (NFR-05).
 - A `delete` event hides events; a `settings` event records changes of Custom Parameters, the tool round limit, the profile and the title, so a rebuilt `index.json` keeps them (v1.7). Deleted text leaves the file only when the session is deleted permanently or rendered to the trace (FR-13-05). A session can be archived (a settings event archived: true; hidden from the session list, its file kept) and restored (archived: null). An archived session can be deleted permanently: its file and index entry are removed; this is the one exception to NFR-05. Archive and delete are refused for the Project session, a session linked to an open work item, a session with a pending proposal or an open review, and while a reply runs (change-d94195f2). Requests that write to an archived session are refused with 409, opening a review included; the exceptions are archive, restore and permanent delete, and a rename or delete of the session's profile, which keeps its profile reference valid (change-dc05ba17, change-ed2e387d).
 - Propagation (DEP-03): `ai/chat/` is added to the declared project-owned paths; `bin/propagate.sh` never writes it; `.gitignore` gains `ai/chat/sessions/`.
-- Trace rendering (FR-13-05; batch B): a session is rendered once to `ai/workspace/trace/session-<uuid>.md` (Markdown, with the document conventions) and removed from `sessions/`. The name is checked against `linter.py` in batch B; if the linter's trace rule refuses it, the name is adjusted, not the linter (DP-01).
+- Trace rendering (FR-13-05; batch B2, v1.27): a session of a closed work item is rendered once to `ai/workspace/trace/session-<uuid>.md` (Markdown, with the document conventions; further sessions of the same item `session-<uuid>.2.md`, `.3` and so on) and removed from `sessions/`. The file holds the visible messages, tool names with arguments, proposals with their outcome, reviews and approvals; the planner's reasoning, tool results and deleted messages are left out (operator decision 2026-12-22). The names match no pattern of `linter.py`, so quoted text is not checked as a document (DP-01).
 
 ### 9.2 `ai/config.yaml` Additions
 
@@ -378,6 +381,7 @@ webui:
   python: "~/.venvs/ael/bin/python"                # optional
   readable_paths: [src/, tests/, logs/]
   log_patterns: ["logs/*.log", "logs/device/*.log"]
+  framework_path: "~/GitHub/AI-Governance-and-Orchestration"   # optional; for the release check (v1.27)
   test_targets:
     - name: local
       prepare: ""
@@ -563,9 +567,9 @@ RC1 is the full requirements scope (FR-01 to FR-17; operator decision 2026-12-18
 | B1 | Task register screen and service with the manifest rules (§7.6, §10.2), including the refusal of engine runs and audits for paused items in A's start path (FR-10-05); Audits screen with reports, dispositions, Ask planner, Close and the ad-hoc audit start (§7.9, v1.26) | FR-10, FR-11 | DEP-04 |
 | B2 | Settings screen with all ten tabs and the config writer for the remaining keys (§7.11, DP-02), including trace rendering (§9.1), the Release tab (§7.11, v1.26) and the deferred config-writer findings of audit-b5ecda1f | FR-13 | — |
 | C2 | Help and tips (§7.12, §10.3) for all screens; guides; removal of Overwatch; parity of Dashboard, Work items and Documents with the prototype (§7.13), including engine runs, audit reports and test runs in the work item details (FR-06-04) and the latest test result on the acceptance review card (FR-15-08, v1.25) | FR-06-04, FR-14, FR-15-08, FR-17 | DEP-08, DEP-09, DEP-10, DEP-11 |
-| Hardening | All open low findings, observations and usability items of the web GUI in `dev/task.md`, including FR-01-10 (LC6-01), and those recorded during batches A to C2 | All | — |
+| Hardening | All open low findings, observations and usability items of the web GUI in `dev/task.md`, including FR-01-10 (LC6-01), and those recorded during batches A to C2. Two work items (v1.27): services and engine with the macOS test failures (change-a0ffeb1d); screens, guides, documents and propagation (change-a4efecdd) | All | — |
 
-Order (v1.24, v1.26): wave 1 runs A and C1 in parallel. Wave 2 runs B1 and C2 in parallel and starts when both wave 1 batches are merged; B2 follows B1 (operator decision 2026-12-20: B split into B1 and B2, two sessions at a time). Hardening follows wave 2. One combined live check against the prototype (V-10) follows hardening, then the release gate of `dev/README.md` §7.0.
+Order (v1.24, v1.26): wave 1 runs A and C1 in parallel. Wave 2 runs B1 and C2 in parallel and starts when both wave 1 batches are merged; B2 follows B1 (operator decision 2026-12-20: B split into B1 and B2, two sessions at a time). Hardening follows wave 2. From 2026-12-22 (v1.27, operator decision) one session works through change-6a18c2a1 (remediation of B1), B2 and the two hardening work items in this order on one branch; the audits follow in a separate session. One combined live check against the prototype (V-10) follows hardening, then the release gate of `dev/README.md` §7.0.
 
 ### 14.2 Shared Touch Points (v1.23)
 
@@ -630,7 +634,7 @@ The second of two parallel branches to merge is merged with `--no-ff` (CLAUDE.md
 
 | ID | Point | Proposed handling |
 |---|---|---|
-| DP-01 | Rendered sessions in `ai/workspace/trace/` must pass `linter.py`; the trace folder's naming rules are not checked yet | Batch B; the name is adjusted to the linter (§9.1, v1.23) |
+| DP-01 | Rendered sessions in `ai/workspace/trace/` must pass `linter.py` | Resolved in v1.27: `session-<uuid>.md` matches no pattern of the linter and is not checked (§9.1) |
 | DP-02 | Writing `ai/config.yaml` without losing its comments (§7.11) | Line-based update with a semantic check, built for roles, `webui.planner` and `context.model_context_windows` in v1.15 (change-b5ecda1f); other keys with the Settings screen in batch B; a key the writer cannot place is reported, and a round-trip YAML library is considered only after RC1 (a new dependency) |
 | DP-03 | Gate results are parsed from log lines (§7.5) | **Decided v1.23 (operator decision 2026-12-18):** parse the log's gate lines; no gate record file |
 | DP-04 | Location of project-owned plugins | Decided with the first concrete plugin |
@@ -685,6 +689,7 @@ Internal documents only:
 | 1.24 | 2026-12-19 | Approved by the operator 2026-12-19. §14.1 two sessions at a time: batch C split into C1 (Tests, Logs) and C2 (Help and tips, guides, Overwatch removal, parity); wave 1 A and C1, wave 2 B and C2; pause refusal (FR-10-05) moved to B; §14.2 per wave, `engine_control.py` row; §2.0, §7.13, traceability updated |
 | 1.25 | 2026-12-19 | Operator decisions 2026-12-19: §14.1 C1 defaults (built-in local test target, engine logs); the FR-15-08 review-card line and the FR-06-04 details entries moved to C2, because A changes the review code |
 | 1.26 | 2026-12-20 | Operator decisions 2026-12-20: §14.1 B split into B1 (Task register, Audits) and B2 (Settings); B1 runs with C2, B2 follows B1; §7.9 report formats, dispositions block and ad-hoc audit start through a planner-proposed audit index; §7.11 Release tab without network call; §14.2 touch points of B1 and C2. Overwatch document edits by the C2 session (governance 12.19) |
+| 1.27 | 2026-12-22 | §5.2 routes aligned with the code (audit-c33c9452 D-02; audit-4ada53af D-13, D-20) and the Settings routes; §7.9 marker of recorded dispositions and write scope of audit runs (change-6a18c2a1); §7.11 Settings screen, framework version from the manifest; §9.1 trace rendering: names and content (operator decision 2026-12-22), DP-01 resolved; §9.2 `framework_path`; §14.1 hardening as two work items, one session with audits afterwards (operator decision 2026-12-22) |
 
 ---
 
