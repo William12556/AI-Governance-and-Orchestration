@@ -127,7 +127,7 @@ version_history:
     changes: ["Approved by the operator"]
   - version: "1.2"
     date: "2026-12-22"
-    changes: ["FR-06 extended: findings hidden in an engine audit report (planner review of change-6a18c2a1)"]
+    changes: ["FR-06 extended: findings hidden in an engine audit report (planner review of change-6a18c2a1); approved by the operator"]
 
 metadata:
   copyright: "Copyright (c) 2026 William Watson. MIT License."

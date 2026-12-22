@@ -32,20 +32,20 @@ context:
   constraints:
     - "RC1 rules (dev/README.md §7.1): work on your own; commit and push at least once per FR; fix your own test failures; record judgement calls in report §5.0; stop only on a conflict with the design, the requirements or existing tests."
     - "Execution environment: Claude Code cloud (Linux container, repository clone). No network other than package installation."
-    - "Files: only those in deliverable.files. No change to dev/design/, dev/requirements/, dev/task.md, the checkers or the services other than items.py."
-    - "Existing tests: no existing assertion changes, except that the name check of tests/engine/test_overwatch_removed.py is limited to the text outside version histories (FR-07). Any other conflict: leave that finding out, record it in report §5.0 and go on."
+    - "Files: only those in deliverable.files. No change to dev/design/, dev/requirements/, dev/task.md, the checkers or the services other than items.py and settings.py."
+    - "Existing tests: no existing assertion changes, except that the name check of tests/engine/test_overwatch_removed.py is limited to the text outside version histories (FR-07); that the last loop of test_h8_web_gui_guide_sections_and_examples in test_webui_help.py asserts instead that the three sections hold none of 'as designed', 'until then' and 'batch B' (FR-07); and that the cases of test_webui_settings.py for an unchanged role, planner or framework path follow FR-09. Any other conflict: leave that finding out, record it in report §5.0 and go on."
     - "A finding that turns out to be fixed already: say so in report §5.0 with the evidence; add the test if it is missing."
     - "governance.md and the primers: only the restored history rows change; no new version row, no version number change."
     - "Front end: no inline style, inline script or innerHTML; text through textContent."
     - "Docstrings and comments name change-a4efecdd and the FR id."
     - "Low findings and observations outside this scope: report §6.0, one line each; do not fix them."
-    - "Git (CLAUDE.md §4.0): stay on this session's branch; record the starting commit of this prompt; commit and push after each FR; no merge, pull request, force-push or history rewrite."
+    - "Git (CLAUDE.md §4.0): stay on this session's branch; record the starting commit of this prompt; commit and push after each FR; the only merge is that of origin/main for the extension of 2026-12-22 (FR-09); no pull request, force-push or history rewrite."
     - "Baseline: the full suite before the first edit."
 
 specification:
   description: >
-    FR-01 to FR-08 of change-a4efecdd with the precisions below, in the order
-    FR-01, FR-02, FR-03, FR-04, FR-05, FR-06, FR-08, FR-07; then mutations,
+    FR-01 to FR-09 of change-a4efecdd with the precisions below, in the order
+    FR-01, FR-02, FR-03, FR-04, FR-05, FR-06, FR-08, FR-09, FR-07; then mutations,
     smoke and report.
   requirements:
     functional:
@@ -59,6 +59,7 @@ specification:
       - "FR-07 history rows: restore the version-history rows named in audit-9d647a8e F-03 from the text before change-9d647a8e (git show of the parent of its first commit), word for word; list each file and row in report §2.0. The rows that change-9d647a8e added stay."
       - "FR-07 guides: guide-webui.md §5.0, §7.0 and §10.0 describe the delivered screens without 'as designed' and 'until then'; §10.0 names that Close audit also moves the index, that only dispositions recorded by the GUI count, and that an audit run writes in the engine state only; §8.0 names the note on a left-over audit index; §12.0 the diff of a commit; §9.0 the node id as target; §17.0 a row for a readable path that is a link. Check every section against the screens after the queue's changes. A version row. guide-engine-operations: §2.3 says which files Reset removes, as _RESET_FILES has them; a version row."
       - "FR-07 others: ai/core/README.md §1.0 names every module of ai/core/src/ in half a sentence, engine_control.py with start, stop, runs and liveness; a version row. .gitignore: remove overwatch.html and ai/dashboard-alerts.md. docs/guide-install.md: a downstream project that used Overwatch deletes overwatch.html and the two .gitignore entries by hand; a version row. ai/webui/src/plugins/README.md: check rows and routes of all eleven plugins against the code."
+      - "FR-09 settings.validate (planner review of change-3da86f31; report-3da86f31 §6.0 items 1 and 2): a role, the planner and framework_path are errors only when the draft changes them. An unchanged one with a problem (provider not configured, not usable, of kind anthropic, without a readable key or not answering; model not offered; no planner set; clone not found) does not stop the save. Such a problem is returned as a note {field, message} in the list notes of the 200 answer of POST /api/settings/ (an unset planner gives no note), and the screen shows the notes after the save under 'Saved. Please check:', until the next edit or load. Every other rule of FR-13-04 stays an error for unchanged values too. A changed role, planner or path is checked as now. guide-webui.md §13.0 says so in one sentence."
     technical:
       language: "JavaScript (ES modules); CSS; Python; Bash; Markdown"
       version: "Python 3.11+"
@@ -106,13 +107,14 @@ testing:
     - { scenario: "P10 (FR-08): a file version created by a merge resolution; a locally edited file; a retired file", expected: "not backed up; backed up as local modification; relocated as before" }
     - { scenario: "P11 (FR-07): the restored rows equal the text before change-9d647a8e; the name check outside version histories; no mention in .gitignore", expected: "pass" }
     - { scenario: "P12 (FR-07): guides: layout and anchor tests; 'until then' and 'as designed' absent from guide-webui.md; the Reset list in guide-engine-operations equals _RESET_FILES", expected: "pass" }
+    - { scenario: "P13 (FR-09): a port change with, in turn, an unchanged worker on an anthropic provider, a reviewer whose key cannot be read, a planner whose provider does not answer, no planner, a missing framework clone; then a change of each of these to a value with the same problem; an unchanged gate command without {targets}", expected: "saved each time, with the note (none for the unset planner), the other values unchanged in the file; refused each time; refused" }
   edge_cases:
     - "api.open with parameters while the screen is already shown selects the target again."
     - "A run whose log was deleted between listing and opening."
   validation:
     - "Baseline before any edit: python3 -m pytest tests/core tests/engine tests/webui -q; both checkers; record counts."
-    - "After: the same; no failures; P1 to P12 pass; both checkers 0 errors."
-    - "Mutations (not committed), each in its own copy, full offline suite: (Q1) the drawer positioned over the whole chat body: P1 fails. (Q2) params.run ignored on Engine: P2 fails. (Q3) the parameter applied on every redraw: P2 fails. (Q4) the sequence number removed: P7 fails. (Q5) substring matching restored: P9 fails. (Q6) merges left out in propagate.sh: P10 fails. (Q7) the line limit removed: P6 fails. If P1 runs in the smoke only, run Q1 there. Record results."
+    - "After: the same; no failures; P1 to P13 pass; both checkers 0 errors."
+    - "Mutations (not committed), each in its own copy, full offline suite: (Q1) the drawer positioned over the whole chat body: P1 fails. (Q2) params.run ignored on Engine: P2 fails. (Q3) the parameter applied on every redraw: P2 fails. (Q4) the sequence number removed: P7 fails. (Q5) substring matching restored: P9 fails. (Q6) merges left out in propagate.sh: P10 fails. (Q7) the line limit removed: P6 fails. (Q8) unchanged roles checked as errors again: P13 fails. (Q9) changed roles not checked: P13 fails. If P1 runs in the smoke only, run Q1 there. Record results."
     - "Smoke (headless Chromium, stub providers and stub orchestrator, as earlier batches): (S1) P1's sizes with screenshots; (S2) from the work item details to a run, a test run and an audit report; (S3) a walk through all eleven screens: no console error, help button opens the right section, every control has a tip; (S4) Send with the drawer open. Record results in report §3.0."
 
 deliverable:
@@ -126,24 +128,26 @@ deliverable:
     - { path: "ai/webui/src/plugins/dashboard/screen.js, items/screen.js, docs/screen.js, tasks/screen.js, engine/screen.js, tests/screen.js, audits/screen.js, logs/screen.js", content: "modified (FR-02 to FR-04)" }
     - { path: "ai/webui/src/plugins/tests/routes.py", content: "modified only if the plan's type and status are not delivered yet (FR-04)" }
     - { path: "ai/webui/src/services/items.py", content: "modified (FR-06)" }
+    - { path: "ai/webui/src/services/settings.py, ai/webui/src/chat/runner.py, ai/webui/src/plugins/settings/screen.js", content: "modified (FR-09)" }
+    - { path: "tests/webui/test_webui_settings.py, tests/webui/test_webui_help.py", content: "modified (the exceptions named in constraints)" }
     - { path: "ai/webui/src/help-catalogue.yaml", content: "modified (texts of FR-02 to FR-04)" }
     - { path: "bin/propagate.sh, .gitignore", content: "modified (FR-07, FR-08)" }
     - { path: "ai/webui/doc/guide-webui.md, ai/engine/doc/guide-engine-operations.md, ai/core/README.md, ai/webui/src/plugins/README.md, docs/guide-install.md", content: "modified (FR-07)" }
     - { path: "ai/governance/software-engineering/governance.md, ai/governance/software-engineering/primer.md, docs/claude/primer.md, docs/guide-orchestration.md, CLAUDE.md, README.md", content: "modified (FR-07, restored history rows only)" }
     - { path: "tests/engine/test_overwatch_removed.py", content: "modified (the exception named in constraints)" }
-    - { path: "tests/webui/test_webui_hardening_screens.py, tests/engine/test_propagate_merge_blobs.py", content: "new (P1 to P12)" }
+    - { path: "tests/webui/test_webui_hardening_screens.py, tests/engine/test_propagate_merge_blobs.py", content: "new (P1 to P13)" }
     - path: "dev/reports/report-a4efecdd-webui-hardening-screens.md"
       content: >
         New report in the README.md layout. Sections: 1.0 Summary, with a
         table of every finding of issue-a4efecdd and its state; 2.0 Files
         changed, with the restored rows; 3.0 Test results (baseline and
-        final, P1 to P12, Q1 to Q7, smoke S1 to S4); 4.0 Governance checks;
+        final, P1 to P13, Q1 to Q9, smoke S1 to S4); 4.0 Governance checks;
         5.0 Deviations and judgement calls; 6.0 Observations; 7.0 Session
         branch, starting commit of this prompt and all commit hashes.
         Version History row 1.0.
 
 success_criteria:
-  - "FR-01 to FR-08 met; P1 to P12 pass; Q1 to Q7 each fail their tests; smoke S1 to S4 pass"
+  - "FR-01 to FR-09 met; P1 to P13 pass; Q1 to Q9 each fail their tests; smoke S1 to S4 pass"
   - "Full suite: no failures; both checkers 0 errors on dev/"
   - "The commits of this prompt touch only the files in deliverable.files and the prompt move"
   - "Commits pushed to the session branch, not merged into main"
