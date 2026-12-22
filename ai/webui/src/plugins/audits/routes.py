@@ -45,6 +45,7 @@ from manifest import ManifestError
 from services import audits as audits_service
 from services import items as items_service
 from services import tasks as tasks_service
+from services import trace as trace_service
 
 
 def _error(message: str, status: int, field: str | None = None) -> web.Response:
@@ -74,7 +75,8 @@ def register(app: web.Application, ctx) -> None:
             chat = chat_runner.service_of(request)
         except chat_runner.RequestError:
             return None
-        return lambda sid: (chat.store.get(sid) or {}).get("uuid")
+        # change-3da86f31 (FR-05): a session rendered to the trace is no longer in the store
+        return lambda sid: (chat.store.get(sid) or {}).get("uuid") or trace_service.uuid_of(root, sid)
 
     def known(work: dict) -> set[str]:
         return {i["uuid"] for i in work.get("items", [])}

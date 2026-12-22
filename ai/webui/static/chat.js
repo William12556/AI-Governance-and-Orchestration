@@ -143,6 +143,9 @@
   session id x ('project', 'item-<8 hex>', 'new-<8 hex>') opens that existing
   session and, with focus {send: text}, sends text in it; 'new', a work item
   uuid and null keep their paths.
+  change-3da86f31 (FR-05): when a state event shows that the session on
+  screen no longer exists (rendered to the trace on the Settings screen),
+  the Project session is opened, as after Delete permanently.
   Copyright (c) 2026 William Watson. MIT License.
 */
 
@@ -1212,6 +1215,12 @@ export function initChat(api) {
       if (id !== state.current) return;
       state.view = v;
     } catch (err) {
+      // change-3da86f31 (FR-05): the session shown was rendered to the trace; as after Delete permanently
+      if (id === state.current && id !== 'project' && state.view && state.view.session.id === id
+          && err.message === `session ${id}: not found`) {
+        openSession('project');
+        return;
+      }
       state.drawn = null;  // change-94f50b11 (FR-02): the next view is drawn
       msgs.replaceChildren(el('p', 'err', `Session ${id} could not be loaded: ${err.message}`));
       return;

@@ -80,6 +80,9 @@ change-6a18c2a1 (FR-05; audit-af917615 F-06):
 
 change-dc05ba17 (FR-02; audit-d94195f2 O-02): ID_PATTERN and UUID_PATTERN end
 with \\Z instead of $, so an id with a trailing newline is not valid.
+
+change-3da86f31 (FR-05): render_out() removes a session whose content was
+rendered to the trace: under the lock, only after the given work returned.
 """
 
 from __future__ import annotations
@@ -91,6 +94,7 @@ import re
 import secrets
 import threading
 from pathlib import Path
+from typing import Any, Callable
 
 from atomic import write_atomic
 
@@ -493,6 +497,25 @@ class SessionStore:
             self.path(session_id).unlink(missing_ok=True)
             self._write_index([e for e in self.entries() if e["id"] != session_id])
             return session_id
+
+    def render_out(self, session_id: str, work: Callable[[dict, list[dict], int], Any]) -> Any:
+        """
+        change-3da86f31 (FR-05): work(entry, visible events, number of
+        unreadable lines), then delete the session file and the index entry;
+        returns work's result. All under the lock, so no event is appended
+        in between; whatever work raises leaves the session as it was. The
+        one exception to remove()'s 'archived only'. Raises KeyError for an
+        unknown session and for one whose file is gone.
+        """
+        with self._lock:
+            entry = self.get(session_id)
+            if entry is None or not self.path(session_id).is_file():
+                raise KeyError(session_id)
+            events, warnings = self.visible(session_id)
+            out = work(entry, events, len(warnings))
+            self.path(session_id).unlink(missing_ok=True)
+            self._write_index([e for e in self.entries() if e["id"] != session_id])
+            return out
 
     def list(self, query: str | None = None, archived: bool = False) -> list[dict]:
         """

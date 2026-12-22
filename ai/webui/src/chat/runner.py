@@ -153,6 +153,10 @@ change-3da86f31 (FR-03): save_settings() writes the draft of the Settings
 screen: services/settings.py validates it and names the changes, and
 config_writer.apply_many writes them once, under the draft's revision and,
 with a role change, while no engine run is in progress.
+
+change-3da86f31 (FR-05): render_sessions() renders sessions of closed work
+items to ai/workspace/trace/ (services/trace.py) and removes them from the
+store (SessionStore.render_out); stored_data() lists the files below ai/chat/.
 """
 
 from __future__ import annotations
@@ -179,6 +183,7 @@ from services import config_writer  # change-b5ecda1f (FR-03 to FR-05)
 from services import items as items_service
 from services import settings as settings_service  # change-3da86f31 (FR-03)
 from services import tasks as tasks_service  # change-af917615 (FR-04)
+from services import trace as trace_service  # change-3da86f31 (FR-05)
 from services import writer
 
 from chat import binding, context, omlx_admin, profiles, proposals, reviews, sessions, tools
@@ -456,7 +461,11 @@ class ChatService:
             found = self.item_status(uuid)
             if found is not None and not found.get("closed"):
                 raise RequestError(409, f"The session belongs to the open work item {uuid}")
-        events, _ = self.store.visible(session_id)
+        self._check_decided(self.store.visible(session_id)[0])
+
+    @staticmethod
+    def _check_decided(events: list[dict]) -> None:
+        """The refusals for a pending proposal and an open review among a session's visible events."""
         for e in proposals.annotate(events):
             p = e.get("proposal") if e.get("type") == "proposal" else None
             if isinstance(p, dict) and p.get("state") == "pending":
@@ -499,6 +508,130 @@ class ChatService:
                 raise RequestError(409, "Archive the session first") from None
 
         return await self._archive_action(session_id, work)
+
+    # --- stored data and trace (change-3da86f31, FR-05) ---
+
+    def _item_states(self) -> Callable[[str], str]:
+        """
+        A function uuid -> 'closed', 'open' or 'not found' for one request
+        (each item read once); closed as _check_removable reads it. Blocking.
+        """
+        known: dict[str, str] = {}
+
+        def state(uuid: str) -> str:
+            if uuid not in known:
+                found = self.item_status(uuid) if sessions.UUID_PATTERN.match(uuid) else None
+                known[uuid] = "not found" if found is None else "closed" if found.get("closed") else "open"
+            return known[uuid]
+        return state
+
+    def _check_renderable(self, entry: dict, events: list[dict], state: Callable[[str], str]) -> None:
+        """
+        The refusals of rendering to the trace: the Project session; a session
+        without a work item, or whose item is not found or open; a pending
+        proposal; an open review. Archived or not does not matter. Blocking.
+        """
+        if entry["id"] == sessions.PROJECT:
+            raise RequestError(409, "The Project session cannot be archived or deleted")
+        uuid = entry.get("uuid")
+        if not isinstance(uuid, str) or not uuid:
+            raise RequestError(409, "The session is not linked to a work item")
+        found = state(uuid)
+        if found == "not found":
+            raise RequestError(409, f"work item {uuid}: not found")
+        if found != "closed":
+            raise RequestError(409, f"The session belongs to the open work item {uuid}")
+        self._check_decided(events)
+
+    async def render_sessions(self, body: Any) -> dict[str, list[dict]]:
+        """
+        POST /api/settings/trace {session: id} or {all: true}: render the
+        session, or every session of a closed work item, to
+        ai/workspace/trace/ and remove it from the store. One refusal does not
+        stop the others. Returns {rendered: [{session, path}], refused:
+        [{session, reason}]}; 400 for another body. A state event of the
+        areas chat and workspace follows when a session was rendered.
+        """
+        one = isinstance(body, dict) and set(body) == {"session"} and sessions.valid_id(body["session"])
+        if not one and not (isinstance(body, dict) and set(body) == {"all"} and body["all"] is True):
+            raise RequestError(400, "the request must be {session: <id>} or {all: true}")
+        manifest = await asyncio.to_thread(self.manifest)
+        state = self._item_states()
+
+        def completed() -> list[str]:
+            return [e["id"] for e in self.store.entries()
+                    if isinstance(e.get("uuid"), str) and state(e["uuid"]) == "closed"]
+
+        def work(entry: dict, events: list[dict], skipped: int) -> str:
+            self._check_renderable(entry, events, state)
+            return trace_service.write(self.project_root, manifest, entry, events, skipped)
+
+        rendered, refused = [], []
+        for session_id in [body["session"]] if one else await asyncio.to_thread(completed):
+            reason = None
+            if session_id in self.running or session_id in self._acting:
+                reason = "A reply of this session is running"
+            else:
+                self._acting.add(session_id)
+                try:
+                    path = await asyncio.to_thread(self.store.render_out, session_id, work)
+                    rendered.append({"session": session_id, "path": path})
+                except KeyError:
+                    reason = f"session {session_id}: not found"
+                except (RequestError, trace_service.TraceError) as e:
+                    reason = e.message
+                except OSError as e:
+                    reason = f"session {session_id} could not be removed: {e.strerror or e}"
+                finally:
+                    self._acting.discard(session_id)
+            if reason is not None:
+                refused.append({"session": session_id, "reason": reason})
+        if rendered:
+            self.publish("state", {"areas": ["chat", "workspace"]})
+        return {"rendered": rendered, "refused": refused}
+
+    def stored_data(self) -> list[dict[str, Any]]:
+        """
+        GET /api/settings/data: the files below ai/chat/ (profiles.yaml and
+        sessions/*.jsonl; index.json is left out): {path, size, last_use,
+        session, title, archived, item: {uuid, state} or None, can_render,
+        reason}. Links and subfolders are not followed. Blocking.
+        """
+        sessions_folder = self.project_root / sessions.SESSIONS_REL
+        chat_folder = sessions_folder.parent
+        found = [chat_folder / "profiles.yaml"]
+        if sessions_folder.is_dir() and not sessions_folder.is_symlink():
+            found += sorted(sessions_folder.glob("*.jsonl"))
+        entries = {e["id"]: e for e in self.store.entries()}
+        state = self._item_states()
+
+        out = []
+        for path in found if not chat_folder.is_symlink() else []:
+            if path.is_symlink() or not path.is_file():
+                continue
+            stat = path.stat()
+            used = datetime.datetime.fromtimestamp(stat.st_mtime).astimezone().isoformat(timespec="seconds")
+            row: dict[str, Any] = {"path": path.relative_to(self.project_root).as_posix(), "size": stat.st_size,
+                                   "last_use": used, "session": None, "title": None, "archived": False,
+                                   "item": None, "can_render": False, "reason": None}
+            if path.suffix == ".jsonl":
+                entry = entries.get(path.stem)
+                if entry is None:
+                    row["reason"] = "The session is not in the session list"
+                else:
+                    uuid = entry.get("uuid")
+                    row.update(session=entry["id"], title=entry.get("title"),
+                               last_use=entry.get("last_use") or used, archived=entry.get("archived") is True,
+                               item={"uuid": uuid, "state": state(uuid)} if isinstance(uuid, str) and uuid else None)
+                    try:
+                        if entry["id"] in self.running or entry["id"] in self._acting:
+                            raise RequestError(409, "A reply of this session is running")
+                        self._check_renderable(entry, self.store.visible(entry["id"])[0], state)
+                        row["can_render"] = True
+                    except RequestError as e:
+                        row["reason"] = e.message
+            out.append(row)
+        return out
 
     # --- model, profile, window ---
 
