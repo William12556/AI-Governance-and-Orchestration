@@ -163,6 +163,7 @@ from __future__ import annotations
 
 import asyncio
 import datetime
+import http.client
 import logging
 import re
 import secrets
@@ -842,6 +843,18 @@ class ChatService:
         key = getattr(getattr(provider, "client", None), "api_key", "") or ""
         return provider, str(key)
 
+    @staticmethod
+    async def _omlx(call: Callable, base_url: Any, *args: Any) -> Any:
+        """
+        call(base_url, *args) of omlx_admin off the loop. change-9dac8a16
+        (FR-04): urllib's error for an address it cannot use quotes parts of
+        it, a password too; only the type of that error is kept.
+        """
+        try:
+            return await asyncio.to_thread(call, base_url or "", *args)
+        except (ValueError, http.client.HTTPException) as e:
+            raise omlx_admin.OMLXAdminError(None, f"not reachable: {type(e).__name__}") from None
+
     async def load_state(self, provider_name: str, model: str, config: dict) -> dict[str, Any]:
         """{state, error} of an oMLX model; unknown with a redacted error when oMLX does not answer."""
         pcfg = self._provider_config(config, provider_name)
@@ -850,7 +863,7 @@ class ChatService:
         except ConfigError as e:
             return {"state": "unknown", "error": str(e)}
         try:
-            listing = await asyncio.to_thread(omlx_admin.models, pcfg.get("base_url") or "", key)
+            listing = await self._omlx(omlx_admin.models, pcfg.get("base_url"), key)
         except omlx_admin.OMLXAdminError as e:
             return {"state": "unknown", "error": provider.redact(str(e))}
         return omlx_admin.load_state(listing, model)
@@ -1060,7 +1073,7 @@ class ChatService:
             raise RequestError(400, str(e), "model") from None
         call = omlx_admin.load if action == "load" else omlx_admin.unload
         try:
-            status, _ = await asyncio.to_thread(call, pcfg.get("base_url") or "", api_key, model)
+            status, _ = await self._omlx(call, pcfg.get("base_url"), api_key, model)
         except omlx_admin.OMLXAdminError as e:
             http = e.status if e.status is not None and 400 <= e.status < 500 else 502
             raise RequestError(http, provider.redact(str(e))) from None

@@ -41,7 +41,7 @@ from typing import Any, Callable
 
 import yaml
 
-from providers import ROLES, SAMPLING_KEYS, ConfigError, make_provider
+from providers import ROLES, SAMPLING_KEYS, ConfigError, _log_url, make_provider
 
 NO_PLANNER = "No planner model configured (webui.planner in ai/config.yaml)."
 ANTHROPIC_REASON = "not usable: streaming is not supported for kind anthropic (FR-03-02)"
@@ -133,15 +133,21 @@ def key_source(config: dict, name: str) -> str:
 
 
 def endpoint(base_url: Any) -> str | None:
-    """base_url without query, fragment or credentials (change-b6ea5352, FR-04)."""
+    """
+    base_url without credentials, query, fragment and ';' parameters
+    (change-b6ea5352, FR-04), as providers._log_url gives it for a log line;
+    None without a host part, or when that rule cannot name the address
+    (change-9dac8a16, FR-04).
+    """
     if not isinstance(base_url, str) or not base_url:
         return None
-    parts = urllib.parse.urlsplit(base_url)
-    host = parts.hostname or ""
-    if ":" in host:
-        host = f"[{host}]"
-    netloc = host + (f":{parts.port}" if parts.port else "") if parts.netloc else ""
-    return urllib.parse.urlunsplit((parts.scheme, netloc, parts.path, "", ""))
+    try:
+        if not urllib.parse.urlsplit(base_url).hostname:
+            return None
+    except ValueError:
+        return None
+    shown = _log_url(base_url)
+    return shown if shown != "<url>" else None
 
 
 def engine_roles(config: dict) -> dict[str, tuple[str, str]]:

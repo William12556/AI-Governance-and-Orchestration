@@ -45,6 +45,10 @@ and fragment, so a '/', '?' or '#' in the userinfo leaves no credential.
 change-ad2cccfe (FR-01; audit-ed2e387d F-01): in that no-netloc case _log_url
 returns '<url>' when the first '?' or '#' comes before the last '@', so an
 '@' in the query or fragment leaves no credential.
+
+change-9dac8a16 (FR-04; audit-3da86f31 F-02, audit-a0ffeb1d O-01): _log_url
+also removes ';' parameters, and the GUI shows an address with the same rule
+(chat/binding.endpoint).
 """
 
 from __future__ import annotations
@@ -187,25 +191,30 @@ def _log_url(url: str) -> str:
 
     change-ad2cccfe FR-01: in that case '<url>' is returned when the first '?'
     or '#' comes before the last '@' ('@' in the query or fragment).
+
+    change-9dac8a16 FR-04: the path ends before its first ';'; a ';' between
+    '//' and the path gives '<url>'; without a netloc ';' counts as '?' and
+    '#' do.
     """
     try:
         parts = urllib.parse.urlsplit(url)
+        if ";" in parts.netloc:
+            return "<url>"
         if not parts.netloc:
             # change-ad2cccfe FR-01: '?' or '#' before the last '@' gives '<url>'.
             at = url.rfind("@")
-            cuts = [i for i in (url.find("?"), url.find("#")) if i != -1]
+            cuts = [i for i in map(url.find, "?#;") if i != -1]
             if at != -1 and cuts and min(cuts) < at:
                 return "<url>"
             # change-ed2e387d FR-02: no netloc; the last '@' first, then '#' and '?'.
             s = url.rsplit("@", 1)[-1]
-            s = s.split("#", 1)[0].split("?", 1)[0]
-            return s
+            return re.split("[?#;]", s, maxsplit=1)[0]
         host = parts.hostname or ""
         if ":" in host:
             host = f"[{host}]"
         port = parts.port
         netloc = f"{host}:{port}" if port is not None else host
-        return urllib.parse.urlunsplit((parts.scheme, netloc, parts.path, "", ""))
+        return urllib.parse.urlunsplit((parts.scheme, netloc, parts.path.split(";", 1)[0], "", ""))
     except Exception:  # ValueError for an invalid port or bracket
         return "<url>"
 

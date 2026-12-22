@@ -11,12 +11,19 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 import pytest
 
-from chat import proposals, tools
+import yaml
+
+import providers
+from chat import binding, proposals, tools
+from chat.runner import RequestError
 from chat_support import StubProvider, text_reply, tool_reply
 from services import audits as audits_service
 from services import git as git_service
@@ -444,3 +451,86 @@ def test_r9_headers_are_not_read_through_a_link(served, outside):  # noqa: F811
     (root / TRACE).rmdir()
     (root / TRACE).symlink_to(outside)
     assert trace_service.uuid_of(root, ITEM) is None
+
+
+# --- R10 (FR-04; audit-3da86f31 F-02, audit-a0ffeb1d O-01): one rule for the address ---
+
+SECRET = "KEY0dummy"  # split as host names are lower case
+ADDRESSES = {  # base_url -> (log line, screen)
+    f"user:{SECRET}@host:8000/v1": ("host:8000/v1", None),
+    f"{SECRET}@host/v1": ("host/v1", None),
+    f"https:/u:{SECRET}@h/v1": ("h/v1", None),
+    f"https:///u:{SECRET}@h/v1": ("h/v1", None),
+    f"https://h/v1;token={SECRET}": ("https://h/v1", "https://h/v1"),
+    f"https://h/v1;token={SECRET}/x": ("https://h/v1", "https://h/v1"),
+    f"omlx.local/v1;token={SECRET}": ("omlx.local/v1", None),
+    f"omlx.local/v1;u=a@b;token={SECRET}": ("<url>", None),
+    f"https://h;token={SECRET}/v1": ("<url>", None),
+    f"https://h;t=a@{SECRET}/v1": ("<url>", None),
+    f"http://u:{SECRET}@127.0.0.1:9/v1?k={SECRET}#{SECRET}": ("http://127.0.0.1:9/v1", "http://127.0.0.1:9/v1"),
+    "http://[::1]:8000/v1": ("http://[::1]:8000/v1", "http://[::1]:8000/v1"),
+    f"http://u:{SECRET}@h:port/v1": ("<url>", None),
+    f"http://u:{SECRET}@[::1/v1": ("<url>", None),
+    f"http://u:{SECRET}@/v1": ("http:///v1", None),
+    "http://127.0.0.1:8000/v1": ("http://127.0.0.1:8000/v1", "http://127.0.0.1:8000/v1"),
+    "https://api.example.com/v1/": ("https://api.example.com/v1/", "https://api.example.com/v1/"),
+}
+
+
+@pytest.fixture
+def no_network(monkeypatch):
+    """urllib opens nothing."""
+    def refuse(self, req, *a, **k):
+        raise urllib.error.URLError("no network in this test")
+    monkeypatch.setattr(urllib.request.OpenerDirector, "open", refuse)
+
+
+@pytest.mark.parametrize("url", list(ADDRESSES))
+def test_r10_no_secret_in_an_address(caplog, no_network, url):
+    logged, shown = ADDRESSES[url]
+    assert providers._log_url(url) == logged and binding.endpoint(url) == shown
+    caplog.set_level(logging.DEBUG)
+    caplog.set_level(logging.DEBUG, logger="engine")
+    if SECRET not in url:
+        return
+    assert providers.query_omlx_context_window("m1", url) is None
+    assert providers.query_models_api_context_window(url, "", "m1") is None
+    texts = [r.getMessage() for r in caplog.records]
+    assert sum(t.startswith(("querying oMLX admin API: ", "querying Models API: ")) for t in texts) == 2, texts
+    assert not [t for t in texts if SECRET.lower() in t.lower()]
+
+
+@pytest.mark.parametrize("kind", ["omlx", "openai_compatible"])
+def test_r10_no_secret_on_the_screens(served, no_network, kind):  # noqa: F811
+    app, svc, root, _ = served
+    config = {"providers": {f"p{n:02}": {"kind": kind, "base_url": url} for n, url in enumerate(ADDRESSES)}}
+    (root / "ai" / "config.yaml").write_text(yaml.safe_dump(config))
+
+    async def go(client):
+        r = await client.get("/api/settings/", headers=headers())
+        return r.status, await r.text(), [await svc.model_info(None, f"{p}/m1") for p in config["providers"]]
+
+    status, text, infos = with_client(app, go)
+    assert status == 200 and SECRET.lower() not in (text + json.dumps(infos)).lower()
+    expected = [shown for _, shown in ADDRESSES.values()]
+    assert [p["endpoint"] for p in json.loads(text)["providers"]] == expected
+    assert [i["endpoint"] for i in infos] == expected
+
+
+@pytest.mark.parametrize("base", [f"http://u:{SECRET}@127.0.0.1/v1", f"u:{SECRET}@127.0.0.1/v1", f"{SECRET}/v1"])
+def test_r10_an_address_urllib_refuses(served, caplog, base):  # noqa: F811
+    """urllib's own errors quote the address; nothing is opened for these."""
+    app, svc, root, _ = served
+    caplog.set_level(logging.DEBUG)
+    (root / "ai" / "config.yaml").write_text(yaml.safe_dump({"omlx": {"base_url": base, "default_model": "m1"}}))
+
+    async def go(client):
+        r = await client.get("/api/chat/model", params={"model": "omlx/m1"}, headers=headers())
+        with pytest.raises(RequestError) as e:
+            await svc.load_model("omlx/m1", "load")
+        return r.status, await r.text(), e.value
+
+    status, text, error = with_client(app, go)
+    assert status == 200 and json.loads(text)["load"]["state"] == "unknown"
+    assert error.status == 502 and "not reachable" in str(error.message)
+    assert not [t for t in (text, error.message, caplog.text) if SECRET.lower() in t.lower()]
