@@ -1,0 +1,118 @@
+Created: 2026 December 22
+
+```yaml
+change_info:
+  id: "change-ee853b77"
+  title: "Web GUI RC1, remediation of audit-9dac8a16"
+  date: "2026-12-22"
+  status: "approved"
+  priority: "high"
+  iteration: 1
+  coupled_docs:
+    issue_ref: "issue-ee853b77"
+    issue_iteration: 1
+    prompt_ref: "prompt-ee853b77"
+
+source:
+  type: "issue"
+  reference: "issue-ee853b77"
+  description: "F-01 to F-04 and O-01 of audit-9dac8a16."
+
+scope:
+  summary: >
+    Reads of the engine's state files follow no link. Messages about a
+    provider that is not ready hold no credential of its address. A finding
+    on a heading line, and a repeated key in a T08 record, are listed. Only
+    audit runs archive an audit report.
+  affected_components:
+    - { name: "engine control, providers, document parsing", file_path: "ai/core/src/engine_control.py, providers.py, docs.py", change_type: "modify" }
+    - { name: "orchestrator, engine-mcp", file_path: "ai/engine/src/orchestrator.py, ai/engine/mcp/server.py", change_type: "modify" }
+    - { name: "audit service, status service, Engine plugin, planner context", file_path: "ai/webui/src/", change_type: "modify" }
+    - { name: "GUI guide", file_path: "ai/webui/doc/guide-webui.md", change_type: "modify" }
+    - { name: "tests", file_path: "tests/", change_type: "add" }
+  affected_designs:
+    - { design_ref: "design-7d400678 v1.30", sections: ["no change; §6.0, §7.9 and §9.1 state these rules already"] }
+  out_of_scope:
+    - "audit-9dac8a16 O-02 to O-07"
+    - "A block heading '## path :: name' whose name holds the finding while '- No findings.' stands below it (audit §5.1): the name cannot be told from a finding"
+    - "A T08 findings block under another key, for example 'Findings:' or inside audit_info (audit §5.1)"
+    - "A key as a path segment of base_url (accepted, change-9dac8a16)"
+
+rational:
+  problem_statement: "See issue-ee853b77."
+  proposed_solution: "FR-01 to FR-05 below; precisions in prompt-ee853b77."
+  requirements:
+    - id: "FR-01"
+      finding: "audit-9dac8a16 F-01"
+      text: "No content of a link's target in the engine's state folder, and none of a state folder that is or passes through a link, reaches a screen, engine-mcp or the planner. The engine status is still determined. The launch record is written without following a link, and the Engine screen gets only its known fields."
+    - id: "FR-02"
+      finding: "audit-9dac8a16 F-02"
+      text: "No message of a provider that is not ready holds userinfo, query, fragment or a ';' parameter of base_url, in the log, in BLOCKED.md, on the console or on a screen."
+    - id: "FR-03"
+      finding: "audit-9dac8a16 F-03"
+      text: "A heading of an engine report that is no block heading and has neither text nor a subheading below it is listed as a finding of severity unknown. A repeated key in a T08 record is listed as a finding of severity unknown, so that the audit cannot be closed before the operator has decided on it."
+    - id: "FR-04"
+      finding: "audit-9dac8a16 F-04"
+      text: "A test covers the replacement of keys in key names of tool arguments."
+    - id: "FR-05"
+      finding: "audit-9dac8a16 O-01"
+      text: "The engine archives an audit report only after a run that uses the audit recipes."
+  alternatives_considered:
+    - "Accepting F-01 to F-03 for RC1: recorded in audit v1.1 by mistake, withdrawn by the operator on 2026-12-22"
+    - "Refusing a T08 record with repeated keys, as the audit recommends: rejected; the service leaves out a record that it cannot read, so the whole audit would disappear from the list"
+    - "Status 'unknown' for a linked state folder: rejected; the refusal of a second start and of a role change during a run depend on the status"
+  benefits:
+    - "The findings part of the RC1 release gate can be met"
+  risks:
+    - "A report with an empty heading, other than 'Findings', gets an additional unknown entry, and the F-n numbers after it move; the operator looks once at engine reports that already have dispositions"
+
+technical_details:
+  current_behavior: "See issue-ee853b77."
+  proposed_behavior: "FR-01 to FR-05 above."
+  implementation_approach: "The open Claude Code cloud session per prompt-ee853b77, after change-3a3db5d6 is merged; planner review; operator merge; one verification audit together with change-3a3db5d6."
+  code_changes:
+    - { component: "engine_control.py, server.py, context.py, reviews.py, status.py, engine routes", file: "ai/", change_summary: "FR-01", functions_affected: ["_valid_record", "read_launch_record", "engine_state", "start", "_read_run_record", "_evidence", "_file_hash", "status"] }
+    - { component: "providers.py", file: "ai/core/src/providers.py", change_summary: "FR-02", functions_affected: ["OpenAICompatProvider.await_ready", "AnthropicProvider.await_ready"] }
+    - { component: "audits.py, docs.py", file: "ai/", change_summary: "FR-03", functions_affected: ["_sections", "engine_findings", "t08_findings", "_report"] }
+    - { component: "orchestrator.py", file: "ai/engine/src/orchestrator.py", change_summary: "FR-05", functions_affected: ["main_async"] }
+  interface_changes: []
+
+dependencies:
+  external: []
+
+testing_requirements:
+  test_approach: "Unit tests per requirement, mutations, the suite with two Python versions, a short headless smoke."
+  test_cases:
+    - "See prompt-ee853b77 testing.unit_tests H1 to H8"
+  regression_scope: ["tests/engine", "tests/webui", "tests/core"]
+  validation_criteria:
+    - "Full suite passes with Python 3.11 and a newer version, and on the operator's Mac; both checkers 0 errors; mutations killed"
+
+implementation:
+  effort_estimate: "one short session"
+  implementation_steps:
+    - "FR-02; FR-03; FR-01; FR-05; FR-04; guide; mutations; smoke; report"
+  rollback_procedure: "Revert the implementation commits."
+  deployment_notes: "Combined RC1 live check."
+
+traceability:
+  related_changes: ["change-9dac8a16", "change-3a3db5d6"]
+  related_issues: ["issue-ee853b77"]
+
+notes: "Exception to dev/README.md §7.1 rule 3 (one remediation round per batch), approved with this change by the operator on 2026-12-22."
+
+version_history:
+  - version: "1.0"
+    date: "2026-12-22"
+    changes: ["Initial change record"]
+  - version: "1.1"
+    date: "2026-12-22"
+    changes: ["Approved by the operator, including the exception to dev/README.md §7.1 rule 3 and one joint verification audit with change-3a3db5d6"]
+
+metadata:
+  copyright: "Copyright (c) 2026 William Watson. MIT License."
+  template_version: "1.0"
+  schema_type: "change"
+```
+
+Copyright (c) 2026 William Watson. MIT License.

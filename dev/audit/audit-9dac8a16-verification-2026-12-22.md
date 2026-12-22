@@ -37,7 +37,7 @@ Created: 2026 December 22
   - **F-02 (low, security-relevant):** the engine's "not ready" messages contain the full `base_url` with its credential; they reach the log, `BLOCKED.md` and the Engine screen.
   - **F-03 (low, security-relevant):** a finding that stands only on a `#` line, or under a repeated key of a T08 record, is still not listed.
 - **Release gate, findings part (dev/README.md §7.0 item 2): not met.** No medium finding is open over all active audits; the three security-relevant low findings above are (§11.0).
-- **Operator decision of 2026-12-22, after this audit:** F-01 to F-03 are accepted for RC1 and are not remediated (§11.1).
+- **Operator decision of 2026-12-22, after this audit:** the acceptance of F-01 to F-03 recorded in v1.1 was given in error and is withdrawn. The findings are open and are remediated by change-ee853b77 (§11.1).
 
 [Return to Table of Contents](#table-of-contents)
 
@@ -351,7 +351,7 @@ recommendations:
   - "F-01: open_plain for both records, plain_folder for the state folder, known fields only in the answer"
   - "F-02: _log_url in the three readiness messages"
   - "F-03: list a heading without text and without subheading as unknown; refuse repeated keys in a T08 block"
-  - "Operator decision 2026-12-22: F-01 to F-03 accepted for RC1, no further round; record them in dev/task.md (§11.1)"
+  - "Operator decision 2026-12-22: the acceptance of F-01 to F-03 (v1.1) is withdrawn; remediation by change-ee853b77 (§11.1)"
 
 traceability:
   design_refs:
@@ -375,6 +375,9 @@ version_history:
   - version: "1.1"
     date: "2026-12-22"
     changes: ["Operator decision recorded: F-01 to F-03 accepted for RC1"]
+  - version: "1.2"
+    date: "2026-12-22"
+    changes: ["Planner, by operator decision: the acceptance of v1.1 was given in error and is withdrawn; F-01 to F-03 are open; change-ee853b77"]
 
 metadata:
   copyright: "Copyright (c) 2026 William Watson. MIT License."
@@ -412,19 +415,17 @@ F-02 is the most likely to occur in use: it needs only a credential in `base_url
 
 ### 11.1 Operator Decision
 
-- **Decision (2026-12-22):** the operator accepts F-01, F-02 and F-03. No further remediation round takes place. The findings and their severity are unchanged; the defects remain in the code.
-- **Change:** change-9dac8a16 can close after the live check. P02.11: findings that remain after the remediation round are recorded in the task register and do not hold the change open.
-- **Release gate:** this is an exception by the operator. P02.11 asks that security-relevant low findings are remediated before the next release, and dev/README.md §7.0 item 2 names no acceptance. With the exception, no other finding of the active audits stands against the release.
+- **Decision (2026-12-22, replaces v1.1):** v1.1 of this audit recorded that the operator accepts F-01, F-02 and F-03. That acceptance was given in error, and the operator has withdrawn it. The findings and their severity are unchanged; they are open.
+- **Remediation:** way 1 of §11.0, as change-ee853b77 with F-01 to F-04 and O-01, after change-3a3db5d6.
+- **Release gate:** no exception exists. F-01 to F-03 stand against the release until change-ee853b77 is verified.
 - **Until they are corrected:** no credential belongs in `base_url` (F-02), and an engine audit report is read in full before Close (F-03).
 
-**For the planner; not changed by this audit:**
+**Planner notes to the findings (2026-12-22):**
 
-| Document | Entry |
+| Finding | Note |
 |---|---|
-| `dev/task.md` | F-01 to F-03 as accepted for RC1, F-04 and O-01 as deferred |
-| report-9dac8a16 §6.0 items 3 and 4 | A linked state folder shows the content of its `BLOCKED.md` and launch record; the GUI reads the launch record without the link rule too |
-| change-9dac8a16 FR-01, FR-03, FR-04 | The limits of §3.0 of this audit |
-| guide-webui.md §10.0, §17.0 | §10.0: a finding only on a `#` line is not listed. §17.0: the state records are read through links. The guide is a deliverable of change-3a3db5d6 |
+| F-01 | `work-summary.txt` and `awaiting-approval.md` are read through links too (`ai/webui/src/chat/context.py` `_evidence`); their text goes to the planner model. Included in change-ee853b77 |
+| F-03 (b) | There is no notice for unreadable T08 records: such a record is left out of the list (O-06). Repeated keys are therefore listed as additional findings instead of refusing the record |
 
 [Return to Table of Contents](#table-of-contents)
 
@@ -436,6 +437,7 @@ F-02 is the most likely to occur in use: it needs only a credential in `base_url
 |---|---|---|
 | 1.0 | 2026-12-22 | Initial verification audit of change-9dac8a16 |
 | 1.1 | 2026-12-22 | §1.0, §10.0, §11.1: operator decision, F-01 to F-03 accepted for RC1; findings unchanged |
+| 1.2 | 2026-12-22 | §1.0, §10.0, §11.1 (planner, by operator decision): the acceptance was given in error and is withdrawn; remediation by change-ee853b77; planner notes to F-01 and F-03 |
 
 ---
 

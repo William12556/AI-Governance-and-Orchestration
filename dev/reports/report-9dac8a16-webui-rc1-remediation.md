@@ -196,8 +196,8 @@ Not fixed in this change.
 
 1. **Security-relevant:** a key written as a path segment of `base_url` is still shown: `http://host/KEY/v1` in the DEBUG log line and on the screens, `host/KEY/v1` in the log line only. Path segments are outside FR-04; the guide says that a key never belongs in `base_url`.
 2. **Security-relevant:** the ids F-n follow the file order, as the prompt requires. In an engine report disposed of before this change, a newly listed entry can move them (probe: the former F-1 is now F-2). Each recorded disposition then stands at another finding, and at least one finding becomes open, so Close is refused until it has a disposition. Reports with recorded dispositions and text in another format should be looked at once.
-3. When the state folder itself is a link, its status is still shown, though no content of its files.
-4. engine-mcp reads the launch record without the link rule.
+3. When the state folder itself is a link, its status is still shown, though no content of its files. *Corrected (v1.2): the texts of its `BLOCKED.md` and its launch record are shown (audit-9dac8a16 F-01).*
+4. engine-mcp reads the launch record without the link rule. *Added (v1.2): so does the GUI (audit-9dac8a16 F-01).*
 5. A `.complete` that is a link gives the status SHIP on the Engine screen, but not `shipped` in engine-mcp.
 6. `test_6f872f37_t2_reply_off_loop` depends on the machine's load (§3.0).
 
@@ -239,6 +239,7 @@ The branch is pushed. It is not merged into `main`, and no pull request was open
 |---|---|---|
 | 1.0 | 2026-12-22 | Initial report: implementation, tests, mutations, smoke, governance checks and commits |
 | 1.1 | 2026-12-22 | FR-02 completed for free-text runs by operator decision: §1.0, §2.0, §3.0, §5.0 item 1, §7.0 |
+| 1.2 | 2026-12-22 | §6.0 items 3 and 4 corrected by the planner after audit-9dac8a16 (F-01) |
 
 ---
 
