@@ -112,7 +112,7 @@ The first column was measured before the change. The eleven failures are exactly
 
 **Tests of the prompt:** H1 to H21 pass. H4, H5 (engine part) and FR-08 are in `test_hardening_engine.py`, the others in `test_webui_hardening_services.py`.
 
-**Mutations** (each in its own clone of `2f322cb`, full suite, not committed):
+**Mutations** (each in its own clone, N1 and N2 of `2f322cb`, the others of `8bd00c2`; full suite, not committed):
 
 | Mutation | Failed tests | Which |
 |---|---|---|
