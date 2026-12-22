@@ -112,7 +112,8 @@ def test_d2_git_info_c_locale(tmp_path, monkeypatch):
 def test_d2_run_git_env(tmp_path, monkeypatch):
     monkeypatch.setenv("AIGO_PROBE", "kept")
     monkeypatch.delenv("LC_ALL", raising=False)
-    show = ("-c", "alias.showenv=!printenv AIGO_PROBE LC_ALL LANGUAGE; true", "showenv")
+    # change-a0ffeb1d (FR-07): one call per name; printenv of macOS prints the first name only
+    show = ("-c", "alias.showenv=!for n in AIGO_PROBE LC_ALL LANGUAGE; do printenv $n; done; true", "showenv")
     plain = items_service.run_git(tmp_path, *show)
     assert plain is not None and plain.returncode == 0, plain
     assert plain.stdout.splitlines()[0] == "kept" and "C" not in plain.stdout.splitlines()
