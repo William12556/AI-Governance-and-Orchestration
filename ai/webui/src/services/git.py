@@ -236,7 +236,7 @@ def diff(project_root: str | Path, path: str) -> str:
     if f["status"] == "??" or (f["status"] == "A" and not _has_head(top)):
         target = top / f["path"]
         try:
-            if target.is_symlink():  # change-9dac8a16 (FR-03; audit-a0ffeb1d F-02)
+            if target.is_symlink():  # change-9dac8a16 (FR-03; audit-a0ffeb1d O-03)
                 return f"new symbolic link {f['path']} -> {os.readlink(target)}"
             with os.fdopen(plainfiles.open_below(top, target), "rb") as fh:
                 size = os.fstat(fh.fileno()).st_size
