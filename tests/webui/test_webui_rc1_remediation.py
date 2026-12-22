@@ -721,7 +721,7 @@ def test_r12_reads_of_another_page_are_refused(served):  # noqa: F811
     with_client(app, go)
 
 
-# --- R13 (FR-07; audit-a0ffeb1d O-02, O-05): test runs and engine runs exclude each other ---
+# --- R13 (FR-07; audit-a0ffeb1d F-03): test runs and engine runs exclude each other ---
 
 RUN = {"uuid": None, "target": "t", "level": "targeted", "targets": []}
 STARTS = [("/api/tests/run", RUN), ("/api/logs/collect", {"target": "t"})]

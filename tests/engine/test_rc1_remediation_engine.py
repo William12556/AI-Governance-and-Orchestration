@@ -282,7 +282,7 @@ def test_r6_a_project_reached_through_a_link(history, tmp_path_factory):
     assert plainfiles.plain_folder(alias, "ai/state") == (alias / "ai" / "state", None)
 
 
-# --- R14 (FR-07; audit-a0ffeb1d O-02): stop_engine asks live_run ---
+# --- R14 (FR-07; audit-a0ffeb1d F-06): stop_engine asks live_run ---
 
 @pytest.fixture
 def server_module():

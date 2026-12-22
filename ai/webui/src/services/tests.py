@@ -56,7 +56,7 @@ runner stays free and the start answers 500 with the reason. The runner
 keeps the last OUTPUT_KEEP lines only; counts follow every line. A targets
 entry may name a test inside a file: '<path>::<name>'.
 
-change-9dac8a16 (FR-07; audit-a0ffeb1d O-02, O-05): a launched engine run
+change-9dac8a16 (FR-07; audit-a0ffeb1d F-03): a launched engine run
 counts from its launch record on (engine_running). The routes start a run
 with start_locked(), which holds writer.LOCK from the check of the engine
 until the run is active, as an engine start does, so never both start.
