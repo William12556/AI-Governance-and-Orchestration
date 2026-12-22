@@ -89,6 +89,7 @@ All use the services in `ai/webui/src/services/` (change-1577d969, change-b82c30
 | 1.4 | 2026-12-19 | §4.0 core plugins engine and git (change-4ada53af FR-09) |
 | 1.5 | 2026-12-22 | §4.0 core plugins settings (change-3da86f31 FR-07), tasks and audits (change-af917615) and help (change-9d647a8e) |
 | 1.6 | 2026-12-22 | §4.0: rows and routes of all plugins checked against the code; items, docs and git corrected (change-a4efecdd FR-07) |
+| 1.7 | 2026-12-22 | badge(api); §4.0: routes for activity, compliance and related documents (change-3a3db5d6 FR-02, FR-04, FR-06, FR-09, after change-a4efecdd) |
 
 ---
 

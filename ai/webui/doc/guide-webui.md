@@ -65,12 +65,14 @@ Stop the GUI with Ctrl-C in its terminal. Engine runs continue; on the next star
 ## 3.0 Layout
 
 - **Header:** the governance model and version, the project name, the address, and the layout switch: **Over/under** puts the chat below the screen, **Side by side** puts it on the right.
-- **Navigation:** the screens in a fixed order. Select one to show it in the context panel.
+- **Navigation:** the screens in a fixed order. Select one to show it in the context panel. A badge shows what waits: decisions (Dashboard), approvals (Work items), pending proposals (Documents), a running, blocked or shipped run (Engine), an active test run (Tests) and changed files (Git).
 - **Context panel:** the active screen. Each screen's title has a help button **?** that opens this guide at the screen's section in the Help screen.
 - **Chat region:** the planner chat with its sessions list (§15.0). **Hide** collapses it, **Chat** opens it again; in Over/under the divider above it sets its height. The GUI remembers the layout, the divider position and whether the chat is open.
-- **Tips:** most controls, status chips and stage names show a short explanation when the pointer rests on them. Tips are switched off and on in the Help screen (**Show mouse-over tips**) or in Settings, tab Web GUI; the choice is kept by the browser.
+- **Tips:** controls, status chips and stage names, in the screens, the title bar and the chat, show a short explanation when the pointer rests on them. Tips are switched off and on in the Help screen (**Show mouse-over tips**) or in Settings, tab Web GUI; the choice is kept by the browser.
 
 Screens update when project files, the engine state or the configuration change, without a reload. A screen does not redraw while you are typing or selecting in it; it catches up afterwards.
+
+When the planner proposes a document while you watch its session, the proposal opens in Documents as soon as the reply ends. Your screen stays when you have typed text in it or are using it; the line "New proposal: use Show in Documents." then stands below the card. The text in the chat's message field is never changed.
 
 [Return to Table of Contents](#table-of-contents)
 
@@ -83,10 +85,11 @@ The Dashboard is the starting point.
 - **Engine card:** the engine's state as a chip (idle, running, SHIP, BLOCKED, stopped, ended), the prompt and iteration of the current run. **Open engine**, or selecting the card, opens the Engine screen.
 - **Engine context budget card:** the share of the context window the last run reported, with a bar. A notice appears at 80 % or more.
 - **Git card:** the branch, the number of changed files and of commits not pushed. **Open git**, or selecting the card, opens the Git screen. "Not a git repository" or "Git unavailable" explains when no counts can be read.
-- **Planner card:** the model the planner chat uses by default and its provider.
-- **Waiting for you:** every decision only you can make, one row each with one button: approvals and open reviews (**Review and approve**, **Open**), pending proposals (**Show**), items ready to run (**Start run**), a BLOCKED or stopped run (**Open engine**), a rejected push or stopped rebase, uncommitted changes and unpushed commits (**Open git**). The count is shown in the heading.
+- **Planner card:** the model the planner chat uses by default, its provider and, for an oMLX provider, whether the model is loaded. **Summarise the project** posts a summary to the Project session: open work items, what waits for you, the engine and git. The GUI computes it from the project files without a model, so it works without a provider too; the planner receives the latest summary with your next message.
+- **Waiting for you:** every decision only you can make, one row each with one button: approvals (**Review and approve**), open reviews (**Open review**), pending proposals of documents, commit messages, task register entries, dispositions and audit indexes (**Open proposal**), audits that need dispositions or can be closed (**Open audit**), items ready to run (**Start run**), a BLOCKED or stopped run (**Open engine**), a rejected push or stopped rebase, uncommitted changes and unpushed commits (**Open git**). The count is shown in the heading and in the navigation. **Start run** opens the Engine screen with the item selected; the run starts there.
 - **Pipeline:** the number of work items in each stage, then complete. Select a count to open Work items filtered to that stage.
-- **Notices:** information that needs no decision, such as a context budget of 80 % or more, items inactive for 7 days or a document with an incomplete status.
+- **Notices:** information that needs no decision, such as a context budget of 80 % or more, items inactive for 7 days, a document whose status leaves its stage incomplete, or a planner, worker or reviewer model that is not loaded. Lines that begin with "Compliance" are findings of the governance linter on the open documents.
+- **Activity:** the last 12 actions made in the GUI with their time, newest first. The list starts empty with each start of the GUI and names no message text.
 
 [Return to Table of Contents](#table-of-contents)
 
@@ -101,8 +104,9 @@ A work item is one unit of governed work, identified by an 8-hex UUID that every
 - The table lists UUID, title, the stage chips (done ✓, current, pending), the next action (who acts next and what), the item's planner session (messages and last use) and the last activity. Items without activity for 7 days are marked. Items are sorted by current stage, then by last activity.
 - Select a row to open the **details** below the table (the divider between them can be dragged):
   - **Planner session** opens the item's chat session.
-  - The stage table lists each stage of the item's path with its owner, its evidence document or gates, its state and its actions: **Open** a document, **Write with planner** (opens the item's session) for a missing document, **Review and approve** when a stage waits for your approval, **Start run** or **Open engine** for the loop stage.
+  - The stage table lists each stage of the item's path with its owner, its evidence document or gates, its state and its actions: **Open** shows an existing document in Documents and the item's session in the chat; **Write with planner**, for a missing document, opens the item's session and asks the planner for a draft (disabled while an earlier stage is current); **Review and approve** when a stage waits for your approval; **Start run** or **Open engine** for the loop stage. A paused item names the row to resume instead.
   - **Documents:** every document of the item with its status; a path opens it in Documents.
+  - **Related:** other files of the workspace that carry the item's UUID, such as reports and trace files. **Open** shows the document, or its text, read-only.
   - **Anomalies:** inconsistencies the stage report found.
   - **Engine runs:** the item's runs with date and result; a run opens in the Engine screen with its gates and log.
   - **Audit reports:** reports in `ai/workspace/audit/` and `closed/` whose file name carries the UUID; a report opens in Audits, an audit index in Documents.
@@ -120,7 +124,7 @@ The Documents screen lists the governance documents of the kinds the governance 
 
 - **Search** by UUID, title or path; **Kind** filters by document kind; **Show closed** also lists documents in `closed/` folders.
 - Each row shows the UUID, kind, title, status chip and path. Select a row to read the document below: its fields, with generated fields marked, and each group as a collapsible section.
-- **Proposals:** a new document proposed by the planner is listed as **Proposed** above the documents; a proposed revision of a group is shown next to the current group. Each proposal has **Accept** (the GUI writes the file after a linter check), **Edit** (change the YAML, then **Save**) and **Reject** (with a reason for the planner, **Send rejection**).
+- **Proposals:** a new document proposed by the planner is listed as **Proposed** above the documents; a proposed revision of a group is shown next to the current group. A proposal opens here by itself when the planner's reply ends (§3.0), or with **Show in Documents** on its card in the chat. Each proposal has **Accept** (the GUI writes the file after a linter check), **Edit** (change the YAML, then **Save**) and **Reject** (with a reason for the planner, **Send rejection**).
 - **Ask planner to revise** on a group of an open document sends your note to the item's planner session (**Send to planner**); the planner answers with a proposal.
 - **Edit directly** changes a group yourself. It is the fallback when no model is available. A saved change that touches an approved stage resets its approval.
 - Closed documents are read-only.
@@ -147,12 +151,12 @@ The Task register lists the project's planned and open work, the rows of `ai/tas
 
 ## 8.0 Engine
 
-- **Status:** the engine's state, the task and iteration of the current run.
-- **Start run:** choose a work item whose loop stage is ready (paused items are not offered) and, if needed, worker and reviewer models for this run only; the defaults come from Settings. **Start run** starts the loop as a separate process.
+- **Current run:** the engine's state, the task and iteration of the run.
+- **Start run:** choose a work item whose loop stage is ready (paused items are not offered; **Start run** on the Dashboard or in Work items has chosen it already) and, if needed, worker and reviewer models for this run only; the defaults come from Settings. **Start run** starts the loop as a separate process.
 - **Stop** asks the run to stop at its next check point; after 60 seconds without stopping it is ended. **Reset** clears the engine state (`orchestrator.py --mode reset`); it is not offered while a run is in progress.
 - **Left-over audit index:** when `audit-index.md` of an earlier audit is still in the engine state, a note next to the buttons says that a run now uses the audit recipes, and **Start run** asks first. Use **Reset** before a normal run.
 - **Outcome:** on SHIP, **Review and accept** opens the acceptance review in the item's planner session and **Review changes in git** opens the Git screen. On BLOCKED, the content of `BLOCKED.md` is shown with **Return to stage** and the stage to return to.
-- **Gate table:** one row per iteration, one column per gate. The columns are the gates of the governance model's loop stage in manifest order, then any other gate found in the log. A gate line that cannot be read is shown as unknown.
+- **Gates:** one row per iteration, one column per gate. The columns are the gates of the governance model's loop stage in manifest order, then any other gate found in the log. A gate line that cannot be read is shown as unknown.
 - **Log:** the run log, live, filtered by **All**, **Worker**, **Reviewer** or **Gates**; **Follow** keeps the newest line in view.
 - **Ask planner about this run** sends the gate results and the log tail to the item's planner session.
 - **Run history:** the recent runs; select one to show its gates and log, **Back to current run** returns.
@@ -186,7 +190,7 @@ The Audits screen lists the audit reports of `ai/workspace/audit/` and its `clos
 - The engine's worker cannot write files in `ai/workspace/audit/`, whatever the task of the run; only a file that a T03 prompt names in `deliverable.files` is excepted. The records there come from the engine itself, the GUI or you.
 - Each finding shows its severity, origin, location and text and receives one disposition: **Create issue with planner**, **Add to task register**, or **No action** with a reason.
 - Only dispositions recorded by the GUI count. A dispositions block that was written into a report in another way is ignored, and a notice above the findings says so.
-- **Ask planner about this audit** returns suggested dispositions, applied together after you accept them.
+- **Ask planner about this audit** returns suggested dispositions, applied together after you accept them. The Dashboard lists an audit until every finding has a disposition and it is closed.
 - **Close audit** is offered when every finding has a disposition; it moves the report and its index to `closed/`.
 
 [Return to Table of Contents](#table-of-contents)
@@ -287,16 +291,18 @@ Set the framework path to a local clone of the framework, for example `~/src/AI-
 The chat region holds planner sessions. Each session keeps its messages in `ai/chat/sessions/`.
 
 - **Project session:** always present; for questions about the whole project and the GUI.
-- **Work item session:** one per work item, opened from Work items (**Planner session**), from review cards and from the screens' Ask planner actions. Its context includes the item's stage report, next action and engine result.
+- **Work item session:** one per work item, opened from Work items (**Planner session**), from review cards and from the screens' Ask planner actions. Its context includes the item's stage report, next action and engine result. **Write with planner** opens it with the request for a draft.
 - **New session:** started with **New session** or **New work item**, for work that has no UUID yet. When you accept the first document it proposes, the work item exists.
 
 Lifecycle: a session other than the Project session can be archived (**Archive**); the **Archived** toggle lists archived sessions, which are read-only until **Restore**; **Delete permanently** removes one. When a session grows beyond the model's context window, its oldest messages are summarised in the request; proposals and decisions are kept.
 
-Proposals: the planner proposes with its proposal tools; it never writes a file, approves or runs a command. A proposal card shows what would change and offers **Accept**, **Edit** and **Reject**. Accept runs the same checks as the Documents screen and writes the file; your decision reaches the planner with your next message.
+Proposals: the planner proposes with its proposal tools; it never writes a file, approves or runs a command. A proposal card shows what would change and offers **Accept** and **Reject**; a document proposal also has **Show in Documents**, where you can edit it, and a commit proposal has **Edit message**. Accept runs the same checks as the Documents screen and writes the file; your decision reaches the planner with your next message.
 
-Reviews: **Review and approve** opens a review card for a stage. The planner fills in its assessment; **Approve** on the card records your approval with `approve.py` and commits it.
+Reviews: **Review and approve** opens a review card for a stage. The planner fills in its assessment; **Approve** on the card records your approval with `approve.py` and commits it. When documents of the stage are not committed, **Commit documents, then approve** asks the planner for the commit message first; without a planner model, **Commit and approve** uses the message shown.
 
-The chat drawer holds the session's settings: the model and its tab (planner, worker and reviewer models), profiles and the number of tool rounds.
+The project summary is a card of the Project session with **Copy** only; it is not a message and cannot be edited or deleted.
+
+The chat drawer (**Settings** in the chat) holds the session's settings: the model and its tab (planner, worker and reviewer models), profiles and the number of tool rounds.
 
 [Return to Table of Contents](#table-of-contents)
 
@@ -349,6 +355,7 @@ Typical messages to the planner, in the session named:
 | 1.1 | 2026-12-22 | §13.0: the delivered Settings screen; §3.0: tips switch in both places (change-3da86f31 FR-07) |
 | 1.2 | 2026-12-22 | §5.0, §7.0, §10.0: the delivered screens; §8.0: left-over audit index; §9.0: node id as target; §9.0, §11.0: line limits; §12.0: diff of a commit; §13.0: unchanged roles, planner and framework path; §17.0: links (change-a4efecdd FR-07, FR-02, FR-04, FR-09) |
 | 1.3 | 2026-12-22 | §10.0: text in another format, audit records and the worker; §13.0: keys and `base_url`, keys in a rendered session; §17.0: links on Engine and Git (change-9dac8a16 FR-01 to FR-05, after change-a4efecdd) |
+| 1.4 | 2026-12-22 | §3.0: badges, a new proposal opens in Documents; §4.0: project summary, load state, buttons of Waiting for you, notices, Activity; §5.0: stage actions, related documents; §6.0, §15.0: Show in Documents, buttons of the cards; §8.0: chosen item, headings; §10.0: audits on the Dashboard; control names checked against the screens (change-3a3db5d6 FR-08, after change-a4efecdd) |
 
 ---
 
