@@ -204,6 +204,8 @@ aside.collapsed .chead .csettings{display:none}
 .pstate.rejected{border-color:var(--err);color:var(--err)}.pstate.superseded{color:var(--muted)}
 details.propbody{font-size:12px;margin:4px 0}
 .msg.prop .mtext{margin:4px 0}
+/* change-3a3db5d6 (FR-02): a line of the Dashboard's Activity */
+.dash-activity{overflow-wrap:anywhere;padding:1px 0}
 /* change-3a3db5d6 (FR-01): the project summary card */
 .msg.summary{border-left:3px solid var(--border)}
 .sumtext{font-family:inherit;font-size:13px;white-space:pre-wrap;overflow-wrap:anywhere;margin:4px 0}

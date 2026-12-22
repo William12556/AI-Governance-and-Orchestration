@@ -32,6 +32,8 @@
   change-3a3db5d6 (FR-01): the Planner card's 'Summarise the project' posts
   the project summary (POST /api/chat/summary, no model call) and opens the
   Project session at its end; an error stays on the card (planner.error).
+  change-3a3db5d6 (FR-02): Activity, the recent actions made in the GUI (GET
+  /api/dashboard/activity), is read again on the event 'activity'.
   Copyright (c) 2026 William Watson. MIT License.
 */
 
@@ -243,11 +245,25 @@ function noticesCard(notices) {
   return card;
 }
 
+/* change-3a3db5d6 (FR-02): the recent actions, newest first */
+function activityCard(activity) {
+  const card = el('div', 'card small');
+  if (activity.error) card.append(el('span', 'err', activity.error));
+  else if (!activity.entries.length) card.append(el('span', 'muted', 'No actions since the GUI was started.'));
+  for (const entry of activity.entries) {
+    const line = el('div', 'dash-activity');
+    line.append(el('span', 'muted', String(entry.time || '').slice(0, 16).replace('T', ' ')), ' ', el('span', '', entry.text));
+    card.append(line);
+  }
+  return card;
+}
+
 export async function render(api) {
   const root = api.element;
   let drawn = null;    // change-94f50b11 (FR-02): JSON text of the data last drawn
   let latest = null;   // the data fetched last
   const planner = { models: null, error: '' };  // change-9d647a8e (FR-06): GET /api/chat/models, read once per render
+  let activity = { entries: [] };  // change-3a3db5d6 (FR-02)
   let branch = null;   // change-9d647a8e (FR-06): branch of GET /api/git/, read once per render
 
   async function refresh() {
@@ -268,6 +284,7 @@ export async function render(api) {
   function redraw() {
     if (api.active && !api.active()) return;  // change-347c1afe (FR-02): another screen is shown
     if (interacting()) { afterInteraction(redraw); return; }
+    if (!latest) return;
     const text = JSON.stringify(latest);
     if (text === drawn) return;
     drawn = text;
@@ -288,10 +305,22 @@ export async function render(api) {
       waitingHead, waitingList(api, data.waiting),
       el('h2', '', 'Pipeline'), pipelineCard(api, data.pipeline),
       el('h2', '', 'Notices'), noticesCard(data.notices),
+      el('h2', '', 'Activity'), activityCard(activity),
     );
   }
 
+  async function loadActivity() {  // change-3a3db5d6 (FR-02)
+    try {
+      activity = { entries: (await api.get('/api/dashboard/activity')).activity || [] };
+    } catch (err) {
+      activity = { entries: [], error: `Activity could not be loaded: ${err.message}` };
+    }
+    drawn = '';  // redraw compares the answer of /api/dashboard/ only
+    redraw();
+  }
+
   api.on('state', refresh);
+  api.on('activity', loadActivity);
   try {
     planner.models = await api.get('/api/chat/models');  // change-9d647a8e (FR-06)
   } catch (err) {
@@ -302,5 +331,6 @@ export async function render(api) {
   } catch (err) {
     branch = null;
   }
+  await loadActivity();
   await refresh();
 }

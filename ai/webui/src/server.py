@@ -77,6 +77,7 @@ if web is not None:
     import security  # noqa: E402
     from chat.runner import ChatService, RequestError  # noqa: E402  change-e534ddb0
     from providers import ConfigError  # noqa: E402  change-b6ea5352
+    from services import activity  # noqa: E402  change-3a3db5d6 (FR-02)
     from services import writer  # noqa: E402  change-b93e1a9b (FR-09)
     from services.writer import EditError, WriteError  # noqa: E402  change-22173e83, change-b93e1a9b
     from services.approvals import ApprovalError  # noqa: E402  change-6e97d1c0
@@ -215,7 +216,9 @@ def create_app(project_root: Path, token: str, port: int, *,
     if git_paths is not None:
         areas["git"] = git_paths
     hub = events.EventHub(areas, resolvers={"engine": lambda: paths.state_dir(root)})  # change-1577d969
-    app = web.Application(middlewares=[security.make_middleware(token, port)])
+    recorder = activity.Recorder()  # change-3a3db5d6 (FR-02): in memory, empty at each start
+    app = web.Application(middlewares=[security.make_middleware(token, port),
+                                       activity.middleware(recorder, hub.publish)])
     app.on_response_prepare.append(security.add_security_headers)
     app[HUB_KEY] = hub
     app[PLUGINS_KEY] = loaded
@@ -261,7 +264,8 @@ def create_app(project_root: Path, token: str, port: int, *,
 
     _add_chat_routes(app, ChatService(root, hub.publish, hub))  # change-e534ddb0
 
-    ctx = plugin_loader.PluginContext(root, hub.publish, hub)  # change-1577d969: hub for FR-05
+    # change-1577d969: hub for FR-05; change-3a3db5d6 (FR-02): the activity recorder
+    ctx = plugin_loader.PluginContext(root, hub.publish, hub, recorder)
     for plugin in loaded:
         if plugin.register is None:
             continue

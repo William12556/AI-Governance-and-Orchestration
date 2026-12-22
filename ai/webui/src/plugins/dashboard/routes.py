@@ -3,7 +3,10 @@ Dashboard routes (design-7d400678 §5.2; change-1577d969).
 
 GET /api/dashboard/ returns the status service result (FR-08, read-only
 part). change-9d647a8e (FR-07): review entries of an acceptance stage carry
-tests, the item's latest test run (status.with_test_lines). The service runs in a thread, so the poller and other requests are
+tests, the item's latest test run (status.with_test_lines).
+change-3a3db5d6 (FR-02): GET /api/dashboard/activity returns {activity:
+[{time, text}]}, the newest actions made in the GUI since its start, newest
+first (services/activity.py). The service runs in a thread, so the poller and other requests are
 not blocked.
 """
 
@@ -14,11 +17,11 @@ import asyncio
 from aiohttp import web
 
 from manifest import ManifestError
-from services import status
+from services import activity, status
 
 
 def register(app: web.Application, ctx) -> None:
-    """Add GET / under /api/dashboard/."""
+    """Add GET / and GET /activity under /api/dashboard/."""
 
     async def dashboard(request: web.Request) -> web.Response:
         try:
@@ -29,4 +32,8 @@ def register(app: web.Application, ctx) -> None:
             return web.json_response({"error": str(e)}, status=500)
         return web.json_response(result)
 
+    async def recent(request: web.Request) -> web.Response:  # change-3a3db5d6 (FR-02)
+        return web.json_response({"activity": ctx.activity.recent(activity.SHOWN) if ctx.activity else []})
+
     app.router.add_get("/", dashboard)
+    app.router.add_get("/activity", recent)

@@ -54,7 +54,6 @@ cached results, without a model call.
 from __future__ import annotations
 
 import datetime
-import re
 import time
 from pathlib import Path
 from typing import Any
@@ -66,6 +65,7 @@ from services import Cache
 from services import git as git_service  # change-4ada53af (FR-08)
 from services import items as items_service
 from services import tasks as tasks_service  # change-af917615 (FR-03)
+from services.activity import one_line  # change-3a3db5d6 (FR-01)
 
 BUDGET_NOTICE_PCT = 80
 GIT_C_LOCALE = {"LC_ALL": "C", "LANGUAGE": "C"}  # change-c797fb0f (FR-04)
@@ -313,12 +313,6 @@ def without_paused(result: dict[str, Any], paused: dict[str, str]) -> dict[str, 
 
 # --- change-3a3db5d6 (FR-01): the project summary ---
 
-def one_line(text: Any, limit: int = SUMMARY_LINE_CHARS) -> str:
-    """text on one line without control characters, at most limit characters ('…' when cut)."""
-    line = " ".join(re.sub(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]", " ", str(text)).split())
-    return line if len(line) <= limit else line[:limit - 1] + "…"
-
-
 def _summary_list(lines: list[str]) -> list[str]:
     """At most SUMMARY_ITEMS lines, then '… and <n> more'."""
     more = len(lines) - SUMMARY_ITEMS
@@ -368,4 +362,4 @@ def project_summary(project_root: str | Path, hub, manifest_fn) -> str:
         lines.append(f"Git: branch {name}, {git['changed']} changed, {ahead}")
     else:
         lines.append("Git: unavailable" if git.get("error") else "Git: not a git repository")
-    return "\n".join(one_line(ln) if ln else "" for ln in lines)
+    return "\n".join(one_line(ln, SUMMARY_LINE_CHARS) if ln else "" for ln in lines)

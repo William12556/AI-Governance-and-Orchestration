@@ -1,23 +1,32 @@
 """Services and routes of the RC1 completion (change-3a3db5d6; prompt-3a3db5d6 G1 to G6 and G12).
 
 G1, G2   FR-01  the project summary: text, storage, request to the planner
+G3, G4   FR-02  the activity list: its table, texts and refusals
 """
 
 from __future__ import annotations
 
 import asyncio
 import json
+import logging
+import os
+import re
+import subprocess
 from pathlib import Path
 
 import pytest
 
 from chat_support import CONFIG, PLANNER_MODEL, StubProvider, text_reply
-from proposal_support import MANIFEST
+from proposal_support import MANIFEST, args
+from test_webui_audits import ENGINE_REL, ENGINE_REPORT, T08_REL, T08_REPORT
 from test_webui_commit_first import make_app, post_headers, wait_idle
-from webui_support import headers, with_client
+from webui_support import REPO, headers, with_client
 
 import fixture_project as fx
-from chat import context, sessions
+import engine_control
+from chat import context, proposals, sessions
+from services import activity
+from services import git as git_service
 from services import status as status_service
 
 A, B, C = fx.A, fx.B, fx.C
@@ -202,3 +211,270 @@ def test_g2_the_request_and_an_index_rebuild(server, root):
     assert [e["type"] for e in view["events"]] == ["summary", "summary", "message", "message"]
     stored = [json.loads(ln) for ln in (root / "ai/chat/sessions/project.jsonl").read_text().splitlines()]
     assert next(e for e in stored if e["type"] == "message")["content"] == "what next?"  # the file is as typed
+
+
+# --- G3 (FR-02): the table of the POST routes ---
+
+def test_g3_every_post_route_has_an_entry(server, root):
+    app, _ = make_app(server, root)
+    routes = {r.resource.canonical for r in app.router.routes() if r.method == "POST"}
+    for resource in app.router.resources():  # the plugins' sub-applications
+        if hasattr(resource, "_app"):
+            routes |= {r.resource.canonical for r in resource._app.router.routes() if r.method == "POST"}
+    assert "/api/git/commit" in routes and "/api/docs/{uuid}/{kind}" in routes
+    assert routes == set(activity.TABLE)
+    assert all(fn is None or callable(fn) for fn in activity.TABLE.values())
+    unrecorded = {path for path, fn in activity.TABLE.items() if fn is None}
+    assert unrecorded == {"/api/chat/sessions", "/api/chat/sessions/{id}/messages", "/api/chat/sessions/{id}/settings",
+                          "/api/chat/sessions/{id}/delete", "/api/chat/sessions/{id}/edit",
+                          "/api/chat/sessions/{id}/regenerate", "/api/reviews/commit-first", "/api/git/fetch",
+                          "/api/tasks/ask", "/api/audits/task", "/api/audits/ask"}
+
+
+# --- G4 (FR-02): the texts, the refusals and the limits ---
+
+KEY = "sk-dummy-0123456789abcdef"
+FREE = f"first line\nsecond {KEY} " + "x" * 500
+FREE_LINE = f"one line {KEY} " + "x" * 200
+
+
+@pytest.fixture
+def busy_root(root: Path, tmp_path: Path) -> Path:
+    """root with the engine and core folders, two audit reports, a test target and a bare remote."""
+    for name in ("engine", "core"):
+        os.symlink(REPO / "ai" / name, root / "ai" / name)
+    fx.write(root, ENGINE_REL, ENGINE_REPORT)
+    fx.write(root, T08_REL, T08_REPORT)
+    fx.write(root, "slow.py", "import time\ntime.sleep(30)\n")
+    fx.write(root, "ai/config.yaml", CONFIG.replace("webui:\n", """webui:
+  test_targets:
+    - {name: slow, run: "{python} slow.py", collect: "{python} -c 0", levels: [full suite]}
+""") + "roles:\n  worker: {provider: local, model: m-0}\n  reviewer: {provider: local, model: m-0}\n")
+    subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(tmp_path / "remote.git")], check=True)
+    fx.git(root, "remote", "add", "origin", str(tmp_path / "remote.git"))
+    fx.git(root, "config", "commit.gpgsign", "false")
+    fx.git(root, "add", "-A")
+    fx.git(root, "commit", "-q", "-m", "more")
+    fx.git(root, "push", "-q", "-u", "origin", "main")
+    return root
+
+
+def propose(svc, root: Path, sid: str, kind: str, uuid: str | None) -> str:
+    proposal, problems = proposals.validate(root, MANIFEST, args(kind, uuid))
+    assert problems == [], problems
+    return proposals.record(svc.store, sid, proposal)
+
+
+def test_g4_one_request_per_recorded_action(server, busy_root, monkeypatch):
+    root = busy_root
+    app, svc = make_app(server, root, StubProvider([text_reply("ok")] * 9))
+    got: dict[str, str | None] = {}
+    texts: list[str] = []
+
+    async def go(client):
+        async def act(path, body=None, expect=200):
+            """The new activity texts of one request."""
+            sub = app[server.HUB_KEY].subscribe()
+            status, answer = await post(client, path, body)
+            app[server.HUB_KEY].unsubscribe(sub)
+            assert status == expect, (path, answer)
+            await wait_idle(svc)
+            entries = (await get(client, "/api/dashboard/activity"))[1]["activity"]
+            seen = [sub.queue.get_nowait() for _ in range(sub.queue.qsize())]
+            events = [e for e in seen if e.startswith("event: activity")]
+            new = [e["text"] for e in entries[:len(events)]]
+            assert events in ([], ["event: activity\ndata: {}\n\n"]), events  # without content
+            texts.extend(new)
+            got[path] = new[0] if new else None
+            return answer
+
+        assert (await get(client, "/api/dashboard/activity"))[1] == {"activity": []}
+        # proposals, direct edit, review and approval
+        svc.store.create("project")
+        pid = propose(svc, root, "project", "issue", None)
+        edited = await act(f"/api/proposals/{pid}/edit", {"session": "project",
+                             "fields": {**args("issue", None)["fields"], "title": "Export stops"}})
+        new = edited["proposal"]["id"]
+        assert got.popitem()[1] == f"Proposal {pid} edited: now {new}"
+        accepted = await act(f"/api/proposals/{new}/accept", {"session": "project"})
+        assert got.popitem()[1] == f"Proposal {new} accepted: {accepted['path']}"
+        pid = propose(svc, root, "project", "issue", None)
+        await act(f"/api/proposals/{pid}/reject", {"session": "project", "reason": FREE_LINE}, 202)
+        assert got.popitem()[1] == f"Proposal {pid} rejected"
+        uuid, issue = accepted["uuid"], accepted["path"]
+        await act(f"/api/docs/{uuid}/issue", {"path": issue, "group": "behavior",
+                                              "value": f"expected: All rows\nactual: {FREE_LINE}\n"})
+        assert got.popitem()[1] == f"Document edited: {issue}"
+        # git
+        commit = await act("/api/git/commit", {"paths": [issue], "message": FREE})
+        assert got.popitem()[1] == f"Git: commit {commit['hash'][:7]}, 1 file(s)"
+        await act("/api/git/push")
+        assert got.popitem()[1] == "Git: pushed"
+        await act("/api/git/fetch")
+        assert got.popitem()[1] is None
+        for fn, path, answer, text in [
+                ("push", "push", {"rejected": True, "message": KEY}, "Git: push rejected by the remote"),
+                ("pull_rebase", "pull-rebase", {"ok": True}, "Git: pulled (rebase)"),
+                ("pull_rebase", "pull-rebase", {"ok": False, "message": KEY, "rebase": {}}, "Git: pull stopped in a rebase"),
+                ("rebase_continue", "rebase-continue", {"ok": True}, "Git: rebase finished"),
+                ("rebase_continue", "rebase-continue", {"ok": False, "message": KEY}, "Git: rebase stopped again"),
+                ("rebase_abort", "rebase-abort", None, "Git: rebase aborted")]:
+            monkeypatch.setattr(git_service, fn, lambda root, answer=answer: answer)
+            await act(f"/api/git/{path}")
+            assert got.popitem()[1] == text
+        # chat: settings of the project, models, sessions, summary
+        await act("/api/chat/profiles", {"action": "add", "name": "secret plan", "prompt": FREE})
+        assert got.popitem()[1] == "Planner profile: add"
+
+        async def listed(key):
+            return tuple(key.split("/", 1))
+
+        async def loaded(key, action):
+            return {"state": {"load": "loaded", "unload": "unloading"}[action], "error": None}
+        monkeypatch.setattr(svc, "_listed", listed)
+        monkeypatch.setattr(svc, "load_model", loaded)
+        for path, body, text in [
+                ("roles", {"role": "worker", "model": "local/m-1"}, "Engine worker model set: local/m-1"),
+                ("planner-default", {"model": "local/m-2"}, "Default planner model set: local/m-2"),
+                ("context-window", {"model": "local/m-1", "window": 4096}, "Context window of local/m-1: 4096"),
+                ("context-window", {"model": "local/m-1", "window": None}, "Context window of local/m-1: entry removed"),
+                ("model/load", {"model": "local/m-1"}, "Model loaded: local/m-1"),
+                ("model/unload", {"model": "local/m-1"}, "Model unloading: local/m-1"),
+                ("sessions", {"kind": "new"}, None),
+                ("sessions/project/messages", {"content": FREE}, None),
+                ("summary", {}, "Project summary posted")]:
+            await act(f"/api/chat/{path}", body, 202 if path.endswith("messages") else
+                      201 if path == "sessions" else 200)
+            assert got.popitem()[1] == text
+        sid = next(e["id"] for e in svc.store.entries() if e["id"] != "project")
+        for path, body, text in [("archive", {"archived": True}, f"Session {sid} archived"),
+                                 ("archive", {"archived": False}, f"Session {sid} restored"),
+                                 ("archive", {"archived": True}, f"Session {sid} archived"),
+                                 ("remove", {}, f"Session {sid} deleted permanently")]:
+            await act(f"/api/chat/sessions/{sid}/{path}", body)
+            assert got.popitem()[1] == text
+        # settings
+        now = (await get(client, "/api/settings/"))[1]
+        body = {"revision": now["revision"], "values": now["values"]}
+        await act("/api/settings/", body)
+        assert got.popitem()[1] is None  # nothing differed, nothing was saved
+        monkeypatch.setattr(svc, "save_settings", lambda body: asyncio.sleep(0, {"saved": True, "values": {"x": KEY}}))
+        await act("/api/settings/", body)
+        assert got.popitem()[1] == "Settings saved"
+        for rendered, text in [([], None), ([{"id": "s", "path": "ai/workspace/trace/session-s.md"}],
+                                            "Rendered to the trace: ai/workspace/trace/session-s.md"),
+                               ([{"id": "s", "path": "a"}, {"id": "t", "path": "b"}], "Rendered to the trace: 2 sessions")]:
+            monkeypatch.setattr(svc, "render_sessions",
+                                lambda body, r=rendered: asyncio.sleep(0, {"rendered": r, "refused": []}))
+            await act("/api/settings/trace")
+            assert got.popitem()[1] == text
+        # task register
+        row = (await act("/api/tasks/add", {"item": FREE_LINE}))["row"]["key"]
+        assert got.popitem()[1] == "Task register: row added"
+        await act("/api/tasks/action", {"row": row, "action": "park", "reason": FREE_LINE})
+        assert got.popitem()[1] == "Task register: park"
+        await act("/api/tasks/action", {"row": row, "action": "resume"})
+        assert got.popitem()[1] == "Task register: resume"
+        started = await act("/api/tasks/start", {"row": row})
+        assert got.popitem()[1] == f"Task register: work item started in session {started['session']}"
+        await act("/api/tasks/ask", {"item": FREE})
+        assert got.popitem()[1] is None
+        # audits
+        await act("/api/audits/dispose", {"report": T08_REL, "finding": "H-01", "action": "none", "reason": FREE_LINE})
+        assert got.popitem()[1] == f"Audit disposition recorded: H-01 of {T08_REL}: no action"
+        await act("/api/audits/issue", {"report": T08_REL, "finding": "F-2"})
+        assert got.popitem()[1] == f"Audit disposition recorded: F-2 of {T08_REL}: issue"
+        await act("/api/audits/ask", {"report": ENGINE_REL})
+        assert got.popitem()[1] is None
+        closed = await act("/api/audits/close", {"report": T08_REL})
+        assert got.popitem()[1] == f"Audit closed: {closed['path']}" and "/closed/" in closed["path"]
+        await act("/api/audits/start", {"target": "project"})
+        assert got.popitem()[1] == "Audit requested: project"
+        # tests and logs
+        run = (await act("/api/tests/run", {"uuid": B, "target": "slow", "level": "full suite", "targets": []}))["run"]
+        assert got.popitem()[1] == f"Test run {run['id']} started: slow, full suite, {B}"
+        await act("/api/tests/cancel")
+        assert got.popitem()[1] == f"Test run {run['id']} cancelled: slow, full suite, {B}"
+        await act("/api/logs/collect", {"target": "slow"})
+        assert got.popitem()[1] == "Logs collected from slow: 0 new or changed file(s)"
+        # engine
+        routes = next(p for p in app[server.PLUGINS_KEY] if p.id == "engine").register.__globals__
+
+        class Proc:
+            pid = 4711
+        monkeypatch.setattr(engine_control, "start", lambda *a, **k: ({"pid": 4711, "task": KEY}, Proc))
+        monkeypatch.setattr(engine_control, "reset", lambda *a, **k: {"returncode": 0, "output": KEY})
+        await act("/api/engine/start", {"uuid": B})
+        routes["_PROCS"].clear()
+        assert got.popitem()[1] == f"Engine run started: {B}"
+        await act("/api/engine/reset")
+        assert got.popitem()[1] == "Engine state reset"
+        monkeypatch.setitem(routes, "live_pid", lambda *a: 4711)
+        await act("/api/engine/stop")
+        assert got.popitem()[1] == "Engine stop requested"
+        entries = (await get(client, "/api/dashboard/activity"))[1]["activity"]
+        assert len(entries) == 12 and entries[0]["text"] == "Engine stop requested"
+        assert [e["time"] for e in entries] == sorted((e["time"] for e in entries), reverse=True)
+
+    with_client(app, go)
+    joined = "\n".join(texts)
+    assert KEY not in joined and "xxx" not in joined and "first line" not in joined and "secret plan" not in joined
+    assert all(t == activity.one_line(t) and len(t) <= 200 for t in texts)
+
+
+def test_g4_review_and_approval_texts():
+    text = activity.TABLE["/api/reviews"]
+    assert text({}, {"uuid": A, "stage": "change"}, {}) == f"Review opened: change of {A}"
+    text = activity.TABLE["/api/approvals"]
+    body = {"uuid": A, "stage": "change", "commit_message": FREE}
+    assert text({}, body, {"message": FREE, "status_set": None}) == f"Approved: change of {A}"
+    assert text({}, body, {"hash": "0123456789abcdef"}) == f"Approved: change of {A}, commit 0123456 first"
+
+
+def small_app(handler, recorder, seen):
+    """An application with the activity middleware and handler at POST /api/tasks/add."""
+    from aiohttp import web
+    app = web.Application(middlewares=[activity.middleware(recorder, lambda *a: seen.append(a))])
+    app.router.add_post("/api/tasks/add", handler)
+    return app
+
+
+def test_g4_refused_and_failing_requests_record_nothing(monkeypatch, caplog):
+    from aiohttp import web
+    recorder, seen = activity.Recorder(), []
+    answers = {"refused": lambda: web.json_response({"error": "no"}, status=409),
+               "raised": lambda: (_ for _ in ()).throw(web.HTTPNotFound(reason="gone")),
+               "plain": lambda: web.Response(text="not json"), "bytes": lambda: web.Response(body=b"\xff"),
+               "good": lambda: web.json_response({"row": {}})}
+
+    async def handler(request):
+        return answers[(await request.json())["case"]]()
+
+    async def go(client):
+        out = {}
+        for case in answers:
+            r = await client.post("/api/tasks/add", json={"case": case})
+            out[case] = (r.status, await r.read())
+        monkeypatch.setitem(activity.TABLE, "/api/tasks/add", lambda i, b, a: a[KEY])  # the text cannot be built
+        r = await client.post("/api/tasks/add", json={"case": "good"})
+        out["failing"] = (r.status, await r.read())
+        return out
+
+    with caplog.at_level(logging.WARNING):
+        out = with_client(small_app(handler, recorder, seen), go)
+    assert out["refused"] == (409, b'{"error": "no"}') and out["raised"][0] == 404
+    assert out["plain"] == (200, b"not json") and out["bytes"] == (200, b"\xff")
+    assert out["good"] == out["failing"] == (200, b'{"row": {}}')
+    assert [e["text"] for e in recorder.recent()] == ["Task register: row added"] and seen == [("activity", {})]
+    assert KEY not in caplog.text
+
+
+def test_g4_one_line_200_characters_and_50_entries():
+    recorder = activity.Recorder()
+    for n in range(60):
+        recorder.add(f"action {n}\nand\u2028more\x00 " + "y" * 500)
+    entries = recorder.recent(None)
+    assert len(entries) == 50 and entries[0]["text"].startswith("action 59 and more y")
+    assert all(len(e["text"]) == 200 and re.search(r"[\x00-\x1f\u2028]", e["text"]) is None for e in entries)
+    assert recorder.recent() == entries[:12]
+    assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d\d:\d\d", entries[0]["time"])
