@@ -110,7 +110,7 @@ Applies only to the RC1 batches of `design-7d400678` §14.1 (A, C1, B, C2 and ha
 3. Each batch has one verification audit and at most one remediation round. The remediation round covers only medium or higher findings and security-relevant findings.
 4. No new change is raised for low findings, observations or usability items during batches A to C2. The session lists them in its implementation report; the planner records them in `dev/task.md` for the hardening batch.
 5. One combined live check follows hardening. It checks each screen against the prototype (`requirements-7d400678` V-10).
-6. At most two sessions run at a time: A with C1, then B with C2, under the shared touch-point rules of `design-7d400678` §14.2.
+6. At most two sessions run at a time: A with C1, then B with C2, under the shared touch-point rules of `design-7d400678` §14.2. From 2026-12-22 (operator decision) one session works through the remaining prompts in order on one branch: 6a18c2a1, 3da86f31, a0ffeb1d, a4efecdd. The full suite passes before the next prompt starts. The audits follow in a separate session, one report per change.
 
 [Return to Table of Contents](#table-of-contents)
 
@@ -125,6 +125,7 @@ Applies only to the RC1 batches of `design-7d400678` §14.1 (A, C1, B, C2 and ha
 | 1.2 | 2026-11-18 | §7.0 Release and Stabilisation: release definition of done, freeze rule, downstream test projects (governance 12.13) |
 | 1.3 | 2026-11-25 | §2.0 item 3: prompt documents exempt from the Version History requirement (report-882c2104 F-01) |
 | 1.4 | 2026-12-19 | §7.1 RC1 build exception for the web GUI batches (operator decisions 2026-12-18; approved 2026-12-19) |
+| 1.5 | 2026-12-22 | §7.1 item 6: one session for the remaining RC1 prompts, audits afterwards (operator decision 2026-12-22) |
 
 ---
 
