@@ -170,6 +170,7 @@ from __future__ import annotations
 import asyncio
 import datetime
 import http.client
+import json
 import logging
 import re
 import secrets
@@ -198,6 +199,7 @@ from chat import binding, context, omlx_admin, profiles, proposals, reviews, ses
 
 log = logging.getLogger("webui.chat")
 WINDOW_TTL = 60.0
+BOUND_TTL = 10.0  # change-3a3db5d6 (FR-03): seconds an answer of bound_models is kept
 MAX_ROUNDS_LIMIT = 32  # change-b6ea5352 (FR-03): the largest tool round limit of a session
 ROUND_LIMIT_NOTE = ("\n\n[The tool round limit of {n} is reached. Give your final answer now; "
                     "no tools are available.]")
@@ -268,6 +270,7 @@ class ChatService:
         self._windows: dict[tuple[str, str], tuple[float, int]] = {}
         self._offered: list[dict] | None = None  # change-b6ea5352: schemas of the last ToolSet built
         self._acting: set[str] = set()  # change-fba779c0: sessions with a delete or edit in progress
+        self._bound: dict[str, Any] | None = None  # change-3a3db5d6 (FR-03): bound_models' shared answer
 
     # --- project data ---
 
@@ -910,6 +913,68 @@ class ChatService:
             return {"state": "unknown", "error": provider.redact(str(e))}
         return omlx_admin.load_state(listing, model)
 
+    # --- the bound models (change-3a3db5d6, FR-03) ---
+
+    async def bound_models(self) -> dict[str, Any]:
+        """
+        GET /api/chat/bound: {planner, worker, reviewer, notices}. Each role
+        is None or {provider, model, kind, load}; load is None for a kind
+        other than omlx, else loaded, loading, unloaded or unknown. The answer
+        is shared by concurrent requests and kept for BOUND_TTL seconds;
+        load_model() and a changed ai/config.yaml discard it. No error text
+        and no address is returned.
+        """
+        def read() -> tuple[dict, dict[str, tuple[str, str]]]:
+            try:
+                config = self.providers.config()
+                binding.providers_config(config)
+            except ConfigError:
+                return {}, {}
+            found = dict(binding.engine_roles(config))
+            planner = self.providers.planner()[0]
+            if planner:
+                found["planner"] = (planner["provider"], planner["model"])
+            return config, found
+
+        config, found = await asyncio.to_thread(read)
+        key = json.dumps([config, found], sort_keys=True, default=str)
+        held = self._bound
+        if held is None or held["key"] != key or time.monotonic() >= held["until"]:
+            held = self._bound = {"key": key, "until": float("inf")}
+            held["task"] = asyncio.create_task(self._ask_bound(config, found, held))
+        return await asyncio.shield(held["task"])  # a closed page does not end it for the others
+
+    async def _ask_bound(self, config: dict, found: dict[str, tuple[str, str]], held: dict) -> dict[str, Any]:
+        """The answer of bound_models: one model listing for each oMLX provider of found."""
+        known = binding.providers_config(config)
+        kinds = {name: (known.get(name) or {}).get("kind") if isinstance(known.get(name), dict) else None
+                 for name, _ in found.values()}
+
+        async def listing(name: str) -> dict | None:
+            try:
+                _, api_key = await self._omlx_key(name, config)
+                return await self._omlx(omlx_admin.models, known[name].get("base_url"), api_key)
+            except Exception:  # noqa: BLE001 - every failure is the state unknown, without its text
+                return None
+
+        asked = [name for name, kind in kinds.items() if kind == "omlx"]
+        listings = dict(zip(asked, await asyncio.gather(*map(listing, asked))))
+        out: dict[str, Any] = {"planner": None, "worker": None, "reviewer": None, "notices": []}
+        for role in ("planner", *ROLES):
+            if role not in found:
+                continue
+            name, model = found[role]
+            load = None
+            if name in listings:
+                load = omlx_admin.load_state(listings[name] or {}, model)["state"]
+            out[role] = {"provider": name, "model": model, "kind": kinds[name], "load": load}
+            if load == "unloaded":
+                out["notices"].append(
+                    f"Planner model {model} is not loaded" if role == "planner"
+                    else f"Engine {role} model {model} is not loaded (oMLX loads it on first use)")
+        held["until"] = time.monotonic() + BOUND_TTL
+        return out
+
     async def model_info(self, session_id: str | None, key: str | None) -> dict[str, Any]:
         """
         GET /api/chat/model: {provider, kind, endpoint, key_source, model,
@@ -1119,6 +1184,8 @@ class ChatService:
         except omlx_admin.OMLXAdminError as e:
             http = e.status if e.status is not None and 400 <= e.status < 500 else 502
             raise RequestError(http, provider.redact(str(e))) from None
+        finally:
+            self._bound = None  # change-3a3db5d6 (FR-03): the next request lists the models again
         if action == "load":
             return {"state": "loaded", "error": None}
         return {"state": "unloading" if status == 202 else "unloaded", "error": None}

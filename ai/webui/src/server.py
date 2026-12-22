@@ -355,6 +355,8 @@ def _add_chat_routes(app: "web.Application", chat: "ChatService") -> None:
     change-b5ecda1f (design §7.11, §8.1), JSON POSTs under the security middleware:
 
         GET  /api/chat/roles                     {roles, source, planner_default, engine_running} (FR-03)
+        GET  /api/chat/bound                     {planner, worker, reviewer, notices}: the bound models with
+                                                 their load state (change-3a3db5d6 FR-03)
         POST /api/chat/roles                     {role, model} -> roles; 409 while an engine run is in
                                                  progress (FR-03)
         POST /api/chat/planner-default           {model} -> roles; writes webui.planner (FR-04)
@@ -627,6 +629,11 @@ def _add_chat_routes(app: "web.Application", chat: "ChatService") -> None:
                                                                                body.get("window")))
         return await guarded(go)
 
+    async def bound(request: web.Request) -> web.Response:  # change-3a3db5d6 (FR-03)
+        async def go():
+            return web.json_response(await service(request).bound_models())
+        return await guarded(go)
+
     async def summary(request: web.Request) -> web.Response:  # change-3a3db5d6 (FR-01)
         async def go():
             await json_body(request)
@@ -654,6 +661,7 @@ def _add_chat_routes(app: "web.Application", chat: "ChatService") -> None:
     app.router.add_post("/api/chat/model/unload", model_action("unload"))
     app.router.add_get("/api/chat/tools", tool_list)
     app.router.add_get("/api/chat/roles", roles)  # change-b5ecda1f
+    app.router.add_get("/api/chat/bound", bound)  # change-3a3db5d6 (FR-03)
     app.router.add_post("/api/chat/roles", set_role)
     app.router.add_post("/api/chat/planner-default", planner_default)
     app.router.add_post("/api/chat/context-window", context_window)

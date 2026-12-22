@@ -34,6 +34,9 @@
   Project session at its end; an error stays on the card (planner.error).
   change-3a3db5d6 (FR-02): Activity, the recent actions made in the GUI (GET
   /api/dashboard/activity), is read again on the event 'activity'.
+  change-3a3db5d6 (FR-03): the Planner card names the provider and the load
+  state of its model, and the notices name bound models that are not loaded
+  (GET /api/chat/bound). The screen is drawn before the providers answer.
   Copyright (c) 2026 William Watson. MIT License.
 */
 
@@ -95,6 +98,9 @@ function openButton(api, card, label, screen, tip) {
   return card;
 }
 
+/* change-3a3db5d6 (FR-03): the text of a load state; none for a provider without one */
+const LOAD_TEXT = { loaded: 'loaded', loading: 'loading', unloaded: 'not loaded', unknown: 'load state unknown' };
+
 /* change-9d647a8e (FR-06): the planner model of /api/chat/models, or its notice;
    change-3a3db5d6 (FR-01): 'Summarise the project'; planner.error survives a redraw */
 function plannerCard(api, planner) {
@@ -103,7 +109,7 @@ function plannerCard(api, planner) {
   card.dataset.tip = 'dashboard.planner-card';
   card.append(el('div', 'lbl', 'Planner'));
   if (!models) {
-    card.append(el('div', 'muted small', 'Planner model unknown'));
+    card.append(el('div', 'muted small', planner.asked ? 'Planner model unknown' : 'Asking for the planner model…'));
   } else if (models.planner) {
     const line = el('div', 'small');
     line.append(el('code', '', models.planner));
@@ -111,6 +117,8 @@ function plannerCard(api, planner) {
   } else {
     card.append(el('div', 'muted small', models.notice || 'No planner model configured'));
   }
+  const bound = models && models.planner && planner.bound && planner.bound.planner;  // change-3a3db5d6 (FR-03)
+  if (bound) card.append(el('div', 'muted small', [bound.provider, LOAD_TEXT[bound.load]].filter(Boolean).join(' · ')));
   const row = el('div', 'row dash-actions');
   const b = el('button', 'b sm p', 'Summarise the project');
   b.type = 'button';
@@ -262,7 +270,9 @@ export async function render(api) {
   const root = api.element;
   let drawn = null;    // change-94f50b11 (FR-02): JSON text of the data last drawn
   let latest = null;   // the data fetched last
-  const planner = { models: null, error: '' };  // change-9d647a8e (FR-06): GET /api/chat/models, read once per render
+  // change-9d647a8e (FR-06): GET /api/chat/models, read once per render; change-3a3db5d6 (FR-03): bound, GET /api/chat/bound
+  const planner = { models: null, asked: false, bound: null, error: '' };
+  let boundRequest = 0;
   let activity = { entries: [] };  // change-3a3db5d6 (FR-02)
   let branch = null;   // change-9d647a8e (FR-06): branch of GET /api/git/, read once per render
 
@@ -304,7 +314,7 @@ export async function render(api) {
       el('h1', '', 'Dashboard'), cards,
       waitingHead, waitingList(api, data.waiting),
       el('h2', '', 'Pipeline'), pipelineCard(api, data.pipeline),
-      el('h2', '', 'Notices'), noticesCard(data.notices),
+      el('h2', '', 'Notices'), noticesCard([...data.notices, ...((planner.bound || {}).notices || [])]),
       el('h2', '', 'Activity'), activityCard(activity),
     );
   }
@@ -319,13 +329,34 @@ export async function render(api) {
     redraw();
   }
 
-  api.on('state', refresh);
-  api.on('activity', loadActivity);
-  try {
-    planner.models = await api.get('/api/chat/models');  // change-9d647a8e (FR-06)
-  } catch (err) {
-    planner.models = null;
+  async function loadModels() {  // change-9d647a8e (FR-06)
+    try {
+      planner.models = await api.get('/api/chat/models');
+    } catch (err) {
+      planner.models = null;
+    }
+    planner.asked = true;
+    drawn = '';
+    redraw();
   }
+
+  async function loadBound() {  // change-3a3db5d6 (FR-03): the newest answer is shown
+    const mine = boundRequest += 1;
+    let bound = null;
+    try { bound = await api.get('/api/chat/bound'); } catch (err) { bound = null; }
+    if (mine !== boundRequest) return;
+    planner.bound = bound;
+    drawn = '';
+    redraw();
+  }
+
+  api.on('state', data => {
+    refresh();
+    if (((data && data.areas) || []).some(a => a === 'engine' || a === 'config')) loadBound();
+  });
+  api.on('activity', () => { loadActivity(); loadBound(); });
+  loadModels();  // change-3a3db5d6 (FR-03): not awaited, a provider may answer late
+  loadBound();
   try {
     branch = (await api.get('/api/git/')).branch || null;
   } catch (err) {

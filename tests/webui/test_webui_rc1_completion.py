@@ -2,6 +2,7 @@
 
 G1, G2   FR-01  the project summary: text, storage, request to the planner
 G3, G4   FR-02  the activity list: its table, texts and refusals
+G5       FR-03  the bound models and their load state
 """
 
 from __future__ import annotations
@@ -12,11 +13,12 @@ import logging
 import os
 import re
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
 
-from chat_support import CONFIG, PLANNER_MODEL, StubProvider, text_reply
+from chat_support import CONFIG, PLANNER_MODEL, StubAdmin, StubProvider, text_reply
 from proposal_support import MANIFEST, args
 from test_webui_audits import ENGINE_REL, ENGINE_REPORT, T08_REL, T08_REPORT
 from test_webui_commit_first import make_app, post_headers, wait_idle
@@ -24,7 +26,7 @@ from webui_support import REPO, headers, with_client
 
 import fixture_project as fx
 import engine_control
-from chat import context, proposals, sessions
+from chat import context, omlx_admin, proposals, sessions
 from services import activity
 from services import git as git_service
 from services import status as status_service
@@ -478,3 +480,127 @@ def test_g4_one_line_200_characters_and_50_entries():
     assert all(len(e["text"]) == 200 and re.search(r"[\x00-\x1f\u2028]", e["text"]) is None for e in entries)
     assert recorder.recent() == entries[:12]
     assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d\d:\d\d", entries[0]["time"])
+
+
+# --- G5 (FR-03): the bound models ---
+
+def bound_config(root: Path, base_url: str, roles: str = "worker: {provider: local, model: w}, "
+                 "reviewer: {provider: local, model: r}", planner: str = "{provider: local, model: p}") -> None:
+    fx.write(root, "ai/config.yaml", f"""providers:
+  local: {{kind: omlx, base_url: "{base_url}"}}
+  other: {{kind: mistral, base_url: "http://127.0.0.1:9/v1"}}
+webui:
+  planner: {planner}
+roles: {{{roles}}}
+""")
+
+
+def listed(admin: StubAdmin) -> int:
+    return sum(1 for method, path, _ in admin.requests if method == "GET")
+
+
+def entry(provider: str, model: str, kind: str, load: str | None) -> dict:
+    return {"provider": provider, "model": model, "kind": kind, "load": load}
+
+
+@pytest.mark.parametrize("states, loads, notices", [
+    ({"p": {"loaded": True}, "w": {"is_loading": True}, "r": {"loaded": False}}, ("loaded", "loading", "unloaded"),
+     ["Engine reviewer model r is not loaded (oMLX loads it on first use)"]),
+    ({"p": {"loaded": False}, "w": {"loaded": False}}, ("unloaded", "unloaded", "unknown"),
+     ["Planner model p is not loaded", "Engine worker model w is not loaded (oMLX loads it on first use)"]),
+    ({}, ("unknown",) * 3, []),
+])
+def test_g5_the_states_of_three_roles_on_one_provider(server, root, states, loads, notices):
+    with StubAdmin([{"id": k, **v} for k, v in states.items()]) as admin:
+        bound_config(root, admin.base_url)
+        app, _ = make_app(server, root)
+        status, body = with_client(app, lambda c: get(c, "/api/chat/bound"))
+        assert status == 200 and listed(admin) == 1
+    assert body == {"planner": entry("local", "p", "omlx", loads[0]), "worker": entry("local", "w", "omlx", loads[1]),
+                    "reviewer": entry("local", "r", "omlx", loads[2]), "notices": notices}
+
+
+def test_g5_other_kind_no_binding_and_legacy(server, root):
+    with StubAdmin([{"id": "w", "loaded": False}]) as admin:
+        bound_config(root, admin.base_url, "worker: {provider: other, model: w}", "{provider: other, model: p}")
+        app, _ = make_app(server, root)
+
+        async def go(client):
+            out = [(await get(client, "/api/chat/bound"))[1]]
+            fx.write(root, "ai/config.yaml", "providers: {}\n")
+            out.append((await get(client, "/api/chat/bound"))[1])
+            fx.write(root, "ai/config.yaml", "providers: [\n")  # cannot be read
+            out.append((await get(client, "/api/chat/bound"))[1])
+            asked = listed(admin)
+            fx.write(root, "ai/config.yaml", f'omlx: {{base_url: "{admin.base_url}", worker_model: w}}\n')
+            out.append((await get(client, "/api/chat/bound"))[1])
+            return out, asked
+        (other, none, broken, legacy), asked = with_client(app, go)
+        assert asked == 0 and listed(admin) == 1
+    assert other == {"planner": entry("other", "p", "mistral", None), "worker": entry("other", "w", "mistral", None),
+                     "reviewer": None, "notices": []}
+    assert none == broken == {"planner": None, "worker": None, "reviewer": None, "notices": []}
+    assert legacy["worker"] == entry("omlx", "w", "omlx", "unloaded") and legacy["planner"] is None
+
+
+def test_g5_two_requests_share_a_listing_and_a_load_discards_it(server, root, monkeypatch):
+    with StubAdmin([{"id": m, "loaded": False} for m in "pwr"]) as admin:
+        bound_config(root, admin.base_url)
+        app, svc = make_app(server, root)
+
+        async def go(client):
+            both = await asyncio.gather(get(client, "/api/chat/bound"), get(client, "/api/chat/bound"))
+            assert both[0] == both[1] and listed(admin) == 1
+            await get(client, "/api/chat/bound")
+            assert listed(admin) == 1  # kept for 10 seconds
+            for m in admin.models:
+                m["loaded"] = True
+            assert (await get(client, "/api/chat/bound"))[1]["planner"]["load"] == "unloaded"
+            for n, action in enumerate(("load", "unload"), start=2):
+                assert (await post(client, f"/api/chat/model/{action}", {"model": "local/p"}))[0] == 200
+                assert (await get(client, "/api/chat/bound"))[1]["planner"]["load"] == "loaded"
+                assert listed(admin) == n
+            admin.answers[("load", "p")] = (507, {"detail": "no memory"})
+            assert (await post(client, "/api/chat/model/load", {"model": "local/p"}))[0] >= 400
+            await get(client, "/api/chat/bound")
+            assert listed(admin) == 4  # a failed load discards it too
+            now = time.monotonic
+            monkeypatch.setattr(time, "monotonic", lambda: now() + 10.5)
+            await get(client, "/api/chat/bound")
+            assert listed(admin) == 5
+        with_client(app, go)
+
+
+def test_g5_a_late_or_silent_provider_blocks_nothing(server, root, monkeypatch, caplog):
+    bound_config(root, "http://user:hunter2@127.0.0.1:9/v1")
+    app, _ = make_app(server, root)
+
+    def silent(base_url, key):
+        time.sleep(1)
+        raise omlx_admin.OMLXAdminError(None, f"timed out: {base_url}")
+    monkeypatch.setattr(omlx_admin, "models", silent)
+
+    async def go(client):
+        asked = asyncio.create_task(get(client, "/api/chat/bound"))
+        await asyncio.sleep(0.05)
+        started = time.monotonic()
+        assert (await get(client, "/api/dashboard/"))[0] == 200
+        assert not asked.done() and time.monotonic() - started < 0.9
+        return await asked
+    status, body = with_client(app, go)
+    assert status == 200 and [body[r]["load"] for r in ("planner", "worker", "reviewer")] == ["unknown"] * 3
+    assert body["notices"] == [] and "hunter2" not in json.dumps(body) + caplog.text and "127.0.0.1" not in json.dumps(body)
+
+
+def test_g5_a_closed_page_does_not_end_the_shared_request(server, root, monkeypatch):
+    bound_config(root, "http://127.0.0.1:9/v1")
+    app, svc = make_app(server, root)
+    monkeypatch.setattr(omlx_admin, "models", lambda *a: time.sleep(0.2) or {"models": [{"id": "p", "loaded": True}]})
+
+    async def go():
+        first = asyncio.create_task(svc.bound_models())
+        second = asyncio.create_task(svc.bound_models())
+        await asyncio.sleep(0.1)
+        first.cancel()
+        return await second
+    assert asyncio.run(go())["planner"]["load"] == "loaded"

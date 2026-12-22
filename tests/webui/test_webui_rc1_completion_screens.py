@@ -4,6 +4,7 @@ The screens, chat.js and app.js run under Node with a stub DOM.
 
 FR-01  the project summary card and the button of the Planner card
 FR-02  the Dashboard's Activity
+FR-03  the load state on the Planner card and in the notices
 """
 
 from __future__ import annotations
@@ -80,3 +81,53 @@ out.lines = all().filter(n => n.className === 'dash-activity').map(n => n.textCo
     assert failed == "Activity could not be loaded: refused"
     assert out["empty"] == "No actions since the GUI was started."
     assert out["lines"] == ["2026-12-22 10:11 Git: pushed", "2026-12-22 10:10 Engine state reset"]
+
+
+# --- FR-03: the load state on the Planner card and in the notices ---
+
+BOUND_JS = r"""
+const card = () => all().find(n => n.dataset.tip === 'dashboard.planner-card').children.map(c => c.textContent);
+const role = (provider, load) => ({ provider, model: 'm', kind: load ? 'omlx' : 'mistral', load });
+const set = async (planner, notices = []) => { GETS['/api/chat/bound'] = { planner, worker: null, reviewer: null, notices }; await emit('activity', {}); };
+"""
+
+
+def test_g5_the_planner_card_and_the_notices(tmp_path):
+    out = page(tmp_path, "dashboard", {**DASH_GETS, "/api/dashboard/activity": {"activity": []}}, BOUND_JS + r"""
+out.failed = card();
+out.lines = [];
+for (const load of ['loaded', 'loading', 'unloaded', 'unknown', null]) { await set(role('local', load)); out.lines.push(card()[2]); }
+await set(null); out.unbound = card().length;
+GETS['/api/dashboard/'].notices = ['from the server'];
+await set(role('local', 'unloaded'), ['Planner model m is not loaded']);
+await emit('state', {});
+out.notices = all().filter(n => n.className === 'alert info').map(n => n.textContent);
+const asked = async (type, data) => { gets.length = 0; await emit(type, data); return gets.filter(p => p === '/api/chat/bound').length; };
+out.asked = [await asked('state', { areas: ['engine'] }), await asked('state', { areas: ['chat', 'config'] }),
+  await asked('state', { areas: ['workspace'] }), await asked('activity', {})];
+""")
+    assert out["failed"][:2] == ["Planner", "local/planner-model"] and out["failed"][2] == "Summarise the project"
+    assert out["lines"] == ["local · loaded", "local · loading", "local · not loaded", "local · load state unknown", "local"]
+    assert out["unbound"] == len(out["failed"])
+    assert out["notices"] == ["from the server", "Planner model m is not loaded"]
+    assert out["asked"] == [1, 1, 0, 1]
+
+
+def test_g5_the_dashboard_is_drawn_before_the_providers_answer(tmp_path):
+    out = page(tmp_path, "dashboard", DASH_GETS, BOUND_JS + r"""
+const get = api.get, waiting = {};
+api.get = path => (path.startsWith('/api/chat/') ? new Promise(r => (waiting[path] ||= []).push(r)) : get(path));
+api.element = new El('main'); for (const k of Object.keys(handlers)) delete handlers[k];  // a second, fresh screen
+const drawn = render(api);
+await tick(50);
+out.before = [text().includes('Pipeline'), card()[1]];
+await drawn;
+await emit('state', { areas: ['config'] });
+const answers = waiting['/api/chat/bound'];
+answers[1]({ planner: role('newer', 'loaded'), notices: [] }); await tick();
+answers[0]({ planner: role('older', 'loaded'), notices: [] }); await tick();
+waiting['/api/chat/models'][0]({ planner: 'local/planner-model' }); await tick();
+out.after = card();
+""")
+    assert out["before"] == [True, "Asking for the planner model…"]
+    assert out["after"][:3] == ["Planner", "local/planner-model", "newer · loaded"]
