@@ -15,6 +15,10 @@
   FR-08): the item's session (api.openSession(uuid, {send})) or a new
   session (api.openSession('new', {send})); the session is opened in the
   chat region.
+  change-a4efecdd (FR-02): api.params {uuid, run} selects the item and shows
+  that run, once per opening. A run that cannot be read is named in one line.
+  A finished run chosen by a link or in the list stays shown while another
+  run is active.
   With no open work item the full-suite run is offered without an item.
   The prototype's "Simulated outcome" control is not built (design §7.13).
   Text is set with textContent only; no inline script or style (CSP).
@@ -82,6 +86,7 @@ export async function render(api) {
     uuid: api.params && api.params.uuid ? api.params.uuid : undefined,
     target: null, level: null, targets: null, edited: false,
     data: null, shown: null, lines: [], note: '',
+    wanted: (api.params && api.params.run) || null, picked: null, gone: '',  // change-a4efecdd (FR-02)
   };
 
   const head = el('div', 'row');
@@ -118,7 +123,17 @@ export async function render(api) {
     const levels = levelsOf(target());
     if (!levels.includes(st.level)) { st.level = levels[0] || null; st.edited = false; }
     if (!st.edited) st.targets = prefilled();
-    if (data.active) {
+    if (st.wanted) {  // change-a4efecdd (FR-02): once, so a later choice of the operator stays
+      const id = st.wanted, uuid = api.params.uuid;
+      st.wanted = null;
+      const rec = await api.get(`/api/tests/runs/${encodeURIComponent(id)}`).catch(() => null);
+      if (!api.active()) return;
+      if (rec) {
+        showRun(rec);
+        if (uuid && st.uuid !== uuid) st.gone = `Run ${id} belongs to work item ${uuid}, which is not open`;
+      } else st.gone = `Run ${id} is no longer available`;
+    }
+    if (data.active && (!st.picked || st.picked === data.active.id)) {
       if (!st.shown || st.shown.id !== data.active.id) st.lines = data.active.output.slice();
       st.shown = data.active;
     } else if (st.shown && st.shown.status === 'running') {
@@ -127,6 +142,12 @@ export async function render(api) {
       if (done) { st.shown = done; st.lines = done.output || st.lines; }
     }
     draw();
+  }
+
+  function showRun(rec) {
+    st.shown = rec;
+    st.lines = rec.output || [];
+    st.picked = rec.id;
   }
 
   function levelsOf(t) {
@@ -176,11 +197,12 @@ export async function render(api) {
       sel.append(o);
     }
     sel.disabled = !items.length;
-    sel.addEventListener('change', () => { st.uuid = sel.value; st.edited = false; st.shown = null; st.lines = []; guarded(load); });
+    sel.addEventListener('change', () => { st.uuid = sel.value; st.edited = false; st.shown = null; st.lines = []; st.picked = null; st.gone = ''; guarded(load); });
     const label = el('label', 'muted small', 'Work item');
     label.htmlFor = 'testSel';
     head.replaceChildren(label, sel);
     errors.replaceChildren(...st.data.errors.map(e => el('div', 'alert', `Test target not offered: ${e}`)));
+    if (st.gone) errors.append(el('div', 'alert notice small', st.gone));  // change-a4efecdd (FR-02)
     if (!items.length) errors.append(el('div', 'muted small', 'No open work item: the full-suite run is offered without a work item.'));
   }
 
@@ -323,8 +345,9 @@ export async function render(api) {
                 el('td', 'small', countsText(r)));
       tr.addEventListener('click', () => guarded(async () => {
         const rec = await api.get(`/api/tests/runs/${encodeURIComponent(r.id)}`);
-        st.shown = rec;
-        st.lines = rec.output || [];
+        showRun(rec);
+        st.gone = '';
+        drawHead();
         drawOutput();
         drawForm();
       }));
@@ -347,6 +370,8 @@ export async function render(api) {
     const res = await api.post('/api/tests/run', { uuid: st.uuid || null, target: st.target, level: st.level, targets: targetList() });
     st.shown = res.run;
     st.lines = [];
+    st.picked = null;
+    st.gone = '';
     await load();
   }
 
@@ -359,7 +384,8 @@ export async function render(api) {
   api.on('tests.output', data => {
     if (!data || !api.active()) return;
     if (!st.shown || st.shown.id !== data.run) {
-      if (st.data && st.data.active && st.data.active.id === data.run) st.shown = st.data.active; else return;
+      if (!st.picked && st.data && st.data.active && st.data.active.id === data.run) st.shown = st.data.active;
+      else { if (data.ended) guarded(load); return; }
     }
     for (const line of data.lines || []) {
       st.lines.push(line);

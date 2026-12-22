@@ -80,10 +80,11 @@ controls:
   items.planner-session: "Opens this work item's planner session in the chat region."
   items.review-and-approve: "Opens a review card for this stage in the item's planner session. Only you can approve; Approve runs approve.py."
   items.doc-link: "Opens the document in the Documents screen."
-  items.run-link: "Opens the Engine screen; its run history lists this run."
+  items.run-link: "Opens the Engine screen with this run selected."
   items.new-item: "Opens a new planner session for a new work item in the chat region."
   items.audit-link: "Opens the audit report in the Documents screen."
-  items.test-link: "Opens the Tests screen at this work item's test runs."
+  items.audit-report: "Opens the Audits screen with this report selected."
+  items.test-link: "Opens the Tests screen with this work item and test run selected."
   # documents
   docs.search: "Filters the list by UUID, title or path."
   docs.docKind: "Shows only documents of this kind."

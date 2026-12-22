@@ -27,6 +27,10 @@
   change-a0ffeb1d (FR-02): an audit-index.md left in the engine state is
   announced next to Start run, and Start run then asks first.
 
+  change-a4efecdd (FR-02): api.params.run selects that run as a click in the
+  history does, once per opening; a run that is not listed or cannot be read
+  is named in one line above the default view.
+
   Prototype-only controls are not built (design §7.13).
   Actions run through runBusy; text is set with textContent only; no inline
   script or style (CSP).
@@ -97,6 +101,7 @@ export async function render(api) {
     status: null, runs: [], models: null, view: null,  // view: selected run id or null (current)
     run: null, lines: [], from: 0, filter: 'all', follow: true,
     pick: { task: '', worker: '', reviewer: '', stage: '' }, error: '', drawn: null,
+    wanted: (api.params && api.params.run) || null, gone: '', reveal: false,  // change-a4efecdd (FR-02)
   };
 
   async function loadStatus() {
@@ -133,9 +138,22 @@ export async function render(api) {
     }
   }
 
+  const pickRun = id => { ui.view = id === (ui.status && ui.status.current_run) ? null : id; };
+
   async function refresh() {
     await Promise.all([loadStatus(), loadRuns()]);
-    await loadRun();
+    if (ui.wanted && ui.status) {  // change-a4efecdd (FR-02): once, so a later choice of the operator stays
+      const id = ui.wanted;
+      ui.wanted = null;
+      if (ui.runs.some(r => r.id === id)) pickRun(id);
+      await loadRun();
+      if (shownId() === id && ui.run) ui.reveal = true;
+      else {
+        ui.gone = `Run ${id} is no longer available`;
+        ui.view = null;
+        await loadRun();
+      }
+    } else await loadRun();
     redraw();
   }
 
@@ -143,7 +161,7 @@ export async function render(api) {
     if (api.active && !api.active()) return;
     if (interacting()) { afterInteraction(redraw); return; }
     const key = JSON.stringify([ui.status, ui.runs, ui.models, ui.view, ui.run && ui.run.run, ui.run && ui.run.gates,
-      ui.lines.length, ui.from, ui.filter, ui.follow, ui.error]);
+      ui.lines.length, ui.from, ui.filter, ui.follow, ui.error, ui.gone, ui.reveal]);
     if (key === ui.drawn) return;
     ui.drawn = key;
     draw();
@@ -422,7 +440,8 @@ export async function render(api) {
       tr.append(el('td', 'small', r.started), el('td', 'small', r.task || '—'), el('td', 'small', r.run_type || r.mode || '—'),
         outcome, el('td', '', r.iterations), models);
       tr.tabIndex = 0;
-      const pick = () => { ui.view = r.id === (ui.status && ui.status.current_run) ? null : r.id; refresh(); };
+      tr.dataset.run = r.id;
+      const pick = () => { pickRun(r.id); ui.gone = ''; refresh(); };
       tr.addEventListener('click', pick);
       tr.addEventListener('keydown', ev => { if (ev.key === 'Enter') pick(); });
       body.append(tr);
@@ -441,6 +460,7 @@ export async function render(api) {
     grid.append(statusCard(), startCard());
     const parts = [el('h1', '', 'Engine'), grid];
     if (ui.error) parts.push(el('p', 'err', ui.error));
+    if (ui.gone) parts.splice(1, 0, el('div', 'alert notice small', ui.gone));  // change-a4efecdd (FR-02)
     const outcome = outcomeCard();
     if (outcome) parts.push(outcome);
     parts.push(...runSection(), el('h2', '', 'Run history'), historyCard());
@@ -448,6 +468,11 @@ export async function render(api) {
     page.append(...parts);
     root.replaceChildren(page);
     if (ui.follow) scrollLog();
+    if (ui.reveal) {  // change-a4efecdd (FR-02): the row of the run a link named
+      ui.reveal = false;
+      const row = [...root.querySelectorAll('tr')].find(tr => tr.dataset.run === shownId());
+      if (row) row.scrollIntoView({ block: 'nearest' });
+    }
   }
 
   /* engine.log: lines of the current run, each once (from: index of the first line) */

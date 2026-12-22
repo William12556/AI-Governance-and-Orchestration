@@ -151,10 +151,13 @@ function activityCards(api, act) {
       chip(r.result || 'no result', r.result === 'SHIP' ? 's-done' : (r.result ? 's-blocked' : '')));
     runs.append(line);
   }
+  // change-a4efecdd (FR-02): a report that the Audits screen lists opens there, any other in Documents
   if (!act.audits.length) audits.append(el('div', 'muted small', 'None.'));
   for (const a of act.audits) {
     const line = el('div', 'row between');
-    const link = actLink('', 'items.audit-link', () => api.open('docs', { path: a.path }));
+    const link = act.listed.has(a.path)
+      ? actLink('', 'items.audit-report', () => api.open('audits', { report: a.path }))
+      : actLink('', 'items.audit-link', () => api.open('docs', { path: a.path }));
     link.append(el('code', 'small', a.path));
     line.append(link, chip(a.status, a.status === 'closed' ? 's-done' : ''));
     audits.append(line);
@@ -429,7 +432,9 @@ export async function render(api) {
   async function loadActivity(uuid) {
     activity[uuid] = null;
     try {
-      activity[uuid] = { ...(await api.get(`/api/items/activity?uuid=${encodeURIComponent(uuid)}`)), uuid };
+      const act = await api.get(`/api/items/activity?uuid=${encodeURIComponent(uuid)}`);
+      const known = act.audits.length ? await api.get('/api/audits/').catch(() => ({ reports: [] })) : { reports: [] };
+      activity[uuid] = { ...act, uuid, listed: new Set(known.reports.map(r => r.path)) };
     } catch (e) {
       activity[uuid] = { error: `Activity could not be loaded: ${e.message}` };
     }

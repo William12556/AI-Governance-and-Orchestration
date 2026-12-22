@@ -62,14 +62,16 @@ export function counts(report) {
 
 export async function render(api) {
   const root = api.element;
-  const st = { data: null, models: null, sel: null, target: 'project', model: '', reasons: {} };
+  // wanted, gone: change-a4efecdd (FR-02): the report a link named, selected once; the line when it is not listed
+  const st = { wanted: (api.params && api.params.report) || null, gone: '', data: null, models: null, sel: null, target: 'project', model: '', reasons: {} };
 
   const startCard = el('div', 'card audits-start');
   const reportsCard = el('div', 'card audits-reports');
+  const goneLine = el('div');
   const detail = el('div', 'audits-detail');
   const noteLine = el('div', 'small muted');
   const screen = el('div', 'audits-screen');
-  screen.append(el('h1', null, 'Audits'), startCard, el('h2', null, 'Reports'), reportsCard, detail, noteLine);
+  screen.append(el('h1', null, 'Audits'), goneLine, startCard, el('h2', null, 'Reports'), reportsCard, detail, noteLine);
   root.replaceChildren(screen);
 
   function say(text, isError) {
@@ -90,6 +92,11 @@ export async function render(api) {
     if (!api.active()) return;
     st.data = data;
     st.models = models;
+    if (st.wanted) {
+      if (data.reports.some(r => r.path === st.wanted)) st.sel = st.wanted;
+      else st.gone = `Report ${st.wanted} is no longer available`;
+      st.wanted = null;
+    }
     if (st.sel && !data.reports.some(r => r.path === st.sel)) st.sel = null;
     if (!st.sel && data.reports.length) st.sel = (data.reports.find(r => r.status === 'open') || data.reports[0]).path;
     draw();
@@ -172,7 +179,7 @@ export async function render(api) {
       target.append(el('code', null, r.target));
       tr.append(id, el('td', null, r.class || '—'), target, el('td'), el('td', null, counts(r)));
       tr.children[3].append(statusChip(r));
-      tr.addEventListener('click', () => { st.sel = r.path; draw(); });
+      tr.addEventListener('click', () => { st.sel = r.path; st.gone = ''; draw(); });
       tbody.append(tr);
     }
     if (!st.data.reports.length) {
@@ -316,6 +323,7 @@ export async function render(api) {
 
   function draw() {
     if (!st.data) return;
+    goneLine.replaceChildren(...(st.gone ? [el('div', 'alert notice small', st.gone)] : []));
     drawStart();
     drawReports();
     drawDetail();
