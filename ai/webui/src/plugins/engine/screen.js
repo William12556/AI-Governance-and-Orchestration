@@ -204,7 +204,7 @@ export async function render(api) {
     const r = s.roles[role];
     const text = over && live ? over : (r ? `${r.provider}:${r.model}` : '—');
     span.append(el('code', '', text));
-    if (over && live) span.append(' ', chip('override', 's-current'));
+    if (over && live) span.append(' ', chip('override', 's-current', 'engine.override'));
     return span;
   }
 
@@ -378,7 +378,7 @@ export async function render(api) {
         const found = gates.filter(x => x.iteration === n && x.gate === g).pop();
         const td = el('td');
         if (found) td.append(chip(found.result, /^(PASS|SHIP)$/.test(found.result) ? 's-done'
-          : /^(FAIL|REVISE)$/.test(found.result) ? 's-blocked' : ''));
+          : /^(FAIL|REVISE)$/.test(found.result) ? 's-blocked' : '', 'engine.gate-result'));
         else td.append(el('span', 'muted', '—'));
         tr.append(td);
       }

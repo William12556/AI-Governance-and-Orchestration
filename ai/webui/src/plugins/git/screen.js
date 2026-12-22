@@ -37,8 +37,11 @@ function el(tag, className, text) {
   return node;
 }
 
-function chip(text, className) {
-  return el('span', `chip ${className || ''}`.trim(), text);
+/* tip: change-3a3db5d6 (FR-09): the chip's help text id */
+function chip(text, className, tip) {
+  const node = el('span', `chip ${className || ''}`.trim(), text);
+  if (tip) node.dataset.tip = tip;
+  return node;
 }
 
 function button(label, className, onClick) {
@@ -320,9 +323,9 @@ export async function render(api) {
       const h = el('td');
       h.append(el('code', '', c.short));
       const chips = el('td');
-      if (c.approval) chips.append(chip('approval', 's-await'), ' ');
-      if (c.remote) chips.append(chip('from remote'), ' ');
-      if (c.not_pushed && !c.remote) chips.append(chip('not pushed', 's-current'));
+      if (c.approval) chips.append(chip('approval', 's-await', 'git.mark-approval'), ' ');
+      if (c.remote) chips.append(chip('from remote', '', 'git.mark-from-remote'), ' ');
+      if (c.not_pushed && !c.remote) chips.append(chip('not pushed', 's-current', 'git.mark-not-pushed'));
       tr.append(h, el('td', '', c.subject), chips);
       body.append(tr);
     }

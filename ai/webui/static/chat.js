@@ -186,6 +186,22 @@ function el(tag, className, text) {
   return node;
 }
 
+/* change-3a3db5d6 (FR-09): the state chip of a card and the commit chip of a document, with their help texts */
+const STATE_TIPS = { pending: 'chat.state-pending', accepted: 'chat.state-accepted', rejected: 'chat.state-rejected',
+  superseded: 'chat.state-superseded', open: 'chat.state-open', approved: 'chat.state-approved' };
+
+function stateChip(st) {
+  const node = el('span', `chip pstate ${st}`, st);
+  if (STATE_TIPS[st]) node.dataset.tip = STATE_TIPS[st];
+  return node;
+}
+
+function commitChip(committed) {
+  const node = el('span', `chip ${committed ? 's-done' : 's-blocked'}`, committed ? 'committed' : 'uncommitted');
+  node.dataset.tip = committed ? 'chat.mark-committed' : 'chat.mark-uncommitted';
+  return node;
+}
+
 function button(label, className, onClick) {
   const b = el('button', className || 'b sm', label);
   b.type = 'button';
@@ -839,7 +855,7 @@ export function initChat(api) {
     const card = el('div', `msg prop ${st}`);
     if (p.id) card.dataset.proposal = p.id;
     const head = el('div', 'prophead');
-    head.append(el('strong', '', 'Proposal: commit'), el('span', `chip pstate ${st}`, st));
+    head.append(el('strong', '', 'Proposal: commit'), stateChip(st));
     card.append(head, el('div', 'small muted',
       `${(p.paths || []).length} file(s)${p.review ? ` · commit-first for review ${p.review}` : ''} · ${p.id || ''}`));
     card.append(el('pre', 'code', p.message || ''));
@@ -902,7 +918,7 @@ export function initChat(api) {
     const head = el('div', 'prophead');
     const title = proposalTitle(p);
     head.append(el('strong', '', title || `Proposal: ${p.op === 'group' ? 'revise' : 'create'} ${p.doc || ''}`),
-      el('span', `chip pstate ${st}`, st));
+      stateChip(st));
     const groups = p.groups || {};
     const groupName = p.op === 'group' ? Object.keys(groups)[0] : null;
     const meta = el('div', 'small muted');
@@ -1009,7 +1025,7 @@ export function initChat(api) {
     const card = el('div', `msg prop review ${st}`);
     if (r.id) card.dataset.review = r.id;  // change-94f50b11 (FR-04): focus and keep in view
     const head = el('div', 'prophead');
-    head.append(el('strong', '', `Review: ${r.stage || ''} of ${r.uuid || ''}`), el('span', `chip pstate ${st}`, st));
+    head.append(el('strong', '', `Review: ${r.stage || ''} of ${r.uuid || ''}`), stateChip(st));
     card.append(head, el('div', 'small muted', r.id || ''));
 
     const docs = r.documents || [];
@@ -1017,7 +1033,7 @@ export function initChat(api) {
       const list = el('div', 'rdocs');
       for (const d of docs) {
         const line = el('div', 'row');
-        line.append(docPath(d.path), el('span', `chip ${d.committed ? 's-done' : 's-blocked'}`, d.committed ? 'committed' : 'uncommitted'));
+        line.append(docPath(d.path), commitChip(d.committed));
         list.append(line);
       }
       card.append(list);

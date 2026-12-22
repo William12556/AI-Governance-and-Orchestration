@@ -205,6 +205,13 @@ export async function badge(api) {
   return n ? { text: String(n), alert: true, label: `${n} pending proposal(s)` } : null;
 }
 
+/* change-3a3db5d6 (FR-09): a chip with its help text */
+function tipped(tip, text, className) {
+  const node = el('span', `chip ${className || ''}`.trim(), text);
+  node.dataset.tip = tip;
+  return node;
+}
+
 export async function render(api) {
   const root = api.element;
   const params = api.params || {};
@@ -332,7 +339,7 @@ export async function render(api) {
       cell(p.uuid ? el('span', 'uuid', p.uuid) : el('span', 'muted small', 'new work item')),
       cell(p.doc),
       cell(proposedTitle(p) || p.summary || '—', proposedTitle(p) || p.summary ? '' : 'muted'),
-      cell(el('span', 'chip s-current', 'Proposed')),
+      cell(tipped('docs.mark-proposed', 'Proposed', 's-current')),
       cell('—', 'small muted'),  // change-9796bd57 (FR-06): no summary as a path
     ], 'prow'));
     for (const d of visible()) {
@@ -349,7 +356,7 @@ export async function render(api) {
         statusCell.append(document.createTextNode(' '), c);
       }
       if (!d.closed && revisionsOf(d.path).length) {
-        statusCell.append(document.createTextNode(' '), el('span', 'chip s-current', 'revision proposed'));
+        statusCell.append(document.createTextNode(' '), tipped('docs.mark-revision', 'revision proposed', 's-current'));
       }
       rows.push(row(d.path, [
         cell(el('span', 'uuid', d.uuid)),
@@ -402,7 +409,7 @@ export async function render(api) {
     for (const f of fields) {
       const tr = el('tr');
       tr.append(cell(el('code', 'small', f.name)), cell(valueNode(f.value)),
-        cell(f.generated ? el('span', 'chip', 'generated') : '', 'small'));
+        cell(f.generated ? tipped('docs.mark-generated', 'generated') : '', 'small'));
       fBody.append(tr);
     }
     t.append(fHead, fBody);
@@ -590,7 +597,7 @@ export async function render(api) {
   function drawProposed(p) {  // a proposed new document in the structured form
     const h2 = el('h2', '', `${p.doc}: `);
     h2.append(p.uuid ? el('span', 'uuid', p.uuid) : el('span', 'muted', 'new work item'),
-      document.createTextNode(' '), el('span', 'chip s-current', 'Proposed'));
+      document.createTextNode(' '), tipped('docs.mark-proposed', 'Proposed', 's-current'));
     const tools = proposalTools(p);  // change-9796bd57 (FR-02)
     const dhead = el('div', 'dhead');
     dhead.append(h2, ...tools.head);  // change-9796bd57 (FR-02): the decision stays in view
@@ -763,9 +770,9 @@ export async function render(api) {
       });
       const summary = el('summary');
       summary.append(el('code', '', g.name));
-      if (g.generated) summary.append(document.createTextNode(' '), el('span', 'chip', 'generated'));
-      if (!g.known) summary.append(document.createTextNode(' '), el('span', 'chip s-blocked', 'not in template'));
-      if (mine.length) summary.append(document.createTextNode(' '), el('span', 'chip s-current', 'revision proposed'));
+      if (g.generated) summary.append(document.createTextNode(' '), tipped('docs.mark-generated', 'generated'));
+      if (!g.known) summary.append(document.createTextNode(' '), tipped('docs.mark-unknown', 'not in template', 's-blocked'));
+      if (mine.length) summary.append(document.createTextNode(' '), tipped('docs.mark-revision', 'revision proposed', 's-current'));
       section.append(summary, valueNode(g.value));
       for (const r of mine) section.append(revisionPair(r, g.value));
       if (editable && g.known && !g.generated) section.append(groupTools(g.name, g.value));
@@ -775,7 +782,7 @@ export async function render(api) {
       const section = el('details', 'card gap-top');  // a revision of a group the document lacks
       section.open = true;
       const summary = el('summary');
-      summary.append(el('code', '', r.group), document.createTextNode(' '), el('span', 'chip s-current', 'revision proposed'));
+      summary.append(el('code', '', r.group), document.createTextNode(' '), tipped('docs.mark-revision', 'revision proposed', 's-current'));
       section.append(summary, revisionPair(r, undefined));
       parts.push(section);
     }

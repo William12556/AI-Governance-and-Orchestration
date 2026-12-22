@@ -619,9 +619,10 @@ export async function render(api) {
   }
 
   function itemChip(f) {
-    if (!f.item) return f.session === 'project' ? el('span', 'chip', 'project') : '';
+    // change-3a3db5d6 (FR-09): with their help texts
+    if (!f.item) return f.session === 'project' ? providerChip('data.session-project', 'chip', 'project') : '';
     const done = f.item.state === 'closed';
-    return el('span', done ? 'chip s-done' : 'chip', done ? `${f.item.uuid} complete` : `${f.item.uuid} ${f.item.state}`);
+    return providerChip('data.session-item', done ? 'chip s-done' : 'chip', done ? `${f.item.uuid} complete` : `${f.item.uuid} ${f.item.state}`);
   }
 
   function dataTab() {

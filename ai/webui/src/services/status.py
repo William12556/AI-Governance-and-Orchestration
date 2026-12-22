@@ -46,6 +46,11 @@ paused work items (services/tasks.py paused_map) out of Waiting for you; it
 wraps the existing list in dashboard() and cached_dashboard(), whose
 entries are otherwise unchanged. The register is read on each call.
 
+change-3a3db5d6 (FR-09; FR-08-04): a notice names each open work item whose
+current stage has a document with a status that neither completes the stage nor
+waits for the approval. (FR-09; FR-14-01): compliance() gives the findings of
+the governance linter on the open documents of the workspace.
+
 change-3a3db5d6 (FR-01): project_summary() is the text of 'Summarise the
 project': open work items, Waiting for you, engine and git, from the same
 cached results, without a model call.
@@ -60,6 +65,7 @@ report, text}); the reports are read once per generation of the hub.
 from __future__ import annotations
 
 import datetime
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -72,6 +78,7 @@ from services import audits as audits_service  # change-3a3db5d6 (FR-04)
 from services import git as git_service  # change-4ada53af (FR-08)
 from services import items as items_service
 from services import tasks as tasks_service  # change-af917615 (FR-03)
+from services import writer  # change-3a3db5d6 (FR-09)
 from services.activity import one_line  # change-3a3db5d6 (FR-01)
 
 BUDGET_NOTICE_PCT = 80
@@ -80,9 +87,12 @@ GIT_C_LOCALE = {"LC_ALL": "C", "LANGUAGE": "C"}  # change-c797fb0f (FR-04)
 SUMMARY_HEAD = "Project summary (computed by the GUI from the project files; no model call)"
 SUMMARY_ITEMS = 20         # lines per list
 SUMMARY_LINE_CHARS = 200
+COMPLIANCE_MAX = 10  # change-3a3db5d6 (FR-09): findings shown
 
 _audit_cache = Cache()  # change-3a3db5d6 (FR-04)
 _cache = Cache()
+_compliance_lock = threading.Lock()
+_compliance: dict[str, tuple[tuple, dict[str, Any]]] = {}  # project -> (stamp, result)
 
 
 def git_info(project_root: str | Path) -> dict[str, Any]:
@@ -256,12 +266,66 @@ def _dashboard(project_root: str | Path, manifest, work: dict[str, Any],
     for it in open_items:
         if it["inactive"] and it["last_activity"]:
             notices.append(f"{_label(it)}: no activity for {_days_since(it['last_activity'], now)} days")
+    notices.extend(incomplete_statuses(manifest, open_items))  # change-3a3db5d6 (FR-09)
     for it in open_items:
         notices.extend(it["anomalies"])
     notices.extend(work["warnings"])
 
     return {"engine": engine, "budget": budget, "git": git, "waiting": waiting,
             "pipeline": pipeline, "notices": notices}
+
+
+def incomplete_statuses(manifest, open_items: list[dict[str, Any]]) -> list[str]:
+    """
+    One line per open work item whose current stage has an open document with
+    a status that does not complete the stage (change-3a3db5d6, FR-09;
+    requirement FR-08-04). None while the stage waits for your approval, which
+    Waiting for you lists.
+    """
+    out = []
+    for it in open_items:
+        stage = it["current_stage"]
+        evidence = manifest.stage(stage).evidence if stage else None
+        if not evidence or not evidence.get("status_field") or stage in it["approvals"]:
+            continue
+        found = [d["status"] for d in it["documents"] if d["stage"] == stage and not d["closed"]]
+        if found and not any(s in evidence["complete_statuses"] for s in found):
+            out.append(f"{_label(it)}: {stage} document status incomplete ({found[0]})")
+    return out
+
+
+def compliance(project_root: str | Path) -> dict[str, Any]:
+    """
+    {findings, more, error}: the lines of ai/engine/src/linter.py on the open
+    documents of ai/workspace/, errors first, at most COMPLIANCE_MAX, and how
+    many more there are (change-3a3db5d6, FR-09; requirement FR-14-01). error
+    is set when the linter cannot run. It runs again only after a file of the
+    workspace changed. Read-only, no model call. Blocking.
+    """
+    root = Path(project_root)
+    workspace = root / writer.WORKSPACE_REL
+    if not workspace.is_dir():
+        return {"findings": [], "more": 0, "error": None}
+    with _compliance_lock:  # one linter process at a time
+        stamp = []
+        for path in sorted(workspace.rglob("*")):
+            try:
+                found = path.lstat()
+            except OSError:  # removed meanwhile
+                continue
+            stamp.append((str(path), found.st_mtime_ns, found.st_size))
+        key = str(root.absolute())
+        last = _compliance.get(key)
+        if last is not None and last[0] == tuple(stamp):
+            return last[1]
+        try:
+            lines = [" ".join(ln.split()) for ln in writer.run_linter(root) if "/closed/" not in ln]
+            lines.sort(key=lambda ln: not ln.startswith("ERROR"))
+            result = {"findings": lines[:COMPLIANCE_MAX], "more": max(0, len(lines) - COMPLIANCE_MAX), "error": None}
+        except writer.WriteError as e:
+            result = {"findings": [], "more": 0, "error": e.message}
+        _compliance[key] = (tuple(stamp), result)
+        return result
 
 
 def cached_dashboard(project_root: str | Path, hub, manifest_fn) -> dict[str, Any]:

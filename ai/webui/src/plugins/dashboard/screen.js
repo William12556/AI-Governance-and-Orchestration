@@ -41,6 +41,9 @@
   the chat cards and the open audits; 'Review and approve' opens the review of
   an approval entry as the work item details do; 'Start run' opens the Engine
   screen with the item selected. badge(api) counts the entries.
+  change-3a3db5d6 (FR-09): the notices end with the governance linter's
+  findings on the open documents (GET /api/dashboard/compliance), read once
+  per render and again after a change of the workspace.
   Copyright (c) 2026 William Watson. MIT License.
 */
 
@@ -277,10 +280,15 @@ function pipelineCard(api, pipeline) {
   return card;
 }
 
-function noticesCard(notices) {
+/* compliance: change-3a3db5d6 (FR-09), {findings, more, error} or null before the answer */
+function noticesCard(notices, compliance) {
   const card = el('div', 'card small');
-  if (!notices.length) card.append(el('span', 'muted', 'No notices.'));
+  const { findings = [], more = 0, error = '' } = compliance || {};
+  if (!notices.length && !findings.length && !error) card.append(el('span', 'muted', 'No notices.'));
   for (const text of notices) card.append(el('div', 'alert info', text));
+  for (const text of findings) card.append(el('div', 'alert info', `Compliance: ${text}`));
+  if (more) card.append(el('div', 'muted', `… and ${more} more compliance findings`));
+  if (error) card.append(el('div', 'err', `Compliance check: ${error}`));
   return card;
 }
 
@@ -311,6 +319,7 @@ export async function render(api) {
   const planner = { models: null, asked: false, bound: null, error: '' };
   let boundRequest = 0;
   let activity = { entries: [] };  // change-3a3db5d6 (FR-02)
+  let compliance = null;  // change-3a3db5d6 (FR-09)
   let branch = null;   // change-9d647a8e (FR-06): branch of GET /api/git/, read once per render
 
   async function refresh() {
@@ -351,7 +360,7 @@ export async function render(api) {
       el('h1', '', 'Dashboard'), cards,
       waitingHead, waitingList(api, data.waiting),
       el('h2', '', 'Pipeline'), pipelineCard(api, data.pipeline),
-      el('h2', '', 'Notices'), noticesCard([...data.notices, ...((planner.bound || {}).notices || [])]),
+      el('h2', '', 'Notices'), noticesCard([...data.notices, ...((planner.bound || {}).notices || [])], compliance),
       el('h2', '', 'Activity'), activityCard(activity),
     );
   }
@@ -387,13 +396,21 @@ export async function render(api) {
     redraw();
   }
 
+  async function loadCompliance() {  // change-3a3db5d6 (FR-09)
+    try { compliance = await api.get('/api/dashboard/compliance'); } catch (err) { compliance = { error: err.message }; }
+    drawn = '';
+    redraw();
+  }
+
   api.on('state', data => {
     refresh();
+    if (((data && data.areas) || []).includes('workspace')) loadCompliance();
     if (((data && data.areas) || []).some(a => a === 'engine' || a === 'config')) loadBound();
   });
   api.on('activity', () => { loadActivity(); loadBound(); });
   loadModels();  // change-3a3db5d6 (FR-03): not awaited, a provider may answer late
   loadBound();
+  loadCompliance();  // not awaited: the linter runs for a moment
   try {
     branch = (await api.get('/api/git/')).branch || null;
   } catch (err) {
