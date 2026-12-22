@@ -21,6 +21,7 @@ import yaml
 
 import engine_control
 import providers as P
+from test_audit_run_scope import _Provider, _WritingMCP
 from test_engine_mcp import FakePopen, proj, server  # noqa: F401 - fixture
 
 KEY = "KEY0dummy"
@@ -293,3 +294,38 @@ def test_h6_texts_of_other_folders_are_shown(proj, tmp_path_factory, where):  # 
     assert engine_control.read_launch_record(state, project_root=root)["task"] == MARK
     assert json.loads(server.engine_status(str(root)))["task"] == MARK
     assert engine_control.read_budget(state, project_root=root)["initial_pct"] == 77.5
+
+
+# --- H7 (FR-05; audit-9dac8a16 O-01): only an audit run archives an audit report ---
+
+@pytest.mark.parametrize("rc", [0, 1])
+@pytest.mark.parametrize("audit", [False, True])
+def test_h7_archive_after_an_audit_run_only(orch, project, monkeypatch, engine_logger_state, audit, rc):
+    config = project / "config.yaml"
+    config.write_text(yaml.safe_dump({
+        "omlx": {"base_url": "http://127.0.0.1:9/v1", "api_key": "local", "default_model": "m"},
+        "loop": {"state_dir": "ai/state", "max_iterations": 1}}))
+    state = project / "ai" / "state"
+    task = state / "audit-1a2b3c4d-task.md"
+    task.write_text("# Task\n")
+    if audit:
+        (state / "audit-index.md").write_text("- [ ] src/a.py\n")
+
+    async def shipped(*args, **kwargs):
+        """The loop run; its worker writes a report and, in an ordinary run, an index as well."""
+        (state / "audit-report.md").write_text("## src/a.py :: load\n- No findings.\n")
+        (state / "audit-index.md").write_text("- [x] src/a.py\n")
+        return rc
+
+    provider = _Provider([])
+    monkeypatch.setattr(orch, "_resolve_bindings_capturing", lambda config, args: (
+        {r: P.Binding(r, "stub", provider, "m") for r in ("worker", "reviewer")}, []))
+    monkeypatch.setattr(orch, "MCPClient", lambda servers, **kw: _WritingMCP())
+    monkeypatch.setattr(orch, "run_loop", shipped)
+    got = asyncio.run(orch.main_async(argparse.Namespace(
+        config=str(config), mode="loop", task=str(task), model=None, worker_model=None, reviewer_model=None,
+        max_iterations=None, duration=None)))
+    assert got == rc and (state / "audit-report.md").exists()
+    folder = project / "ai" / "workspace" / "audit"
+    names = sorted(p.name for p in folder.iterdir()) if folder.exists() else []
+    assert names == (["audit-1a2b3c4d-index.md", "audit-1a2b3c4d-report.md"] if audit and rc == 0 else [])

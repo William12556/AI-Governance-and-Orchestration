@@ -709,7 +709,8 @@ def _archive_audit_artifacts(state_dir: str, task_path: str | None, log: logging
     """
     Copy audit-index.md and audit-report.md from state_dir to ai/workspace/audit/
     with canonical naming: audit-<uuid>-index.md and audit-<uuid>-report.md.
-    Called after a successful audit loop SHIP. No-op if audit-report.md is absent.
+    Called by main_async after a loop run that shipped with the audit recipe
+    set (change-ee853b77, FR-05). No-op if audit-report.md is absent.
     UUID is extracted from the task file path basename (first 8-hex substring).
     Falls back to yyyymmdd timestamp if UUID cannot be determined.
 
@@ -3339,7 +3340,8 @@ async def main_async(args: argparse.Namespace) -> int:
                                 phase_duration_seconds=phase_duration_seconds,
                                 max_completion_tokens=max_completion_tokens,
                                 max_tool_result_chars=max_tool_result_chars)
-            if rc == 0:
+            # change-ee853b77 (FR-05): only an audit run has an audit report
+            if rc == 0 and recipe_set == "audit":
                 _archive_audit_artifacts(state_dir, args.task, log, project_root=project_root)
         _finish_run(args.mode, rc, state_dir, manifest, loop_stage, work_item,
                     _gate_outcomes if args.mode == "loop" else {}, _run_started, log)
