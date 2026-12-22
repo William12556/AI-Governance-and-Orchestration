@@ -10,7 +10,13 @@ GET /api/items/activity?uuid=  engine runs, audit reports and test runs of
                        for a uuid that is not 8 hex digits; test_line:
                        status.test_line of the item, for the chat's
                        acceptance review card (change-250201d5, FR-01)
-GET /api/items/stages  {stages: [{id, owner, gates, on_blocked, evidence}]}
+GET /api/items/related?uuid=  {documents: [path], more}: other documents of
+                       the workspace that belong to the item (services/
+                       items.py related; change-3a3db5d6, FR-06); 400 as
+                       activity, 404 for an unknown work item
+GET /api/items/stages  {stages: [{id, owner, gates, on_blocked, evidence,
+                       document?}]} (document: the kind of the stage's
+                       document, change-3a3db5d6, FR-06)
                        of the manifest, for the details' stage table
                        (change-9d647a8e, FR-06; a separate route, so the
                        list response is unchanged)
@@ -70,6 +76,26 @@ def register(app: web.Application, ctx) -> None:
         line = await asyncio.to_thread(status_service.test_line, ctx.project_root, uuid)
         return web.json_response({**found, "test_line": line})
 
+    async def related(request: web.Request) -> web.Response:  # change-3a3db5d6 (FR-06)
+        """items_service.related of ?uuid=."""
+        uuid = request.query.get("uuid", "")
+        if not re.fullmatch(r"[0-9a-f]{8}", uuid):
+            return web.json_response({"error": "uuid: must be 8 hex digits"}, status=400)
+        try:
+            found = items_service.find(await load(), uuid)
+        except ManifestError as e:
+            return web.json_response({"error": str(e)}, status=500)
+        if found is None:
+            return web.json_response({"error": f"work item {uuid}: not found"}, status=404)
+        return web.json_response(await asyncio.to_thread(items_service.related, ctx.project_root, found))
+
+    def document_of(manifest, stage) -> dict[str, str]:
+        """{document: kind} of a stage's evidence, by its folder and prefix, else {} (change-3a3db5d6, FR-06)."""
+        for kind, spec in manifest.documents.items():
+            if stage.evidence and (spec.folder, spec.prefix) == (stage.evidence["folder"], stage.evidence["prefix"]):
+                return {"document": kind}
+        return {}
+
     async def stage_info(request: web.Request) -> web.Response:
         """change-9d647a8e (FR-06): owner, gates and evidence of each manifest stage."""
         try:
@@ -77,10 +103,12 @@ def register(app: web.Application, ctx) -> None:
         except ManifestError as e:
             return web.json_response({"error": str(e)}, status=500)
         return web.json_response({"stages": [{"id": s.id, "owner": s.owner, "gates": list(s.gates),
-                                              "on_blocked": s.on_blocked, "evidence": bool(s.evidence)}
+                                              "on_blocked": s.on_blocked, "evidence": bool(s.evidence),
+                                              **document_of(manifest, s)}
                                              for s in manifest.stages]})
 
     app.router.add_get("/", list_items)
     app.router.add_get("/activity", activity)  # before /{uuid}, which would match it
+    app.router.add_get("/related", related)
     app.router.add_get("/stages", stage_info)
     app.router.add_get("/{uuid}", one_item)

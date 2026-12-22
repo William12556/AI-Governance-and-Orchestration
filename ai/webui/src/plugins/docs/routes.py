@@ -45,5 +45,13 @@ def register(app: web.Application, ctx) -> None:
             return web.json_response({"error": "document not found"}, status=404)
         return web.json_response(found)
 
+    async def related(request: web.Request) -> web.Response:
+        """change-3a3db5d6 (FR-06): the text of a workspace document that Documents does not list."""
+        found = await asyncio.to_thread(documents_service.related_text, ctx.project_root, request.query.get("path", ""))
+        if found is None:
+            return web.json_response({"error": "document not found"}, status=404)
+        return web.json_response(found)
+
     app.router.add_get("/", list_docs)
+    app.router.add_get("/related", related)
     app.router.add_get("/view", view_doc)

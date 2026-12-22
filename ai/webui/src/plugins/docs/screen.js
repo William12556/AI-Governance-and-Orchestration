@@ -63,6 +63,8 @@
   and closed state as chips (a status chip carries the tip status.<status>,
   FR-02) and the note under the list. The prototype's single State column
   is not followed: kind, title and path stay, as the list holds every kind.
+  change-3a3db5d6 (FR-06): api.params {related: path} shows a workspace
+  document that is not listed here as text, without actions.
   Copyright (c) 2026 William Watson. MIT License.
 */
 
@@ -207,6 +209,7 @@ export async function render(api) {
   const root = api.element;
   const params = api.params || {};
   // change-94f50b11 (FR-04): {proposal: p-id} selects the proposed row
+  let related = params.related ? { path: params.related, text: null, error: null } : null;  // change-3a3db5d6 (FR-06)
   const view = { search: '', kind: 'all', showClosed: false,
     selected: params.path || (params.proposal ? PROPOSAL + params.proposal : null) };
   let data = { documents: [], kinds: [] };
@@ -463,7 +466,7 @@ export async function render(api) {
   /* change-94f50b11 (FR-02): what a redraw shows, as JSON text */
   function drawKey() {
     return JSON.stringify({ data, error, proposals, proposalError, doc, docError, selected: view.selected,
-      screenNote, notes: [...notes] });
+      screenNote, notes: [...notes], related });
   }
 
   /* change-94f50b11 (FR-02): only changed data, and not while the operator interacts */
@@ -692,8 +695,24 @@ export async function render(api) {
     return box;
   }
 
+  /* change-3a3db5d6 (FR-06): a workspace document that is not listed here, as text */
+  function drawRelated() {
+    const h2 = el('h2', '', 'Related: ');
+    h2.append(el('span', 'muted small', related.path));
+    const dhead = el('div', 'dhead');
+    dhead.append(h2);
+    const parts = [dhead, el('div', 'alert info small', 'Related document, read only.')];
+    if (related.error) parts.push(el('div', 'note err', related.error));
+    else {
+      const textCard = el('div', 'card');
+      textCard.append(el('pre', 'doctext', related.text || ''));
+      parts.push(textCard);
+    }
+    details.replaceChildren(...parts);
+  }
+
   function drawDetails() {
-    if (!view.selected) { details.replaceChildren(); return; }
+    if (!view.selected) { if (related) drawRelated(); else details.replaceChildren(); return; }
     const p = selectedProposal();
     if (view.selected.startsWith(PROPOSAL)) {
       if (p) drawProposed(p);
@@ -782,6 +801,7 @@ export async function render(api) {
 
   async function select(key) {
     if (key !== view.selected) screenNote = null;
+    related = null;  // change-3a3db5d6 (FR-06)
     view.selected = key;
     drawRows();
     if (key.startsWith(PROPOSAL)) { doc = null; docError = null; drawDetails(); centre(); return; }
@@ -819,5 +839,12 @@ export async function render(api) {
   }
 
   api.on('state', refresh);
+  if (related) {  // change-3a3db5d6 (FR-06)
+    try {
+      related.text = (await api.get(`/api/docs/related?path=${encodeURIComponent(related.path)}`)).text;
+    } catch (err) {
+      related.error = `${related.path} could not be read: ${err.message}`;
+    }
+  }
   await refresh();
 }

@@ -7,6 +7,7 @@ fetch() answers from GETS (longest matching path); an unknown path is an error.
 
 FR-04  the badges of the navigation
 FR-05  a new document proposal opens in Documents
+FR-06  Write with planner through the real chat
 """
 
 from __future__ import annotations
@@ -434,3 +435,34 @@ await reply(event); type('message', 'a'); await tick(150);
 out.late = [opened(), hint().length];
 """)
     assert out == {"late": [[], 1]}
+
+
+# --- G11 (FR-06): Write with planner through the real chat ---
+
+def test_g11_write_with_planner_while_a_reply_runs(tmp_path):
+    from test_webui_rc1_completion_screens import STAGES, stage_item
+    item = stage_item("change", {"issue": False})
+    session = {**PROJECT, "id": "item-aaaaaaa1", "kind": "item", "uuid": "aaaaaaa1", "title": "Alpha"}
+    gets = shell_gets(**{"/api/items/stages": {"stages": STAGES}, "/api/items/related": {"documents": [], "more": 0},
+                         "/api/items/activity": {"runs": [], "audits": [], "tests": [], "test_line": ""},
+                         "/api/chat/sessions/item-aaaaaaa1": {"session": session, "events": [], "warnings": [], "reply": None}})
+    gets["/api/items/"] = {"items": [item], "warnings": [], "stages": [s["id"] for s in STAGES]}
+    out = shell(tmp_path, gets, r"""
+let busy = true;
+answer.post = path => {
+  if (path === '/api/chat/sessions') return { session: { id: 'item-aaaaaaa1' }, created: false };
+  if (busy) throw new Error('session item-aaaaaaa1: a reply is running');
+  return { reply: 'r-1' };
+};
+const press = async () => { buttonIn('main', 'Write with planner').click(); await tick(80); };
+$('main').querySelector('tbody').querySelector('tr').click(); await tick(60);
+await press();
+out.refused = $('main').querySelectorAll('.err').map(n => n.textContent).filter(Boolean);
+busy = false; posts.length = 0; await press();
+out.sent = posts; out.cleared = $('main').querySelectorAll('.err').map(n => n.textContent).filter(Boolean);
+""", {"items": own("items")})
+    assert out["refused"] == ["Write with planner: session item-aaaaaaa1: a reply is running"]
+    assert out["sent"][0] == ["/api/chat/sessions", {"kind": "item", "uuid": "aaaaaaa1"}]
+    path, body = out["sent"][1]
+    assert path == "/api/chat/sessions/item-aaaaaaa1/messages"
+    assert body["content"] == "Draft the change document for this work item with propose_document." and out["cleared"] == []

@@ -6,13 +6,14 @@ FR-01  the project summary card and the button of the Planner card
 FR-02  the Dashboard's Activity
 FR-03  the load state on the Planner card and in the notices
 FR-04  the buttons of Waiting for you; the task picker of the Engine screen
+FR-06  the actions of the stage table, the related documents and their text
 """
 
 from __future__ import annotations
 
 import pytest
 
-from test_webui_hardening_screens import ENGINE_GETS, chat, needs_node, page
+from test_webui_hardening_screens import ENGINE_GETS, ITEMS_GETS, chat, needs_node, page
 
 pytestmark = needs_node
 
@@ -195,3 +196,119 @@ out.later = task().value; out.posts = posts.length;
 out.gone = all().filter(n => n.className === 'alert notice small').length;
 """, params={"uuid": uuid} if uuid else None)
     assert out == {"picked": picked, "notice": notice, "later": "aaaaaaa1", "posts": 0, "gone": 0}
+
+
+# --- G11 (FR-06): the actions of the stage table ---
+
+STAGES = [{"id": "issue", "owner": "planner", "gates": [], "on_blocked": None, "evidence": True, "document": "issue"},
+          {"id": "change", "owner": "planner", "gates": [], "on_blocked": None, "evidence": True, "document": "change"},
+          {"id": "prompt", "owner": "planner", "gates": [], "on_blocked": None, "evidence": True, "document": "prompt"},
+          {"id": "implement", "owner": "loop", "gates": ["syntax"], "on_blocked": "prompt", "evidence": False},
+          {"id": "accept", "owner": "human", "gates": [], "on_blocked": None, "evidence": False}]
+ITEM_UUID = "aaaaaaa1"
+STAGE_JS = r"""
+const table = () => Object.fromEntries(all().filter(n => n.tagName === 'TABLE')[1].children[1].children.map(tr => {
+  const cell = tr.children[4];
+  return [tr.children[0].textContent, walk(cell).filter(n => n instanceof El && n.tagName === 'BUTTON' || (n instanceof El && n.className === 'muted small'))
+    .map(n => [n.textContent, n.disabled, n.title || null])];
+}));
+const labels = () => Object.fromEntries(Object.entries(table()).map(([k, v]) => [k, v.map(x => x[0])]));
+"""
+
+
+def stage_item(current: str | None, docs: dict[str, bool], next_action=("Planner", "write"), **more) -> dict:
+    """An item whose documents are {stage: closed}."""
+    return {"uuid": ITEM_UUID, "title": "Alpha", "path": "full", "current_stage": current, "closed": False, "inactive": False,
+            "chips": [{"stage": s["id"], "state": "pending"} for s in STAGES], "last_activity": None, "anomalies": [],
+            "next_action": {"who": next_action[0], "what": next_action[1]}, "approvals": [], "engine": None,
+            "documents": [{"stage": s, "path": f"ws/{s}.md", "status": "open", "closed": c} for s, c in docs.items()], **more}
+
+
+def stage_page(tmp_path, item: dict, script: str, **gets) -> dict:
+    return page(tmp_path, "items", {**ITEMS_GETS, "/api/items/": {"items": [item], "warnings": [], "stages": [s["id"] for s in STAGES]},
+                                    "/api/items/stages": {"stages": STAGES}, "/api/items/related": {"documents": [], "more": 0}, **gets},
+                STAGE_JS + "await tick();\n" + script, {"uuid": item["uuid"]})
+
+
+LOOP = ("Engine", "run the loop")
+
+
+@pytest.mark.parametrize("item, expected", [
+    (stage_item("change", {"issue": False}), {"issue": ["Open"], "change": ["Write with planner"], "prompt": ["Write with planner"]}),
+    (stage_item("change", {"issue": True, "change": False}, approvals=["change"]),
+     {"change": ["Review and approve", "Open"], "prompt": ["Write with planner"]}),
+    (stage_item("implement", {"issue": False, "change": False, "prompt": False}, LOOP),
+     {"issue": ["Open"], "change": ["Open"], "prompt": ["Open"], "implement": ["Start run"]}),
+    (stage_item("implement", {"issue": False, "change": False, "prompt": False}, LOOP, engine={"status": "blocked", "rc": 1}),
+     {"issue": ["Open"], "change": ["Open"], "prompt": ["Open"], "implement": ["Start run", "Open engine"]}),
+    (stage_item("implement", {"issue": True, "change": True, "prompt": True}, ("", "Paused (deferred)"), engine={"status": "stopped"}),
+     {"implement": ["paused (deferred): resume in the task register", "Open engine"]}),
+    (stage_item("implement", {"issue": True, "change": True, "prompt": True}, LOOP, engine={"status": "ship"}), {"implement": ["Start run"]}),
+    (stage_item("accept", {"issue": True, "change": True, "prompt": True}, ("You", "approve accept"), approvals=["accept"]),
+     {"accept": ["Review and approve"]}),
+    (stage_item(None, {"issue": True, "change": True}, ("", "Complete"), closed=True), {})])
+def test_g11_the_actions_of_each_stage_state(tmp_path, item, expected):
+    out = stage_page(tmp_path, item, "out.labels = labels();")
+    assert {k: v for k, v in out["labels"].items() if v} == expected
+
+
+def test_g11_what_the_actions_do(tmp_path):
+    out = stage_page(tmp_path, stage_item("change", {"issue": False}), r"""
+api.openPlannerSession = async (...a) => { opened.push(['planner', ...a]); };
+await press('Open'); out.open = opened.splice(0);
+const write = all().filter(n => n.textContent === 'Write with planner' && n.tagName === 'BUTTON');
+out.later = [write[1].disabled, write[1].title];
+out.now = [write[0].disabled, write[0].title || null];
+await click(write[0]); out.write = opened.splice(0);
+api.openPlannerSession = async () => { throw new Error('no session'); };
+await press('Open'); out.failed = [opened.length, text().includes('Open: no session')];
+out.posts = posts.length;
+""")
+    assert out["open"] == [["planner", ITEM_UUID], ["docs", {"path": "ws/issue.md"}]]
+    assert out["later"] == [True, "Write the change document first"] and out["now"] == [False, None]
+    assert out["write"] == [["planner", ITEM_UUID, {"send": "Draft the change document for this work item with propose_document."}]]
+    assert out["failed"] == [0, True] and out["posts"] == 0
+
+
+def test_g11_the_loop_stage_opens_the_engine(tmp_path):
+    item = stage_item("implement", {"prompt": False}, LOOP, engine={"status": "running"})
+    out = stage_page(tmp_path, item, "await press('Start run'); await press('Open engine'); out.opened = opened; out.posts = posts.length;")
+    assert out == {"opened": [["engine", {"uuid": ITEM_UUID}], ["engine"]], "posts": 0}
+
+
+# --- G12 (FR-06): the related documents in the details and in Documents ---
+
+def test_g12_the_related_list(tmp_path):
+    item = stage_item("change", {"issue": False})
+    out = stage_page(tmp_path, item, r"""
+const box = () => all().find(n => n.className === 'gap-top' && n.textContent.startsWith('Related'));
+out.text = box().children.map(c => c.textContent);
+for (const n of walk(box()).filter(n => n instanceof El && n.tagName === 'BUTTON')) await click(n);
+out.opened = opened.splice(0);
+GETS['/api/items/related'] = { documents: [], more: 0 }; GETS['/api/items/'].warnings = ['x'];
+await emit('state', {}); await tick(); out.none = box().children.map(c => c.textContent);
+GETS['/api/items/related'] = { error: 'refused' }; GETS['/api/items/'].warnings = ['y'];
+await emit('state', {}); await tick(); out.failed = [box().children.map(c => c.textContent), text().includes('ws/issue.md')];
+""", **{"/api/items/related": {"documents": ["ws/listed.md", "ws/other.md"], "more": 2},
+        "/api/docs/": {"documents": [{"path": "ws/listed.md"}]}})
+    assert out["text"] == ["Related", "ws/listed.mdOpen", "ws/other.mdOpen", "… and 2 more"]
+    assert out["opened"] == [["docs", {"path": "ws/listed.md"}], ["docs", {"related": "ws/other.md"}]]
+    assert out["none"] == ["Related", "None."]
+    assert out["failed"] == [["Related", "Related documents could not be loaded: refused"], True]
+
+
+@pytest.mark.parametrize("answer, shown", [({"path": "ws/other.md", "text": "# Text\n<b>x</b>"}, "# Text\n<b>x</b>"),
+                                           ({"error": "document not found"}, "ws/other.md could not be read: document not found")])
+def test_g12_documents_shows_the_text_without_actions(tmp_path, answer, shown):
+    listed = {"kind": "issue", "uuid": ITEM_UUID, "path": "ws/issue.md", "closed": False, "status": "open", "title": "T"}
+    out = page(tmp_path, "docs", {"/api/docs/": {"documents": [listed], "kinds": [{"kind": "issue"}]}, "/api/proposals": {"proposals": []},
+                                  "/api/docs/related": answer, "/api/docs/view": {"error": "no view"}}, r"""
+const details = () => all().find(n => n.className === 'details');
+out.text = details().children.map(c => c.textContent);
+out.buttons = walk(details()).filter(n => n instanceof El && ['BUTTON', 'TEXTAREA'].includes(n.tagName)).length;
+await emit('state', {}); out.stays = details().children.length;
+await click(rows().find(r => r.textContent.includes('ws/issue.md') || r.dataset.key === 'ws/issue.md'));
+out.other = details().textContent.includes('Related');
+""", {"related": "ws/other.md"})
+    assert out["text"] == ["Related: ws/other.md", "Related document, read only.", shown]
+    assert out["buttons"] == 0 and out["stays"] == 3 and out["other"] is False

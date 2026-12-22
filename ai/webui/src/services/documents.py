@@ -6,7 +6,9 @@ Lists the governance documents of the kinds declared in the manifest's
 documents: block, in <ai/workspace>/<folder>/ and <folder>/closed/, and gives
 a structured view of one listed document: the root's fields, with generated
 fields marked, and the other top-level keys as groups. Only listed documents
-are ever read for a view (no other path). Read-only; no model call (NFR-06).
+are ever read for a view (no other path); related_text() reads any other
+regular .md file below ai/workspace/ (change-3a3db5d6, FR-06). Read-only; no
+model call (NFR-06).
 
 change-b93e1a9b (FR-10): a document without a yaml block is viewed with
 notice NO_BLOCK_NOTICE, error None and its text; a block that does not
@@ -18,10 +20,11 @@ from __future__ import annotations
 import datetime
 import os
 import re
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 import docs
+import plainfiles
 from services import Cache
 
 WORKSPACE_REL = "ai/workspace"
@@ -135,6 +138,28 @@ def view(project_root: str | Path, manifest, path: str,
     return {"kind": doc["kind"], "uuid": doc["uuid"], "path": doc["path"], "closed": doc["closed"],
             "root": spec.root, "fields": fields, "groups": groups, "error": error,
             "notice": notice, "text": text}
+
+
+RELATED_BYTES = 1024 * 1024
+
+
+def related_text(project_root: str | Path, path: str) -> dict[str, str] | None:
+    """
+    {path, text} of a regular .md file below ai/workspace/ of at most
+    RELATED_BYTES, reached through no link; None for anything else
+    (change-3a3db5d6, FR-06). path is project-relative, as the related
+    documents of a work item list it.
+    """
+    pure = PurePosixPath(path)
+    if (pure.as_posix() != path or pure.parts[:2] != ("ai", "workspace") or ".." in pure.parts
+            or pure.suffix != ".md" or "\0" in path):
+        return None
+    try:
+        with os.fdopen(plainfiles.open_below(project_root, Path(project_root) / path), "rb") as fh:
+            data = fh.read(RELATED_BYTES + 1)
+    except OSError:
+        return None
+    return None if len(data) > RELATED_BYTES else {"path": path, "text": data.decode("utf-8", "replace")}
 
 
 def _entry(project_root: str | Path, hub, manifest_fn) -> dict[str, Any]:

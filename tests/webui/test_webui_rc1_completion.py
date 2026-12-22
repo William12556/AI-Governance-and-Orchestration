@@ -4,6 +4,7 @@ G1, G2   FR-01  the project summary: text, storage, request to the planner
 G3, G4   FR-02  the activity list: its table, texts and refusals
 G5       FR-03  the bound models and their load state
 G6       FR-04  the entries of Waiting for you
+G12      FR-06  the related documents of a work item and their text
 """
 
 from __future__ import annotations
@@ -30,7 +31,9 @@ import engine_control
 from chat import context, omlx_admin, proposals, sessions
 from services import activity
 from services import audits as audits_service
+from services import documents as documents_service
 from services import git as git_service
+from services import items as items_service
 from services import status as status_service
 
 A, B, C = fx.A, fx.B, fx.C
@@ -675,3 +678,82 @@ def test_g6_reports_are_read_once_per_generation(server, root, monkeypatch):
         await get(client, "/api/dashboard/")
         assert len(calls) == 2
     with_client(app, go)
+
+
+# --- G12 (FR-06): related documents ---
+
+WS = "ai/workspace"
+
+
+def test_g12_related_documents_of_an_item(server, root, tmp_path):
+    issue = f"{WS}/issues/issue-{A}-alpha.md"
+    text = (root / issue).read_text() + (
+        "See proposal-11111111, trace/report-plain-name.md, change-22222222-old.md, x-proposal-33333333 and notes.txt.\n"
+        "Also proposal-444444445, sub-proposal.md, my-note.md and audit-55555555-report.md.\n")
+    (root / issue).write_text(text)
+    wanted = [f"{WS}/proposals/closed/note-{A}.md", f"{WS}/proposals/proposal-11111111-idea.md", f"{WS}/proposals/proposal-11111111.md",
+              f"{WS}/change/closed/change-22222222-new.md", f"{WS}/trace/report-plain-name.md", f"{WS}/test/test-{A}-alpha.md",
+              f"{WS}/audit/remark-{A}.md"]
+    others = [f"{WS}/audit/audit-{A}-report.md", f"{WS}/audit/audit-55555555-report.md", f"{WS}/audit/{A}-index.md",
+              f"{WS}/README.md", f"{WS}/{A}/README.md", f"{WS}/proposals/proposal-33333333-x.md", f"{WS}/proposals/proposal-44444444-x.md",
+              f"{WS}/proposals/proposal.md", f"{WS}/proposals/note.md", f"{WS}/proposals/f{A}-longer.md",
+              f"{WS}/trace/unrelated.md", f"{WS}/trace/session-{A}.txt", f"docs/{A}.md"]
+    for rel in wanted + others:
+        fx.write(root, rel, "text\n")
+    fx.write(root, f"{WS}/audit/closed/verified-{A}.md", T08_REPORT)  # an audit report under another name
+    fx.write(tmp_path, f"outside/linked-{A}.md", "secret\n")
+    os.symlink(tmp_path / "outside", root / WS / "linked")
+    os.symlink(tmp_path / f"outside/linked-{A}.md", root / WS / f"trace/link-{A}.md")
+    os.mkfifo(root / WS / f"trace/pipe-{A}.md")
+    app, _ = make_app(server, root)
+
+    async def go(client):
+        found = await get(client, f"/api/items/related?uuid={A}")
+        empty = await get(client, f"/api/items/related?uuid={B}")
+        return found, empty, [(await get(client, f"/api/items/related?uuid={u}"))[0] for u in ("../x", "0" * 8, "")]
+    found, empty, refused = with_client(app, go)
+    assert found == (200, {"documents": sorted(wanted), "more": 0})
+    assert empty == (200, {"documents": [], "more": 0}) and refused == [400, 404, 400]
+
+
+def test_g12_at_most_30(root):
+    for n in range(35):
+        fx.write(root, f"{WS}/trace/note-{n:02d}-{A}.md", "x\n")
+    item = items_service.item(root, MANIFEST, A)
+    found = items_service.related(root, item)
+    assert found["documents"] == [f"{WS}/trace/note-{n:02d}-{A}.md" for n in range(30)] and found["more"] == 5
+
+
+def test_g12_the_text_route_refuses_everything_else(server, root, tmp_path):
+    good = f"{WS}/trace/session-1.md"
+    fx.write(root, good, "# Text\n")
+    fx.write(root, f"{WS}/trace/big.md", "x" * (1024 * 1024 + 1))
+    fx.write(root, f"{WS}/trace/full.md", "x" * (1024 * 1024))
+    fx.write(root, f"{WS}/trace/other.txt", "no")
+    fx.write(root, "ai/secret.md", "no")
+    fx.write(tmp_path, "outside/a.md", "secret\n")
+    os.symlink(tmp_path / "outside", root / WS / "linked")
+    os.symlink(tmp_path / "outside/a.md", root / WS / "trace/link.md")
+    os.mkfifo(root / WS / "trace/pipe.md")
+    (root / WS / "trace/folder.md").mkdir()
+    app, _ = make_app(server, root)
+    refused = [f"{WS}/trace/big.md", f"{WS}/trace/other.txt", "ai/secret.md", f"{WS}/../secret.md", f"{WS}/linked/a.md",
+               f"{WS}/trace/link.md", f"{WS}/trace/pipe.md", f"{WS}/trace/folder.md", f"{WS}/trace/missing.md", "", "/etc/hosts.md",
+               f"/{good}", f"./{good}", f"{WS}//trace/session-1.md", f"{WS}/trace/a\0.md", str(root / good)]
+
+    async def go(client):
+        async def ask(path):
+            r = await client.get("/api/docs/related", params={"path": path}, headers=headers())
+            return r.status, await r.json()
+        return await ask(good), [await ask(p) for p in refused], (await ask(f"{WS}/trace/full.md"))[0]
+    text, others, full = with_client(app, go)
+    assert text == (200, {"path": good, "text": "# Text\n"}) and full == 200
+    assert others == [(404, {"error": "document not found"})] * len(refused)
+    assert documents_service.related_text(root, good)["text"] == "# Text\n"
+
+
+def test_g12_the_stage_routes_name_the_document_kind(server, root):
+    app, _ = make_app(server, root)
+    stages = with_client(app, lambda c: get(c, "/api/items/stages"))[1]["stages"]
+    assert {s["id"]: s.get("document") for s in stages} == {"issue": "issue", "change": "change", "prompt": "prompt",
+                                                              "implement": None, "accept": None}
