@@ -346,13 +346,16 @@ export function initChat(api) {
   const composer = el('div', 'composer');
   composer.append(input, tool, composerErr);
 
+  // change-a4efecdd (FR-01): the messages with the settings drawer over them, never over the composer
+  const area = el('div', 'carea');
+  area.append(msgs);
   const main = el('div', 'cmain');
-  main.append(bar, notices, msgs, composer);
+  main.append(bar, notices, area, composer);
   element.replaceChildren(sessPane, main);
 
   /* --- settings drawer (change-b6ea5352, FR-07) --- */
   const settings = createSettings({
-    get, post, host: element,
+    get, post, host: area,
     session: () => (state.view ? state.view.session : null),
     sessionId: () => state.current,
     modelKey: () => modelKey(),

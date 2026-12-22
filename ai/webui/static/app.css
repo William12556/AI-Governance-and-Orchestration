@@ -8,6 +8,7 @@
    composer row; FR-06 the Model tab's sections.
    change-d94195f2: FR-05 the conversation header actions (.cact) and the Archived toggle's pressed state.
    change-ed2e387d: FR-03 the composer text area and pickers' disabled style.
+   change-a4efecdd: FR-01 the message area (.carea), which the settings drawer covers.
    Copyright (c) 2026 William Watson. MIT License. */
 :root{color-scheme:light dark;
  --bg:light-dark(#ffffff,#161618);--fg:light-dark(#1d1d1f,#e8e8ea);--muted:light-dark(#6e6e73,#9a9aa0);
@@ -139,6 +140,8 @@ body.stack .cses{width:220px}
 .cact:empty{display:none}
 .cses .b[aria-pressed="true"]{background:var(--accent);color:var(--accent-fg);border-color:var(--accent)}
 .cnotes:empty{display:none}.cnotes{padding:4px 12px}
+/* change-a4efecdd (FR-01): the message area: the messages and, over them, the settings drawer */
+.carea{position:relative;flex:1 1 auto;display:flex;flex-direction:column;min-height:0}
 .msgs{flex:1 1 auto;overflow:auto;padding:10px 12px;min-height:0}
 .msg{margin:0 0 10px;padding:8px 10px;border-radius:8px;border:1px solid var(--border);background:var(--bg);overflow-wrap:anywhere}
 .msg.user{background:var(--accent);color:var(--accent-fg);border-color:var(--accent);margin-left:36px}
@@ -159,8 +162,11 @@ details.tool{font-family:var(--mono);border-left:2px solid var(--border);padding
 .ring{font-size:11.5px;color:var(--muted);margin-left:auto}
 button.p{background:var(--accent);color:var(--accent-fg);border-color:var(--accent)}
 button.b:disabled{opacity:.5;cursor:default}
-/* Chat settings drawer (change-b6ea5352, FR-07): inside the chat body, so it stays within the chat
-   region in both layouts and at every divider position; its body scrolls */
+/* Chat settings drawer (change-b6ea5352, FR-07): inside the message area (change-a4efecdd, FR-01), so it
+   stays within the chat region in both layouts and at every divider position and ends at the composer's
+   upper edge; its body scrolls. While it is open, a low stacked chat region is as high as the drawer's
+   head with some rows and the composer need, as far as --ctxmin allows; the stored share is unchanged */
+body.stack aside:not(.collapsed):has(.cdrawer:not([hidden])){min-height:min(320px,calc(100vh - var(--hdr) - var(--ctxmin)))}
 .cbody{position:relative}
 .chead .csettings{margin-left:auto}
 aside.collapsed .chead .csettings{display:none}
