@@ -7,19 +7,30 @@ parts are in tests/engine/test_hardening_engine.py).
 from __future__ import annotations
 
 import asyncio
+import json
 import os
+import shutil
 import subprocess
 import sys
+import threading
+import time
 from pathlib import Path
 
 import pytest
 import yaml
 
+import engine_control
+import fixture_project as fx
 from chat import tools
 from manifest import load_manifest, locate_manifest
 from services import audits as audits_service
 from services import help as help_service
 from services import logs as logs_service
+from services import tests as tests_service
+from services import writer
+from test_webui_c2_remediation import BUSY_JS, DOM_JS
+from test_webui_engine_screen import FakePopen, app_and_routes, post_headers  # noqa: F401 - fixture
+from test_webui_engine_screen import root as engine_root  # noqa: F401 - fixture
 from webui_support import PORT, REPO, TOKEN, headers, with_client
 
 MANIFEST = load_manifest(locate_manifest(str(REPO / "ai" / "governance")))
@@ -42,6 +53,59 @@ def root(tmp_path: Path) -> Path:
     r = tmp_path / "proj"
     (r / "ai" / "state").mkdir(parents=True)
     return r
+
+
+# --- a plugin's screen under node, with a stubbed api ---
+
+needs_node = pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+PAGE_JS = r"""
+import { walk } from './dom.mjs';
+import { render } from './screen.mjs';
+const GETS = JSON.parse(process.argv[2]);
+globalThis.Option = function (text, value) { const o = new El('option'); o.textContent = text; o.value = value; return o; };
+const posts = [], gets = [], confirms = [], opened = [];
+let confirmed = true, answer = () => ({});
+window.confirm = text => { confirms.push(text); return confirmed; };
+const handlers = {};
+const api = {
+  element: new El('main'), params: {}, active: () => true, on(t, f) { (handlers[t] ||= []).push(f); },
+  async get(path) {
+    gets.push(path);
+    const key = Object.keys(GETS).filter(k => path.startsWith(k)).sort((a, b) => b.length - a.length)[0];
+    if (key === undefined) throw new Error(`unexpected GET ${path}`);
+    if (GETS[key] && GETS[key].error) throw new Error(GETS[key].error);
+    return JSON.parse(JSON.stringify(GETS[key]));
+  },
+  async post(path, body) { posts.push([path, body]); return answer(path, body); },
+  async openPlannerSession(uuid, focus) { opened.push([uuid, focus]); },
+  open(...a) { opened.push(a); },
+};
+const tick = (ms = 5) => new Promise(r => setTimeout(r, ms));
+const all = () => walk(api.element).filter(n => n instanceof El);
+const button = label => all().find(n => n.tagName === 'BUTTON' && n.textContent === label);
+const press = async label => { const b = button(label); if (b.disabled) throw new Error(`${label} is disabled`); b.listeners.click[0]({}); await tick(); };
+const text = () => api.element.textContent;
+const alerts = () => all().filter(n => n.className.startsWith('alert')).map(n => n.textContent);
+const emit = async (type, data) => { for (const f of handlers[type] || []) f(data); await tick(); };
+const out = {};
+await render(api);
+await tick();
+"""
+
+
+def page(tmp_path: Path, plugin: str, gets: dict, script: str) -> dict:
+    """The value of `out` after script ran against the plugin's screen, which was rendered once."""
+    folder = tmp_path / "node"
+    folder.mkdir(exist_ok=True)
+    source = (REPO / "ai" / "webui" / "src" / "plugins" / plugin / "screen.js").read_text(encoding="utf-8")
+    for name, content in {"screen.mjs": source.replace("'/static/busy.js'", "'./busy.mjs'"), "dom.mjs": DOM_JS,
+                          "busy.mjs": BUSY_JS,
+                          "run.mjs": PAGE_JS + script + "\nconsole.log(JSON.stringify(out));\nprocess.exit(0);\n"}.items():
+        (folder / name).write_text(content, encoding="utf-8")
+    done = subprocess.run([shutil.which("node"), str(folder / "run.mjs"), json.dumps(gets)], capture_output=True,
+                          text=True, timeout=60)
+    assert done.returncode == 0, done.stderr
+    return json.loads(done.stdout.strip().splitlines()[-1])
 
 
 # --- H1 (FR-01): a root that is or passes through a link admits nothing ---
@@ -242,6 +306,149 @@ def test_h3_guide_replaced(guides, monkeypatch, server, how):
 
     status, text = with_client(server.create_app(guides, TOKEN, PORT), go)
     assert status == 404 and "secret" not in text
+
+
+# --- H5 to H7 (FR-02): start, reset and the left-over audit index ---
+
+def record(root: Path, name: str, **data) -> None:
+    write(root, f"ai/state/{name}", json.dumps(data))
+
+
+@pytest.fixture
+def engine_app(engine_root, app_and_routes):  # noqa: F811 - pytest fixtures
+    """(root, app) of the engine screen's fixture project; the orchestrator is a stub."""
+    return engine_root, app_and_routes[0]
+
+
+async def _post(client, path: str, body: dict | None = None) -> tuple[int, dict]:
+    r = await client.post(path, json=body or {}, headers=post_headers())
+    return r.status, await r.json()
+
+
+def test_h5_an_ended_run_blocks_neither_start_nor_reset(engine_app, monkeypatch):
+    root, app = engine_app
+    alive = os.getpid()  # a process that exists: the launched one, not reaped yet
+    record(root, "mcp-run.json", pid=alive, mode="loop", task="t")
+    record(root, "run.json", pid=alive, started="2026-12-22T10:00:00", ended=None, rc=None)
+    monkeypatch.setattr(engine_control, "reset", lambda *a, **k: {"returncode": 0, "output": "reset"})
+
+    async def go(client):
+        out = [await _post(client, "/api/engine/reset"), await _post(client, "/api/engine/start", {"uuid": fx.B})]
+        record(root, "run.json", pid=alive, started="2026-12-22T10:00:00", ended="2026-12-22T10:05:00", rc=0)
+        out.append(await _post(client, "/api/engine/stop"))
+        out.append(await _post(client, "/api/engine/reset"))
+        out.append(await _post(client, "/api/engine/start", {"uuid": fx.B}))
+        return out
+
+    got = with_client(app, go)
+    assert [status for status, _ in got] == [409, 409, 409, 200, 200], got
+    assert len(FakePopen.calls) == 1
+
+
+def test_h5_run_record_of_another_pid(engine_app):
+    """run.json of an earlier run says nothing about the process launched after it."""
+    root, app = engine_app
+    record(root, "mcp-run.json", pid=os.getpid(), mode="loop", task="t")
+    record(root, "run.json", pid=1234567, started="2026-12-22T10:00:00", ended="2026-12-22T10:05:00", rc=0)
+
+    async def go(client):
+        return [await _post(client, "/api/engine/reset"), await _post(client, "/api/engine/start", {"uuid": fx.B})]
+
+    assert [status for status, _ in with_client(app, go)] == [409, 409]
+    assert audits_service.start_refusal(root, MANIFEST, "project").startswith("the engine is running")
+    record(root, "run.json", pid=os.getpid(), started="2026-12-22T10:00:00", ended="2026-12-22T10:05:00", rc=0)
+    assert audits_service.start_refusal(root, MANIFEST, "project") is None
+
+
+SLOW_TARGET = {"name": "slow", "run": f"{sys.executable} -c 'import time; time.sleep(30)'", "levels": ["system"]}
+
+
+def test_h6_no_engine_start_during_a_test_run(engine_app):
+    root, app = engine_app
+    data = yaml.safe_load((root / "ai" / "config.yaml").read_text())
+    data["webui"] = {**(data.get("webui") or {}), "test_targets": [SLOW_TARGET]}
+    config(root, **data)
+
+    async def go(client):
+        started = await _post(client, "/api/tests/run", {"uuid": None, "target": "slow", "level": "system", "targets": []})
+        during = await _post(client, "/api/engine/start", {"uuid": fx.B})
+        refusal = audits_service.start_refusal(root, MANIFEST, "project")
+        await _post(client, "/api/tests/cancel")
+        return started, during, refusal, await _post(client, "/api/engine/start", {"uuid": fx.B})
+
+    started, during, refusal, after = with_client(app, go)
+    assert started[0] == 200, started
+    assert during == (409, {"error": "a test run is in progress"})
+    assert refusal == "a test run is in progress"
+    assert after[0] == 200, after
+
+
+def test_h6_start_waits_for_the_writer_lock(engine_app):
+    """While another writer (an audit start) holds the lock, Start waits; it then sees the run started meanwhile."""
+    root, app = engine_app
+
+    async def go(client):
+        assert writer.LOCK.acquire(timeout=5)
+        try:
+            task = asyncio.create_task(_post(client, "/api/engine/start", {"uuid": fx.B}))
+            await asyncio.sleep(0.4)
+            waiting = not task.done() and FakePopen.calls == []
+            record(root, "run.json", pid=os.getpid(), started="2026-12-22T10:00:00", ended=None, rc=None)
+        finally:
+            writer.LOCK.release()
+        return waiting, await task
+
+    waiting, (status, body) = with_client(app, go)
+    assert waiting and status == 409 and "running" in body["error"]
+    assert FakePopen.calls == []
+
+
+def test_h7_left_over_audit_index_is_announced(engine_app):
+    root, app = engine_app
+
+    async def left(client) -> bool:
+        return (await (await client.get("/api/engine/", headers=headers())).json())["audit_index_left"]
+
+    async def go(client):
+        out = [await left(client)]
+        write(root, "ai/state/audit-index.md", "# Audit index\n")
+        out.append(await left(client))
+        record(root, "run.json", pid=os.getpid(), started="2026-12-22T10:00:00", ended=None, rc=None)
+        out.append(await left(client))  # an audit run is in progress
+        record(root, "run.json", pid=os.getpid(), started="2026-12-22T10:00:00", ended="2026-12-22T10:05:00", rc=0)
+        out.append(await left(client))
+        out.append((await _post(client, "/api/engine/start", {"uuid": fx.B}))[0])  # not refused
+        return out
+
+    assert with_client(app, go) == [False, True, False, True, 200]
+
+
+ENGINE_STATUS = {
+    "engine": {"status": "idle", "task_ref": None, "iteration": None}, "budget": {"present": False}, "overrides": {},
+    "roles": {"worker": None, "reviewer": None}, "ready": [{"uuid": fx.B, "title": "Beta", "task": "t", "run_type": "audit"}],
+    "run_type": {"name": "loop", "worker": "w", "reviewer": "r"}, "current_run": None, "stopping": False, "item": None,
+    "loop_gates": [], "stages_before": [], "audit_index_left": True}
+INDEX_NOTE = "audit-index.md is in the engine state: a run now uses the audit recipes. Reset the engine for a normal run."
+
+
+@needs_node
+def test_h7_engine_screen_announces_and_asks(tmp_path):
+    got = page(tmp_path, "engine", {"/api/engine/": ENGINE_STATUS, "/api/engine/runs": {"runs": []},
+                                    "/api/chat/models": {"providers": []}}, r"""
+out.alerts = alerts();
+confirmed = false; await press('Start run');
+out.refused = [posts.length, confirms.length];
+confirmed = true; await press('Start run');
+out.posts = posts.map(p => p[0]); out.confirms = confirms;
+GETS['/api/engine/'].audit_index_left = false;
+await emit('state', { areas: ['engine'] });
+out.after = alerts();
+await press('Start run');
+out.count = [posts.length, confirms.length];
+""")
+    assert got["alerts"] == [INDEX_NOTE] and got["refused"] == [0, 1]
+    assert got["posts"] == ["/api/engine/start"] and all(INDEX_NOTE in c for c in got["confirms"])
+    assert got["after"] == [] and got["count"] == [2, 2]
 
 
 # --- H20 (FR-07): the engine logger between tests ---

@@ -29,7 +29,8 @@ each model call, after each tool call, between phases and at the start of
 each loop iteration. The current tool call finishes first. The run writes
 STOPPED.md (time, iteration, phase, requester), records stopped: "requested"
 in run.json, removes STOP and exits with code 4; all other state files stay.
-A STOP older than the run's start is removed with a warning and ignored.
+A STOP older than the run's start is removed with a warning and ignored,
+unless mcp-run.json names this process (change-a0ffeb1d, FR-02).
 --mode reset also removes STOP and STOPPED.md. A --worker-model or
 --reviewer-model override is logged as 'model override: <role>=<model>'.
 
@@ -81,6 +82,7 @@ from providers import (DEFAULT_CONTEXT_WINDOW, ConfigError, ProviderError, as_pr
                        build_role_bindings,
                        query_omlx_context_window as _query_omlx_context_window,
                        validate_timeout)
+import engine_control
 import gates as G
 import scope as S
 import stages as ST
@@ -507,8 +509,15 @@ def _check_stop(state_dir: str, phase: str) -> None:
 
 
 def _remove_stale_stop(state_dir: str, run_started: float, log: logging.Logger) -> None:
-    """change-4ada53af (FR-01): a STOP older than the run's start is removed and ignored."""
+    """
+    change-4ada53af (FR-01): a STOP older than the run's start is removed and
+    ignored. change-a0ffeb1d (FR-02): when the launch record names this
+    process, engine_control.start removed the older ones, so a STOP present
+    here was given after the launch; it stays for the first check point.
+    """
     path = os.path.join(state_dir, STOP_FILE)
+    if engine_control.read_launch_record(state_dir).get("pid") == os.getpid():
+        return
     try:
         if os.path.getmtime(path) < run_started:
             os.remove(path)

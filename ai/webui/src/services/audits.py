@@ -735,15 +735,19 @@ def state_dir(project_root: str | Path) -> Path:
 
 
 def start_refusal(project_root: str | Path, manifest: Any, target: str) -> str | None:
-    """FR-07: why an audit of target cannot start now (engine running, paused item, an audit index left), or None."""
+    """
+    FR-07: why an audit of target cannot start now (engine running, a test run
+    of the GUI in progress (change-a0ffeb1d, FR-02), paused item, an audit
+    index left), or None.
+    """
     import engine_control
     from services import tasks as tasks_service
+    from services import tests as tests_service
     folder = state_dir(project_root)
-    if engine_control.engine_state(folder)["status"] == "running":
+    if engine_control.live_run(folder, engine_control.pid_alive) is not None:  # change-a0ffeb1d (FR-02)
         return "the engine is running; stop it or wait for the run to end"
-    launched = engine_control.read_launch_record(folder).get("pid")
-    if isinstance(launched, int) and not isinstance(launched, bool) and engine_control.pid_alive(launched):
-        return "the engine is running; stop it or wait for the run to end"
+    if tests_service.run_in_progress(project_root):  # change-a0ffeb1d (FR-02)
+        return "a test run is in progress"
     if target != "project":
         paused = tasks_service.paused(project_root, target, manifest)
         if paused is not None:

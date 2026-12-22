@@ -10,12 +10,17 @@ Under /api/engine/, behind the security middleware:
                         type, the current run's id, the item the run names,
                         the stage after the loop stage and the stages before it,
                         and loop_gates: the loop stage's gates in manifest order
-                        (change-9d647a8e FR-09)
+                        (change-9d647a8e FR-09); audit_index_left: audit-index.md
+                        lies in the state folder and no run is live, so a run
+                        started now uses the audit recipes (change-a0ffeb1d FR-02)
     GET  /runs          engine_control.runs(), newest first
     GET  /runs/{id}     {run, gates, log (last LOG_TAIL lines)}; 404 unknown id
     POST /start         {uuid, worker_model?, reviewer_model?}: a loop run of the
                         item's active prompt document; 409 with the reason when
-                        the item is not ready or the engine refuses
+                        the item is not ready or the engine refuses, or while a
+                        test run of the GUI is in progress; the checks and the
+                        launch hold writer.LOCK, as the audit start does
+                        (change-a0ffeb1d FR-02)
     POST /stop          writes STOP with requester 'webui'; a background task
                         calls force_stop if the run is still live FORCE_DELAY
                         seconds later; 409 when no run is live
@@ -59,6 +64,8 @@ from chat import binding
 from manifest import ManifestError
 from services import items as items_service
 from services import tasks as tasks_service  # change-af917615 (FR-03)
+from services import tests as tests_service  # change-a0ffeb1d (FR-02)
+from services import writer  # change-a0ffeb1d (FR-02)
 
 LOG_TAIL = 2000
 POLL_INTERVAL = 1.0
@@ -105,15 +112,8 @@ def current_log(state_dir: Path) -> Path | None:
 
 
 def live_pid(state_dir: Path) -> int | None:
-    """The pid of the live run: run.json's when running, else the launch record's when alive."""
-    state = engine_control.engine_state(state_dir, pid_alive=pid_alive)
-    _, record = engine_control._valid_record(state_dir)
-    if state["status"] == "running" and record is not None:
-        return record["pid"]
-    launched = engine_control.read_launch_record(state_dir).get("pid")
-    if isinstance(launched, int) and not isinstance(launched, bool) and pid_alive(launched):
-        return launched
-    return None
+    """The pid of the live run (engine_control.live_run, change-a0ffeb1d FR-02) with this plugin's pid_alive."""
+    return engine_control.live_run(state_dir, pid_alive=pid_alive)
 
 
 def item_of(text: str | None) -> str | None:
@@ -180,6 +180,8 @@ def status(project_root: Path, manifest, work: dict[str, Any], state_dir: Path) 
         "loop_stage": loop.id,
         "loop_gates": list(loop.gates),  # change-9d647a8e (FR-09): gate table columns in manifest order
         "accept_stage": accept.id if accept else None,
+        "audit_index_left": ((state_dir / engine_control.AUDIT_INDEX_FILE).exists()
+                             and live_pid(state_dir) is None),  # change-a0ffeb1d (FR-02)
         "stages_before": before,
     }
 
@@ -337,6 +339,12 @@ def register(app: web.Application, ctx) -> None:
             return _error(f"{e}: not a model name", 400, str(e))
 
         def work() -> dict:
+            with writer.LOCK:  # change-a0ffeb1d (FR-02): excludes an audit start (runner._accept_audit_index)
+                return locked()
+
+        def locked() -> dict:
+            if tests_service.run_in_progress(root):  # change-a0ffeb1d (FR-02)
+                raise engine_control.EngineError("a test run is in progress")
             manifest, items = manifest_and_work()
             status_ = tasks_service.paused(root, uuid, manifest)  # change-af917615 (FR-03)
             if status_ is not None:

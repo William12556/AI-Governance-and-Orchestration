@@ -24,6 +24,9 @@
   without the log's time prefix belong to the line before. Gates: the
   messages that start with 'gate='.
 
+  change-a0ffeb1d (FR-02): an audit-index.md left in the engine state is
+  announced next to Start run, and Start run then asks first.
+
   Prototype-only controls are not built (design §7.13).
   Actions run through runBusy; text is set with textContent only; no inline
   script or style (CSP).
@@ -32,6 +35,7 @@
 
 import { runBusy, interacting, afterInteraction } from '/static/busy.js';
 
+const INDEX_LEFT = 'audit-index.md is in the engine state: a run now uses the audit recipes. Reset the engine for a normal run.';
 const LINE = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2},\d+ [A-Z]+ (.*)$/;
 const KEEP_LINES = 5000;
 const ASK_LINES = 40;
@@ -222,6 +226,7 @@ export async function render(api) {
     const err = el('div', 'err small');
     const start = button('Start run', 'b p', b => runBusy(b, async () => {
       err.textContent = '';
+      if (s.audit_index_left && !window.confirm(`${INDEX_LEFT}\n\nStart the run with the audit recipes?`)) return;
       const body = { uuid: ui.pick.task };
       if (ui.pick.worker) body.worker_model = ui.pick.worker;
       if (ui.pick.reviewer) body.reviewer_model = ui.pick.reviewer;
@@ -250,6 +255,7 @@ export async function render(api) {
     reset.disabled = running;
     const row = el('div', 'row engine-actions');
     row.append(start, stop, reset);
+    if (s.audit_index_left) row.append(el('span', 'alert notice small', INDEX_LEFT));  // change-a0ffeb1d (FR-02)
     card.append(row, err, el('div', 'note',
       'Model choices here override the Settings roles for one run (--worker-model, --reviewer-model). '
       + 'Stop ends the run at its next check point and keeps its state; if it has not ended 60 seconds later it is forced. '

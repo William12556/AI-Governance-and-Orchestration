@@ -704,6 +704,12 @@ class Runner:
 _runners: "weakref.WeakKeyDictionary[Any, Runner]" = weakref.WeakKeyDictionary()
 
 
+def run_in_progress(project_root: str | Path) -> bool:
+    """change-a0ffeb1d (FR-02): True while this GUI process has an active test run in the project."""
+    root = Path(project_root).resolve()
+    return any(r.active is not None and r.project_root.resolve() == root for r in list(_runners.values()))
+
+
 def runner(ctx: Any) -> Runner:
     """The Runner of a plugin context (one per GUI process), shared by the tests and logs plugins."""
     found = _runners.get(ctx)

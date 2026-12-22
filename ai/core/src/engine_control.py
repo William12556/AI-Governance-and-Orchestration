@@ -28,6 +28,11 @@ shared by engine-mcp and the web GUI (design-7d400678 §7.5, §12.0):
   present only then, so the other results keep their keys.
 - parse_gates(log_text), runs(project_root), run_log(project_root, run_id).
 
+change-a0ffeb1d (FR-02): live_run(state_dir, pid_alive) is the one answer to
+'is a launched run alive': run.json overrides the process of mcp-run.json
+once it names the same pid with an end time, so a process that is not
+reaped yet never blocks a start or a reset.
+
 Engine log formats read here (orchestrator.py; format
 '%(asctime)s %(levelname)s %(message)s', file engine_YYYYmmdd-HHMMSS.LOG):
 
@@ -376,6 +381,26 @@ def read_launch_record(state_dir: str | os.PathLike) -> dict:
     return data if isinstance(data, dict) else {}
 
 
+def live_run(state_dir: str | os.PathLike,
+             pid_alive: Callable[[int], bool] = pid_alive) -> int | None:
+    """
+    change-a0ffeb1d (FR-02): the pid of the live run, else None: run.json's
+    while its status is running; else the launch record's (mcp-run.json)
+    while that process is alive and run.json does not name the same pid with
+    an end time.
+    """
+    folder = Path(state_dir)
+    _, record = _valid_record(folder)
+    if record is not None and record.get("ended") is None and pid_alive(record["pid"]):
+        return record["pid"]
+    launched = read_launch_record(folder).get("pid")
+    if not isinstance(launched, int) or isinstance(launched, bool):
+        return None
+    if record is not None and record["pid"] == launched and record.get("ended") is not None:
+        return None
+    return launched if pid_alive(launched) else None
+
+
 def start(project_root: str | os.PathLike, *, mode: str, task: str,
           worker_model: str | None = None, reviewer_model: str | None = None,
           python: str | None = None,
@@ -406,10 +431,7 @@ def start(project_root: str | os.PathLike, *, mode: str, task: str,
     state_dir = root / paths.state_dir_rel(config)
     if engine_state(state_dir, pid_alive=pid_alive)["status"] == "running":
         raise EngineError("the engine is running; stop it or wait for the run to end")
-    launched = read_launch_record(state_dir)
-    launched_pid = launched.get("pid")
-    launched_live = (isinstance(launched_pid, int) and not isinstance(launched_pid, bool)
-                     and pid_alive(launched_pid))
+    launched_live = live_run(state_dir, pid_alive=pid_alive) is not None  # change-a0ffeb1d (FR-02)
     if launched_live and (state_dir / STOP_FILE).exists():
         raise EngineError("a stop is pending for the current run; wait for it to end")
     if launched_live:
