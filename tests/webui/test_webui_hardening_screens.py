@@ -21,6 +21,9 @@ from test_webui_c2_remediation import BUSY_JS, DOM_JS
 from test_webui_hardening_services import PAGE_JS
 from webui_support import REPO
 
+from manifest import load_manifest, locate_manifest
+from services import help as help_service
+
 WEBUI = REPO / "ai" / "webui"
 STATIC = WEBUI / "static"
 PLUGINS = WEBUI / "src" / "plugins"
@@ -239,3 +242,105 @@ def test_p3_links_of_the_work_item_details(tmp_path, audits):
                              ["tests", {"uuid": UUID, "run": "t-1"}]]
     assert out["tips"] == ["items.run-link", "items.audit-report" if audits == "listed" else "items.audit-link",
                            "items.audit-link", "items.test-link"]
+
+
+# --- P4 (FR-03): the chips of the seven screens ---
+
+MANIFEST = load_manifest(locate_manifest(str(REPO / "ai" / "governance")))
+CONTROLS = help_service.load_catalogue()["controls"]
+
+
+def title_of(tip: str | None) -> str:
+    """The title app.js gives a chip with this data-tip (tipText): '' is none."""
+    head, _, key = (tip or "").partition(".")
+    if head in ("stage", "status"):
+        return MANIFEST.help["stages" if head == "stage" else "statuses"].get(key, "")
+    return CONTROLS.get(tip or "", "")
+
+
+def chips(tmp_path: Path, plugin: str, gets: dict, params: dict | None = None) -> dict[str, str]:
+    """chip text -> title of every chip the screen shows."""
+    out = page(tmp_path, plugin, gets, "await tick(); out.chips = chips();", params)
+    return {text: title_of(tip) for text, tip in out["chips"]}
+
+
+STATES = {"idle": "idle", "running": "running", "ship": "SHIP", "blocked": "BLOCKED", "stopped": "stopped",
+          "ended": "ended", "unknown": "unknown", "resting": "resting"}
+
+
+@needs_node
+@pytest.mark.parametrize("status", STATES)
+def test_p4_engine_state_on_dashboard_and_engine(tmp_path, status):
+    dashboard = {"engine": {"status": status}, "budget": {"present": False}, "git": {"repository": False},
+                 "waiting": [], "pipeline": [], "notices": []}
+    got = chips(tmp_path, "dashboard", {"/api/dashboard/": dashboard, "/api/chat/models": {}, "/api/git/": {}})
+    runs = [{**RUNS[1], "id": f"r-{o}", "outcome": o} for o in ("running", "SHIPPED", "BLOCKED", "stopped", "rc=2", "odd")]
+    engine = {**ENGINE, "engine": {"status": status}, "current_run": None}
+    shown = chips(tmp_path, "engine", {**ENGINE_GETS, "/api/engine/": engine, "/api/engine/runs": {"runs": runs}})
+    for found in (got, shown):
+        assert (found[STATES[status]] == "") == (status == "resting"), found
+        assert status == "resting" or found[STATES[status]] == CONTROLS[f"engine.state-{status}"]
+    for outcome in ("SHIPPED", "BLOCKED", "stopped", "rc=2", "running"):
+        assert shown[outcome], outcome
+    assert shown["odd"] == ""
+
+
+@needs_node
+def test_p4_work_items(tmp_path):
+    stages = [s.id for s in MANIFEST.stages]
+    states = ["done", "done", "current", "pending", "odd"]
+    item = {**ITEM, "chips": [{"stage": s, "state": state} for s, state in zip([*stages[:4], "other"], states)]}
+    gets = {**ITEMS_GETS, "/api/items/": {"items": [item], "warnings": [], "stages": stages},
+            "/api/items/activity": {**ACTIVITY, "audits": [{"path": "a.md", "status": s} for s in ("open", "closed", "odd")]}}
+    got = chips(tmp_path, "items", gets, {"uuid": UUID})
+    for stage, state in zip(stages[:4], states):
+        assert got[stage + (" ✓" if state == "done" else "")] == MANIFEST.help["stages"][stage]
+        assert got[state] == CONTROLS[f"items.state-{state}"]
+    assert got["SHIPPED"] and got["open"] and got["closed"]
+    assert got["other"] == got["odd"] == ""
+
+
+@needs_node
+def test_p4_documents(tmp_path):
+    statuses = [*MANIFEST.help["statuses"], "odd"]
+    docs = [{"uuid": UUID, "kind": "issue", "title": s, "status": s, "path": f"ai/{s}.md", "closed": False, "stage": "issue"}
+            for s in statuses if s != "closed"]
+    docs.append({**docs[0], "title": "done", "status": None, "path": "ai/closed/x.md", "closed": True})
+    gets = {"/api/docs/": {"documents": docs, "kinds": ["issue"], "warnings": []}, "/api/docs/view": {"error": "none"},
+            "/api/proposals": {"proposals": []}}
+    folder_script = "all().find(n => n.type === 'checkbox').checked = true; all().find(n => n.type === 'checkbox').listeners.change[0]({});"
+    out = page(tmp_path, "docs", gets, folder_script + "await tick(); out.chips = chips();")
+    got = {text: title_of(tip) for text, tip in out["chips"]}
+    for status in statuses:
+        assert (got[status] == "") == (status == "odd"), status
+    assert got["closed"] == CONTROLS["docs.state-closed"]
+
+
+@needs_node
+def test_p4_tests(tmp_path):
+    states = ["running", "pass", "fail", "error", "cancelled", "interrupted", "odd"]
+    data = overview_data(UUID)
+    data["runs"] = [{**data["runs"][0], "id": f"t-{s}", "status": s} for s in states]
+    got = chips(tmp_path, "tests", {"/api/tests/": data, f"/api/tests/?uuid={UUID}": data, "/api/tests/runs/t-1": run_record("t-1")},
+                {"uuid": UUID, "run": "t-1"})
+    assert {s: bool(got[s]) for s in states} == {s: s != "odd" for s in states}
+
+
+@needs_node
+def test_p4_audits(tmp_path):
+    triage = {**report("audit-a"), "open": ["F-01"]}
+    gets = {**AUDITS_GETS, "/api/audits/": {**AUDITS_GETS["/api/audits/"],
+                                             "reports": [triage, report("audit-b"), report("audit-c", "closed")]}}
+    got = chips(tmp_path, "audits", gets)
+    assert set(got) == {"triage", "ready to close", "closed"} and all(got.values())
+
+
+@needs_node
+def test_p4_task_register(tmp_path):
+    rules = MANIFEST.task_register
+    rows = [{"key": s, "id": "—", "uuid": None, "item": s, "status": s, "status_text": s, "note": "", "references": "",
+             "actions": [], "automatic": False} for s in (*rules.statuses, "odd")]
+    data = {"rows": rows, "rules": {"linked": rules.linked, "paused": list(rules.paused), "statuses": list(rules.statuses),
+                                    "initial": rules.initial, "reason_required": []}, "notice": None}
+    got = chips(tmp_path, "tasks", {"/api/tasks/": data})
+    assert {s: bool(got[s]) for s in (*rules.statuses, "odd")} == {**dict.fromkeys(rules.statuses, True), "odd": False}

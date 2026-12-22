@@ -48,6 +48,10 @@ export async function showSession(api, out) {
   return `Session ${out.title || out.session} opened — select it in the chat list`;
 }
 
+/* change-a4efecdd (FR-03): tips of the status keywords of ai/task.md (governance P00.20) */
+const STATUS_TIP = { Active: 'tasks.status-active', Planned: 'tasks.status-planned', 'Open — not raised': 'tasks.status-open',
+  Deferred: 'tasks.status-deferred', Parked: 'tasks.status-parked' };
+
 export async function render(api) {
   const root = api.element;
   const st = { data: null, reasonFor: null, note: '', error: false };
@@ -91,7 +95,9 @@ export async function render(api) {
 
   function statusCell(row) {
     const td = el('td');
-    td.append(el('span', `chip ${statusClass(row)}`.trim(), row.status || row.status_text || '—'));
+    const chip = el('span', `chip ${statusClass(row)}`.trim(), row.status || row.status_text || '—');
+    if (STATUS_TIP[row.status]) chip.dataset.tip = STATUS_TIP[row.status];
+    td.append(chip);
     if (row.note) td.append(el('span', 'muted small', ` — ${row.note}`));
     if (row.automatic) td.append(el('span', 'muted small', ' (automatic)'));
     return td;

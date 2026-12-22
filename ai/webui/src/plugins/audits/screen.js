@@ -160,8 +160,11 @@ export async function render(api) {
   }
 
   function statusChip(r) {
-    if (r.status === 'closed') return el('span', 'chip s-done', 'closed');
-    return el('span', 'chip s-await', r.open.length ? 'triage' : 'ready to close');
+    const [text, className, tip] = r.status === 'closed' ? ['closed', 'chip s-done', 'audits.state-closed']
+      : r.open.length ? ['triage', 'chip s-await', 'audits.state-triage'] : ['ready to close', 'chip s-await', 'audits.state-ready'];
+    const chip = el('span', className, text);
+    chip.dataset.tip = tip;  // change-a4efecdd (FR-03)
+    return chip;
   }
 
   function drawReports() {

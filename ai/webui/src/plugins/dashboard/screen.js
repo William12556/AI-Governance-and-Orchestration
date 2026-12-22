@@ -42,9 +42,15 @@ function el(tag, className, text) {
   return node;
 }
 
-function chip(text, className) {
-  return el('span', `chip ${className || ''}`.trim(), text);
+/* tip: change-a4efecdd (FR-03): the chip's help text id, or nothing for an unknown state */
+function chip(text, className, tip) {
+  const node = el('span', `chip ${className || ''}`.trim(), text);
+  if (tip) node.dataset.tip = tip;
+  return node;
 }
+
+const STATE_TIP = { idle: 'engine.state-idle', running: 'engine.state-running', ship: 'engine.state-ship',
+  blocked: 'engine.state-blocked', stopped: 'engine.state-stopped', ended: 'engine.state-ended', unknown: 'engine.state-unknown' };  // change-a4efecdd (FR-03)
 
 const ENGINE_CLASS = { running: 's-run', ship: 's-done', blocked: 's-blocked', stopped: 's-blocked' };  // stopped: change-4ada53af
 const ENGINE_LABEL = { ship: 'SHIP', blocked: 'BLOCKED' };
@@ -63,7 +69,7 @@ function engineCard(engine) {
   const card = el('div', 'card');
   card.append(el('div', 'lbl', 'Engine'));
   const big = el('div', 'big');
-  big.append(chip(ENGINE_LABEL[engine.status] || engine.status, ENGINE_CLASS[engine.status]));
+  big.append(chip(ENGINE_LABEL[engine.status] || engine.status, ENGINE_CLASS[engine.status], STATE_TIP[engine.status]));
   card.append(big);
   const facts = [];
   if (engine.iteration !== null && engine.iteration !== undefined) facts.push(`iteration ${engine.iteration}`);

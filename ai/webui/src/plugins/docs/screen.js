@@ -334,7 +334,11 @@ export async function render(api) {
         c.dataset.tip = `status.${d.status}`;
         statusCell.append(c);
       }
-      if (d.closed) statusCell.append(document.createTextNode(' '), el('span', 'chip s-done', 'closed'));
+      if (d.closed) {
+        const c = el('span', 'chip s-done', 'closed');
+        c.dataset.tip = 'docs.state-closed';  // change-a4efecdd (FR-03)
+        statusCell.append(document.createTextNode(' '), c);
+      }
       if (!d.closed && revisionsOf(d.path).length) {
         statusCell.append(document.createTextNode(' '), el('span', 'chip s-current', 'revision proposed'));
       }

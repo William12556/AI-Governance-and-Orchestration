@@ -52,9 +52,18 @@ function el(tag, className, text) {
   return node;
 }
 
-function chip(text, className) {
-  return el('span', `chip ${className || ''}`.trim(), text);
+/* tip: change-a4efecdd (FR-03): the chip's help text id, or nothing for an unknown state */
+function chip(text, className, tip) {
+  const node = el('span', `chip ${className || ''}`.trim(), text);
+  if (tip) node.dataset.tip = tip;
+  return node;
 }
+
+/* change-a4efecdd (FR-03): tips of the stage states, engine outcomes and audit states */
+const STATE_TIP = { done: 'items.state-done', current: 'items.state-current', pending: 'items.state-pending' };
+const AUDIT_TIP = { open: 'audits.state-open', closed: 'audits.state-closed' };
+const outcomeTip = o => ({ running: 'engine.state-running', SHIPPED: 'engine.state-ship', BLOCKED: 'engine.state-blocked',
+  stopped: 'engine.state-stopped' }[o] || (/^rc=/.test(o || '') ? 'engine.state-ended' : null));
 
 const CHIP_CLASS = { done: 's-done', current: 's-current' };
 
@@ -74,7 +83,7 @@ function chips(item) {
   const pipe = el('span', 'pipe');
   item.chips.forEach((c, i) => {
     if (i) pipe.append(el('span', 'arrow', '›'));
-    pipe.append(chip(c.stage + (c.state === 'done' ? ' ✓' : ''), CHIP_CLASS[c.state]));
+    pipe.append(chip(c.stage + (c.state === 'done' ? ' ✓' : ''), CHIP_CLASS[c.state], `stage.${c.stage}`));
   });
   return pipe;
 }
@@ -148,7 +157,7 @@ function activityCards(api, act) {
     line.append(actLink(r.id, 'items.run-link', () => api.open('engine', { run: r.id })),
       el('span', 'row'));
     line.lastChild.append(el('span', 'muted small', ago(r.date)),
-      chip(r.result || 'no result', r.result === 'SHIP' ? 's-done' : (r.result ? 's-blocked' : '')));
+      chip(r.result || 'no result', r.result === 'SHIP' ? 's-done' : (r.result ? 's-blocked' : ''), outcomeTip(r.result)));
     runs.append(line);
   }
   // change-a4efecdd (FR-02): a report that the Audits screen lists opens there, any other in Documents
@@ -159,7 +168,7 @@ function activityCards(api, act) {
       ? actLink('', 'items.audit-report', () => api.open('audits', { report: a.path }))
       : actLink('', 'items.audit-link', () => api.open('docs', { path: a.path }));
     link.append(el('code', 'small', a.path));
-    line.append(link, chip(a.status, a.status === 'closed' ? 's-done' : ''));
+    line.append(link, chip(a.status, a.status === 'closed' ? 's-done' : '', AUDIT_TIP[a.status]));
     audits.append(line);
   }
   if (!act.tests.length) tests.append(el('div', 'muted small', 'No test runs.'));
@@ -374,7 +383,7 @@ export async function render(api) {
       const statuses = docs.map(d => d.status).filter(s => s !== null && s !== undefined);
       const tr = el('tr');
       const state = el('span', 'row');
-      state.append(chip(c.state, CHIP_CLASS[c.state]));
+      state.append(chip(c.state, CHIP_CLASS[c.state], STATE_TIP[c.state]));
       // change-6e97d1c0 (FR-07): a stage that needs the operator's approval
       if (!item.closed && (item.approvals || []).includes(c.stage)) state.append(reviewButton(api, item, c.stage));
       const stageCell = el('span', '', c.stage);

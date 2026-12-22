@@ -55,9 +55,18 @@ function el(tag, className, text) {
   return node;
 }
 
-function chip(text, className) {
-  return el('span', `chip ${className || ''}`.trim(), text);
+/* tip: change-a4efecdd (FR-03): the chip's help text id, or nothing for an unknown state */
+function chip(text, className, tip) {
+  const node = el('span', `chip ${className || ''}`.trim(), text);
+  if (tip) node.dataset.tip = tip;
+  return node;
 }
+
+/* change-a4efecdd (FR-03) */
+const STATE_TIP = { idle: 'engine.state-idle', running: 'engine.state-running', ship: 'engine.state-ship',
+  blocked: 'engine.state-blocked', stopped: 'engine.state-stopped', ended: 'engine.state-ended', unknown: 'engine.state-unknown' };
+const outcomeTip = o => ({ running: 'engine.state-running', SHIPPED: 'engine.state-ship', BLOCKED: 'engine.state-blocked',
+  stopped: 'engine.state-stopped' }[o] || (/^rc=/.test(o || '') ? 'engine.state-ended' : null));
 
 function button(label, className, onClick) {
   const b = el('button', className, label);
@@ -185,7 +194,7 @@ export async function render(api) {
     const card = el('div', 'card');
     const kv = el('div', 'kv');
     const st = el('span');
-    st.append(chip(STATUS_LABEL[e.status] || e.status, STATUS_CLASS[e.status]));
+    st.append(chip(STATUS_LABEL[e.status] || e.status, STATUS_CLASS[e.status], STATE_TIP[e.status]));
     if (s.stopping && e.status === 'running') st.append(' ', el('span', 'muted small', 'stop requested'));
     const max = s.max_iterations ? ` / ${s.max_iterations}` : '';
     kv.append(el('span', 'muted', 'Status'), st,
@@ -371,7 +380,7 @@ export async function render(api) {
     const run = ui.run && ui.run.run;
     const head = el('div', 'row between engine-runhead');
     const h = el('h2', '', ui.view ? `Run ${ui.view} ` : 'Current run ');
-    if (run) h.append(chip(run.outcome, OUTCOME_CLASS[run.outcome] || (run.outcome === 'BLOCKED' ? 's-blocked' : '')));
+    if (run) h.append(chip(run.outcome, OUTCOME_CLASS[run.outcome] || (run.outcome === 'BLOCKED' ? 's-blocked' : ''), outcomeTip(run.outcome)));
     const actions = el('div', 'row');
     const err = el('span', 'err small');
     if (run) {
@@ -434,7 +443,7 @@ export async function render(api) {
     for (const r of ui.runs) {
       const tr = el('tr', `click ${r.id === shownId() ? 'sel' : ''}`.trim());
       const outcome = el('td');
-      outcome.append(chip(r.outcome, OUTCOME_CLASS[r.outcome] || (r.outcome === 'BLOCKED' ? 's-blocked' : '')));
+      outcome.append(chip(r.outcome, OUTCOME_CLASS[r.outcome] || (r.outcome === 'BLOCKED' ? 's-blocked' : ''), outcomeTip(r.outcome)));
       const models = el('td', 'small');
       models.append(el('code', '', r.models ? `${r.models.worker} / ${r.models.reviewer}` : '—'));
       tr.append(el('td', 'small', r.started), el('td', 'small', r.task || '—'), el('td', 'small', r.run_type || r.mode || '—'),

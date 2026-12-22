@@ -48,9 +48,16 @@ function button(label, onClick, primary) {
   return b;
 }
 
-function chip(text, className) {
-  return el('span', `chip ${className || ''}`.trim(), text);
+/* tip: change-a4efecdd (FR-03): the chip's help text id, or nothing for an unknown state */
+function chip(text, className, tip) {
+  const node = el('span', `chip ${className || ''}`.trim(), text);
+  if (tip) node.dataset.tip = tip;
+  return node;
 }
+
+/* change-a4efecdd (FR-03) */
+const STATE_TIP = { running: 'tests.state-running', pass: 'tests.state-pass', fail: 'tests.state-fail', error: 'tests.state-error',
+                    cancelled: 'tests.state-cancelled', interrupted: 'tests.state-interrupted' };
 
 const STATUS_CLASS = { pass: 's-done', running: 's-run', fail: 's-blocked', error: 's-blocked',
                        cancelled: 's-blocked', interrupted: 's-blocked' };
@@ -307,7 +314,7 @@ export async function render(api) {
   function drawOutput() {
     const run = st.shown;
     outHead.replaceChildren(document.createTextNode('Run output '));
-    if (run) outHead.append(chip(run.status, STATUS_CLASS[run.status]), el('span', 'small muted', ` ${run.id} · ${run.target} · ${run.level || ''}`));
+    if (run) outHead.append(chip(run.status, STATUS_CLASS[run.status], STATE_TIP[run.status]), el('span', 'small muted', ` ${run.id} · ${run.target} · ${run.level || ''}`));
     output.replaceChildren(...(st.lines.length ? st.lines.map(lineNode) : [el('span', 'muted', run ? 'No output.' : 'No run selected.')]));
     output.scrollTop = output.scrollHeight;
     const parts = [];
@@ -340,7 +347,7 @@ export async function render(api) {
       const tr = el('tr', 'tests-run');
       tr.dataset.id = r.id;
       const st2 = el('td');
-      st2.append(chip(r.status, STATUS_CLASS[r.status]));
+      st2.append(chip(r.status, STATUS_CLASS[r.status], STATE_TIP[r.status]));
       tr.append(el('td', 'small', when(r.started)), el('td', null, r.target), el('td', null, r.level || r.kind || ''), st2,
                 el('td', 'small', countsText(r)));
       tr.addEventListener('click', () => guarded(async () => {
