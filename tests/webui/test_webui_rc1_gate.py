@@ -30,7 +30,9 @@ from test_webui_audits import root as audit_root  # noqa: F401 - fixture
 from test_webui_engine_screen import app_and_routes, post_headers  # noqa: F401 - fixture
 from test_webui_engine_screen import root as engine_root  # noqa: F401 - fixture
 from test_webui_hardening_services import engine_app, write  # noqa: F401 - fixture
-from test_webui_rc1_remediation import RUN, both  # noqa: F401 - fixture
+from test_webui_rc1_remediation import KEYS, RUN, both, keyed  # noqa: F401 - fixtures
+from test_webui_trace import ITEM, render, say, served  # noqa: F401 - fixture
+from test_webui_trace import root as trace_root  # noqa: F401 - fixture
 from webui_support import PORT, TOKEN, headers, with_client
 
 KEY = "KEY0dummy"
@@ -203,8 +205,8 @@ PID = os.getpid()  # a live process
 
 @pytest.fixture
 def root(request) -> Path:
-    """The project of the imported fixture 'app_and_routes'."""
-    return request.getfixturevalue("engine_root")
+    """The project of the imported fixtures 'app_and_routes' (engine) and 'served' (trace)."""
+    return request.getfixturevalue("trace_root" if "served" in request.fixturenames else "engine_root")
 
 
 def state_files(folder: Path, kind: str, word: str = MARK) -> Path:
@@ -376,3 +378,28 @@ def test_h6_texts_of_other_folders_are_shown(server, engine_root, tmp_path_facto
     engine, dashboard = (json.loads(answers[n][1])["engine"] for n in (0, 1))
     assert engine["blocked_detail"] == dashboard["blocked_detail"] == MARK
     assert engine["task_ref"] == f"prompt-{fx.B}-{MARK}.md" and json.loads(answers[0][1])["record"]["run_id"] == MARK
+
+
+# --- H8 (FR-04; audit-9dac8a16 F-04): a configured key as the name of a JSON key ---
+
+def spelled(key: str) -> str:
+    """key as JSON may write it: every character as an escape."""
+    return "".join(f"\\u{ord(c):04x}" for c in key)
+
+
+@pytest.mark.parametrize("arguments", [
+    '{"%s": 1}', '{"path": "a.md", "%s": {"x": 2}}', '{"path": "a.md", "content": {"x": [{"in %s": 3}]}}',
+    '[{"%s": {"%s": 4}}]'], ids=["alone", "top-level", "nested", "both"])
+def test_h8_a_key_as_a_name_in_tool_arguments(keyed, arguments):  # noqa: F811
+    svc, root, _ = keyed
+    svc.store.create(ITEM)
+    calls = [arguments.replace("%s", form(key)) for key in KEYS
+             for form in (spelled, lambda k: json.dumps(k)[1:-1])]
+    assert all(json.loads(c) for c in calls)
+    say(svc.store, ITEM, "assistant", "I write.", tool_calls=[
+        {"id": f"call-{n}", "name": "write_file", "arguments": a} for n, a in enumerate(calls)])
+    got = render(svc, session=ITEM)
+    text = (root / got["rendered"][0]["path"]).read_text(encoding="utf-8")
+    forms = [f(k) for k in KEYS for f in (str, spelled, lambda k: json.dumps(k)[1:-1])]
+    assert not [f for f in forms if f in text] and "dummy" not in text and spelled("dummy") not in text
+    assert text.count(providers.REDACTED) >= len(calls)
