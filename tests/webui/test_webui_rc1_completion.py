@@ -3,6 +3,7 @@
 G1, G2   FR-01  the project summary: text, storage, request to the planner
 G3, G4   FR-02  the activity list: its table, texts and refusals
 G5       FR-03  the bound models and their load state
+G6       FR-04  the entries of Waiting for you
 """
 
 from __future__ import annotations
@@ -28,6 +29,7 @@ import fixture_project as fx
 import engine_control
 from chat import context, omlx_admin, proposals, sessions
 from services import activity
+from services import audits as audits_service
 from services import git as git_service
 from services import status as status_service
 
@@ -604,3 +606,72 @@ def test_g5_a_closed_page_does_not_end_the_shared_request(server, root, monkeypa
         first.cancel()
         return await second
     assert asyncio.run(go())["planner"]["load"] == "loaded"
+
+
+# --- G6 (FR-04): the entries of Waiting for you ---
+
+def card(kind: str, **fields) -> dict:
+    return {"kind": kind, "summary": "s", **fields}
+
+
+def test_g6_cards_and_audits(server, root):
+    app, svc = make_app(server, root)
+    store = svc.store
+    store.create("project")
+    doc = propose(svc, root, "project", "issue", None)
+    first = proposals.record(store, "project", card("commit", paths=["a", "b"], message="docs: x"))
+    task = proposals.record(store, "project", card("task", item="T" * 100, status="planned", references=""))
+    decided = proposals.record(store, "project", card("commit", paths=["c"], message="docs: y"))
+    proposals.decide(store, "project", decided, "rejected", reason="no")
+    old = proposals.record(store, "project", card("commit", paths=["d"], message="docs: z"))
+    new = proposals.record(store, "project", card("commit", paths=["d", "e", "f"], message="docs: z"), supersedes=[old])
+    disp = proposals.record(store, "project", card("dispositions", report=ENGINE_REL, items=[]))
+    index = proposals.record(store, "project", card("audit-index", target=B, files=[]))
+    fx.write(root, ENGINE_REL, ENGINE_REPORT)                                         # open findings
+    fx.write(root, T08_REL, T08_REPORT)
+    audits_service.dispose(root, T08_REL, "H-01", "none", "Done.")
+    audits_service.dispose(root, T08_REL, "F-2", "none", "Done.")                     # all disposed
+    clean = "ai/workspace/audit/audit-00000001-report.md"
+    fx.write(root, clean, "# Audit report\n\n---\n## src/a.py :: load  [iteration 1]\n- No findings.\n")
+    broken = "ai/workspace/audit/audit-00000002-report.md"
+    (root / broken).write_bytes(ENGINE_REPORT.encode() + b"\xff\n")
+    fx.write(root, "ai/workspace/audit/closed/audit-00000003-report.md", ENGINE_REPORT)  # closed
+
+    async def go(client):
+        return (await get(client, "/api/dashboard/"))[1]["waiting"], (await get(client, "/api/proposals?state=pending"))[1]
+    waiting, listed = with_client(app, go)
+    kinds = [w["kind"] for w in waiting]
+    assert kinds == ["approval", "ready", "proposal"] + ["card"] * 5 + ["audit"] * 4 + ["uncommitted"]
+    assert waiting[0] == {"kind": "approval", "uuid": A, "stage": "change", "text": f"Approve change of {A} Alpha title"}
+    cards = [w for w in waiting if w["kind"] == "card"]
+    assert [(w["session"], w["proposal"], w["text"]) for w in cards] == [
+        ("project", index, f"Audit index pending: {B}"),
+        ("project", disp, "Audit dispositions pending: audit-1a2b3c4d-report.md"),
+        ("project", new, "Commit message pending: 3 file(s)"),
+        ("project", task, "Task register entry pending: " + "T" * 79 + "…"),
+        ("project", first, "Commit message pending: 2 file(s)")]
+    assert {w["report"]: w["text"] for w in waiting if w["kind"] == "audit"} == {
+        ENGINE_REL: "Audit 1a2b3c4d: 2 finding(s) without a disposition", T08_REL: f"Audit {A}: ready to close",
+        clean: "Audit 00000001: ready to close",
+        broken: "Audit 00000002: dispositions cannot be recorded; see the report"}
+    assert [p["id"] for p in listed["proposals"]] == [doc]  # the Documents list is unchanged
+
+
+def test_g6_reports_are_read_once_per_generation(server, root, monkeypatch):
+    fx.write(root, ENGINE_REL, ENGINE_REPORT)
+    app, _ = make_app(server, root)
+    calls, reports = [], audits_service.reports
+    monkeypatch.setattr(audits_service, "reports", lambda *a: calls.append(1) or reports(*a))
+    hub = app[server.HUB_KEY]
+
+    async def go(client):
+        for _ in range(3):
+            body = (await get(client, "/api/dashboard/"))[1]
+        assert len(calls) == 1 and [w["kind"] for w in body["waiting"]].count("audit") == 1  # without a sessions folder
+        hub.publish("state", {"areas": ["chat"]})
+        await get(client, "/api/dashboard/")
+        assert len(calls) == 1
+        hub.publish("state", {"areas": ["workspace"]})
+        await get(client, "/api/dashboard/")
+        assert len(calls) == 2
+    with_client(app, go)

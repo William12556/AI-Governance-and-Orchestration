@@ -5,13 +5,14 @@ The screens, chat.js and app.js run under Node with a stub DOM.
 FR-01  the project summary card and the button of the Planner card
 FR-02  the Dashboard's Activity
 FR-03  the load state on the Planner card and in the notices
+FR-04  the buttons of Waiting for you; the task picker of the Engine screen
 """
 
 from __future__ import annotations
 
 import pytest
 
-from test_webui_hardening_screens import chat, needs_node, page
+from test_webui_hardening_screens import ENGINE_GETS, chat, needs_node, page
 
 pytestmark = needs_node
 
@@ -131,3 +132,66 @@ out.after = card();
 """)
     assert out["before"] == [True, "Asking for the planner model…"]
     assert out["after"][:3] == ["Planner", "local/planner-model", "newer · loaded"]
+
+
+# --- G7 (FR-04): the buttons of Waiting for you ---
+
+WAITING = [
+    {"kind": "approval", "uuid": "aaaaaaa1", "stage": "change", "text": "a"}, {"kind": "ready", "uuid": "bbbbbbb2", "text": "b"},
+    {"kind": "review", "uuid": "aaaaaaa1", "review": "r-1", "text": "c"},
+    {"kind": "proposal", "uuid": None, "path": None, "proposal": "p-1", "text": "d"},
+    {"kind": "proposal", "uuid": "aaaaaaa1", "path": "x.md", "proposal": "p-2", "text": "e"},
+    {"kind": "card", "session": "item-aaaaaaa1", "proposal": "p-3", "text": "f"},
+    {"kind": "card", "session": "project", "proposal": "p-4", "text": "g"},
+    {"kind": "audit", "report": "ai/workspace/audit/audit-1-report.md", "text": "h"},
+    {"kind": "blocked", "text": "i"}, {"kind": "stopped", "text": "j"}, {"kind": "git", "text": "k"},
+    {"kind": "uncommitted", "text": "l"}, {"kind": "unpushed", "text": "m"}]
+
+
+def test_g7_the_button_of_each_entry_kind(tmp_path):
+    out = page(tmp_path, "dashboard", {**DASH_GETS, "/api/dashboard/": {**DASHBOARD, "waiting": WAITING}}, r"""
+api.openSession = async (...a) => { opened.push(['session', ...a]); };
+api.openPlannerSession = async (...a) => { opened.push(['planner', ...a]); };
+answer = path => (path === '/api/reviews' ? { review: { id: 'r-9' } } : {});
+out.calls = {};
+for (const tr of rows()) {
+  const [text, act] = tr.children;
+  const b = act.children.find(n => n.tagName === 'BUTTON');
+  opened.length = 0; posts.length = 0;
+  await click(b);
+  out.calls[text.textContent] = [b.textContent, b.dataset.tip, [...posts], [...opened]];
+}
+""")
+    go, waits = [], "dashboard.waiting"
+    assert out["calls"] == {
+        "a": ["Review and approve", "dashboard.review-and-approve", [["/api/reviews", {"uuid": "aaaaaaa1", "stage": "change"}]],
+              [["planner", "aaaaaaa1", {"review": "r-9"}]]],
+        "b": ["Start run", "dashboard.start-run", go, [["engine", {"uuid": "bbbbbbb2"}]]],  # no start request
+        "c": ["Open review", waits, go, [["planner", "aaaaaaa1", {"review": "r-1"}]]],
+        "d": ["Open proposal", waits, go, [["docs", {"proposal": "p-1"}]]],
+        "e": ["Open proposal", waits, go, [["docs", {"path": "x.md"}]]],
+        "f": ["Open proposal", waits, go, [["session", "item-aaaaaaa1", {"proposal": "p-3"}]]],
+        "g": ["Open proposal", waits, go, [["session", "project", {"proposal": "p-4"}]]],
+        "h": ["Open audit", waits, go, [["audits", {"report": "ai/workspace/audit/audit-1-report.md"}]]],
+        "i": ["Open engine", waits, go, [["engine"]]], "j": ["Open engine", waits, go, [["engine"]]],
+        "k": ["Open git", waits, go, [["git"]]], "l": ["Open git", waits, go, [["git"]]], "m": ["Open git", waits, go, [["git"]]]}
+
+
+ENGINE_READY = {"uuid": "bbbbbbb2", "title": "Beta", "task": "t", "run_type": "loop"}
+
+
+@pytest.mark.parametrize("uuid, picked, notice", [
+    ("bbbbbbb2", "bbbbbbb2", []), ("ccccccc3", "aaaaaaa1", ["Work item ccccccc3 is not ready to run"]), (None, "aaaaaaa1", [])])
+def test_g7_the_engine_selects_the_item_once_and_starts_nothing(tmp_path, uuid, picked, notice):
+    status = {**ENGINE_GETS["/api/engine/"], "ready": [{**ENGINE_READY, "uuid": "aaaaaaa1"}, ENGINE_READY]}
+    out = page(tmp_path, "engine", {**ENGINE_GETS, "/api/engine/": status}, r"""
+const task = () => all().find(n => n.id === 'engineTask');
+out.picked = task().value;
+out.notice = all().filter(n => n.className === 'alert notice small').map(n => n.textContent);
+task().value = 'aaaaaaa1'; task().listeners.change[0]({});
+GETS['/api/engine/'].stopping = true;
+await emit('state', { areas: ['engine'] });
+out.later = task().value; out.posts = posts.length;
+out.gone = all().filter(n => n.className === 'alert notice small').length;
+""", params={"uuid": uuid} if uuid else None)
+    assert out == {"picked": picked, "notice": notice, "later": "aaaaaaa1", "posts": 0, "gone": 0}

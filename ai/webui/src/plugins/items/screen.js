@@ -198,6 +198,12 @@ function cell(content, className) {
   return td;
 }
 
+/* change-3a3db5d6 (FR-04): the mark of this screen in the sidebar, the approvals of Waiting for you */
+export async function badge(api) {
+  const n = (await api.get('/api/dashboard/')).waiting.filter(w => w.kind === 'approval').length;
+  return n ? { text: String(n), alert: true, label: `${n} to approve` } : null;
+}
+
 export async function render(api) {
   const root = api.element;
   const params = api.params || {};

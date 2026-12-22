@@ -49,6 +49,12 @@ entries are otherwise unchanged. The register is read on each call.
 change-3a3db5d6 (FR-01): project_summary() is the text of 'Summarise the
 project': open work items, Waiting for you, engine and git, from the same
 cached results, without a model call.
+
+change-3a3db5d6 (FR-04): approval entries carry stage; after the document
+proposals, session_entries() adds one card entry per pending commit, task,
+dispositions and audit-index proposal ({kind: card, session, proposal,
+text}) and then one audit entry per open audit report ({kind: audit,
+report, text}); the reports are read once per generation of the hub.
 """
 
 from __future__ import annotations
@@ -62,6 +68,7 @@ import engine_control
 import paths
 from chat import proposals, reviews, sessions
 from services import Cache
+from services import audits as audits_service  # change-3a3db5d6 (FR-04)
 from services import git as git_service  # change-4ada53af (FR-08)
 from services import items as items_service
 from services import tasks as tasks_service  # change-af917615 (FR-03)
@@ -74,6 +81,7 @@ SUMMARY_HEAD = "Project summary (computed by the GUI from the project files; no 
 SUMMARY_ITEMS = 20         # lines per list
 SUMMARY_LINE_CHARS = 200
 
+_audit_cache = Cache()  # change-3a3db5d6 (FR-04)
 _cache = Cache()
 
 
@@ -115,14 +123,54 @@ def _days_since(iso: str, now: float) -> int:
     return int((now - datetime.datetime.fromisoformat(iso).timestamp()) // 86400)
 
 
-def session_entries(project_root: str | Path, manifest, work: dict[str, Any]) -> list[dict[str, Any]]:
+CARD_ITEM_CHARS = 80
+
+
+def card_text(proposal: dict[str, Any]) -> str:
+    """The Waiting for you text of a pending proposal that is decided on its chat card (change-3a3db5d6, FR-04)."""
+    kind = proposal.get("kind")
+    if kind == proposals.COMMIT_KIND:
+        return f"Commit message pending: {len(proposal.get('paths') or [])} file(s)"
+    if kind == proposals.TASK_KIND:
+        return f"Task register entry pending: {one_line(proposal.get('item') or '', CARD_ITEM_CHARS)}"
+    if kind == proposals.DISPOSITIONS_KIND:
+        return f"Audit dispositions pending: {one_line(Path(str(proposal.get('report') or '')).name)}"
+    return f"Audit index pending: {one_line(proposal.get('target') or '')}"
+
+
+def audit_entries(project_root: str | Path, hub=None) -> list[dict[str, Any]]:
+    """
+    One entry per open audit report (change-3a3db5d6, FR-04): its findings
+    without a disposition, that it can be closed, or that it is not valid
+    UTF-8 and takes no disposition. With a hub the reports are read once per
+    generation. Blocking.
+    """
+    def read() -> list[dict[str, Any]]:
+        out = []
+        for report in audits_service.reports(project_root):
+            if report["status"] != "open":
+                continue
+            left = len(report["open"])
+            if audits_service.NOT_UTF8 in report["warnings"]:
+                state = "dispositions cannot be recorded; see the report"
+            else:
+                state = f"{left} finding(s) without a disposition" if left else "ready to close"
+            name = one_line(report["id"].removeprefix("audit-"), CARD_ITEM_CHARS)
+            out.append({"kind": "audit", "report": report["path"], "text": f"Audit {name}: {state}"})
+        return out
+    return read() if hub is None else _audit_cache.get(project_root, hub, read)
+
+
+def session_entries(project_root: str | Path, manifest, work: dict[str, Any], hub=None) -> list[dict[str, Any]]:
     """
     The review and proposal entries of Waiting for you (change-6e97d1c0,
-    FR-08): open reviews oldest first, then pending proposals newest first.
-    None without a sessions folder.
+    FR-08): open reviews oldest first, then pending proposals newest first,
+    then the card proposals and the open audits (change-3a3db5d6, FR-04).
+    Without a sessions folder only the audits.
     """
+    audits = audit_entries(project_root, hub)
     if not (Path(project_root) / sessions.SESSIONS_REL).is_dir():
-        return []
+        return audits
     store = sessions.SessionStore(project_root)
     out: list[dict[str, Any]] = []
     for r in reviews.open_all(store):
@@ -135,7 +183,10 @@ def session_entries(project_root: str | Path, manifest, work: dict[str, Any]) ->
         # change-94f50b11 (FR-04): proposal id for the card focus
         out.append({"kind": "proposal", "uuid": p.get("uuid"), "path": p.get("path"), "proposal": p.get("id"),
                     "text": f"Proposal pending: {p.get('doc')} of {p.get('uuid') or 'new work item'}"})
-    return out
+    for card in proposals.pending_cards(store):  # change-3a3db5d6 (FR-04)
+        out.append({"kind": "card", "session": card["session"], "proposal": card["proposal"].get("id"),
+                    "text": card_text(card["proposal"])})
+    return out + audits
 
 
 def with_session_entries(result: dict[str, Any], entries: list[dict[str, Any]]) -> dict[str, Any]:
@@ -178,7 +229,7 @@ def _dashboard(project_root: str | Path, manifest, work: dict[str, Any],
         na = it["next_action"]
         if na["who"] == "You" and na["what"].startswith("approve "):
             stage = na["what"][len("approve "):]
-            waiting.append({"kind": "approval", "uuid": it["uuid"],
+            waiting.append({"kind": "approval", "uuid": it["uuid"], "stage": stage,  # change-3a3db5d6 (FR-04)
                             "text": f"Approve {stage} of {_label(it)}"})
     for it in open_items:
         na = it["next_action"]
@@ -221,7 +272,8 @@ def cached_dashboard(project_root: str | Path, hub, manifest_fn) -> dict[str, An
     manifest = manifest_fn()
     work = items_service.cached_items(project_root, hub, lambda: manifest)
     base = _cache.get(project_root, hub, lambda: _dashboard(project_root, manifest, work))
-    return without_paused(with_rc1_entries(with_session_entries(base, session_entries(project_root, manifest, work)),
+    entries = session_entries(project_root, manifest, work, hub)  # change-3a3db5d6 (FR-04): hub for the audits
+    return without_paused(with_rc1_entries(with_session_entries(base, entries),
                                            rc1_entries(project_root)),  # change-4ada53af (FR-08)
                           tasks_service.paused_map(project_root, manifest))  # change-af917615 (FR-03)
 

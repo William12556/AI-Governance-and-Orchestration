@@ -71,6 +71,8 @@ controls:
   dashboard.budget-card: "The context budget the engine reported for its last run (warn at 80 %)."
   dashboard.planner-card: "The planner model the chat uses and its provider."
   dashboard.summarise: "Posts a summary of the project to the Project session. The GUI computes it from the project files; no model is used."
+  dashboard.review-and-approve: "Opens a review card for this stage in the item's planner session. Only you can approve; Approve runs approve.py."
+  dashboard.start-run: "Opens the Engine screen with this work item selected. The run starts there, with Start run."
   dashboard.waiting: "A decision only you can make. Select it to open the place where you make it."
   dashboard.pipeline: "Work items by current stage. Select a count to open Work items filtered to that stage."
   dashboard.open-engine: "Opens the Engine screen."

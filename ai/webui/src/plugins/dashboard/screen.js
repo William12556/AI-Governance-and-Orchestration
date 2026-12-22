@@ -37,6 +37,10 @@
   change-3a3db5d6 (FR-03): the Planner card names the provider and the load
   state of its model, and the notices name bound models that are not loaded
   (GET /api/chat/bound). The screen is drawn before the providers answer.
+  change-3a3db5d6 (FR-04): 'Waiting for you' lists the pending proposals of
+  the chat cards and the open audits; 'Review and approve' opens the review of
+  an approval entry as the work item details do; 'Start run' opens the Engine
+  screen with the item selected. badge(api) counts the entries.
   Copyright (c) 2026 William Watson. MIT License.
 */
 
@@ -184,6 +188,30 @@ function entryAction(api, entry, err) {
       }
     });
   }
+  // change-3a3db5d6 (FR-04): as 'Review and approve' of the work item details; nothing is approved here
+  if (entry.kind === 'approval' && entry.stage) {
+    return link => runBusy(link, async () => {
+      err.textContent = '';
+      try {
+        const out = await api.post('/api/reviews', { uuid: entry.uuid, stage: entry.stage });
+        await api.openPlannerSession(entry.uuid, out && out.review && out.review.id ? { review: out.review.id } : undefined);
+      } catch (e) {
+        err.textContent = `Review and approve: ${e.message}`;
+      }
+    });
+  }
+  if (entry.kind === 'ready') return () => api.open('engine', { uuid: entry.uuid });  // selects the item; starts nothing
+  if (entry.kind === 'card') {
+    return link => runBusy(link, async () => {
+      err.textContent = '';
+      try {
+        await api.openSession(entry.session, { proposal: entry.proposal });
+      } catch (e) {
+        err.textContent = `Planner session: ${e.message}`;
+      }
+    });
+  }
+  if (entry.kind === 'audit') return () => api.open('audits', { report: entry.report });
   if (entry.kind === 'stopped') return () => api.open('engine');  // change-4ada53af (FR-08)
   if (entry.kind === 'git') return () => api.open('git');
   if (entry.kind === 'proposal') {
@@ -194,9 +222,12 @@ function entryAction(api, entry, err) {
 }
 
 /* change-9d647a8e (FR-06): the action button's label of an entry */
-const ACTION_LABEL = { review: 'Open review', proposal: 'Open proposal', approval: 'Open work item',
-  ready: 'Open work item', stopped: 'Open engine', blocked: 'Open engine', git: 'Open git',
+const ACTION_LABEL = { review: 'Open review', proposal: 'Open proposal', approval: 'Review and approve',
+  ready: 'Start run', card: 'Open proposal', audit: 'Open audit', stopped: 'Open engine', blocked: 'Open engine', git: 'Open git',
   uncommitted: 'Open git', unpushed: 'Open git' };
+
+/* change-3a3db5d6 (FR-04): the tips of the buttons that do more than open a screen */
+const ACTION_TIP = { approval: 'dashboard.review-and-approve', ready: 'dashboard.start-run' };
 
 function waitingList(api, waiting) {
   const card = el('div', 'card');
@@ -218,7 +249,7 @@ function waitingList(api, waiting) {
     if (action) {
       const link = el('button', 'b sm', ACTION_LABEL[entry.kind] || 'Open');
       link.type = 'button';
-      link.dataset.tip = 'dashboard.waiting';
+      link.dataset.tip = ACTION_TIP[entry.kind] || 'dashboard.waiting';
       link.addEventListener('click', () => action(link));
       act.append(err, link);
     }
@@ -264,6 +295,12 @@ function activityCard(activity) {
     card.append(line);
   }
   return card;
+}
+
+/* change-3a3db5d6 (FR-04): the mark of this screen in the sidebar */
+export async function badge(api) {
+  const n = (await api.get('/api/dashboard/')).waiting.length;
+  return n ? { text: String(n), alert: true, label: `${n} waiting for you` } : null;
 }
 
 export async function render(api) {

@@ -50,6 +50,7 @@ help: {}             # optional; not used yet
 5. A plugin's routes exist only under `/api/<id>/`; the server's security rules (`design-7d400678` §6.0) apply to them.
 6. `GET /plugins/<id>/<file>` serves only `.js` and `.css` files directly in the plugin folder.
 7. Front-end code uses no inline script, no inline style attribute and no external URL (Content-Security-Policy).
+8. A screen module may export `badge(api)` besides `render(api)`. It returns `null` or `{text, alert, label}` (or a promise of it): the mark shown in the screen's navigation button; `alert` colours it, and `label` becomes part of the button's accessible name. `api` has `get(path)` only. The shell asks all modules at the start, and 500 ms after a `state` or `activity` event or the end of a test run. One round runs at a time, and answers are shared within a round. A module that fails has no badge (change-3a3db5d6 FR-04).
 
 [Return to Table of Contents](#table-of-contents)
 

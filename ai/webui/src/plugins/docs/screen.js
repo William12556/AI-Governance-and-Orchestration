@@ -197,6 +197,12 @@ function toYaml(value) {
   return yamlValue(value, 0).replace(/^\n/, '') + '\n';
 }
 
+/* change-3a3db5d6 (FR-04): the mark of this screen in the sidebar */
+export async function badge(api) {
+  const n = (await api.get('/api/proposals?state=pending')).proposals.length;
+  return n ? { text: String(n), alert: true, label: `${n} pending proposal(s)` } : null;
+}
+
 export async function render(api) {
   const root = api.element;
   const params = api.params || {};

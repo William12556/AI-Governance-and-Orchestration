@@ -62,6 +62,12 @@ export function draftText(paths, stat) {
   return [DRAFT_TEXT, '', ...paths.map(p => `- ${p}`), '', 'git diff --stat:', stat || '(no tracked changes)'].join('\n');
 }
 
+/* change-3a3db5d6 (FR-04): the mark of this screen in the sidebar */
+export async function badge(api) {
+  const n = (await api.get('/api/dashboard/')).git.changed;
+  return n ? { text: String(n), alert: false, label: `${n} changed file(s)` } : null;
+}
+
 export async function render(api) {
   const root = api.element;
   const ui = {

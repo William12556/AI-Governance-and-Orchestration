@@ -29,6 +29,10 @@
   change-250201d5 (FR-03; audit-9d647a8e O-01): api.openSession(id, focus)
   also opens an existing session by its id ('item-<8 hex>', 'new-<8 hex>';
   'project' as before): chat.openItem recognises the session id and opens it.
+  change-3a3db5d6 (FR-04): a screen module may export badge(api), which gives
+  null or {text, alert, label}: the mark of its navigation button. All modules
+  are asked at the start, and BADGE_DELAY ms after a state or activity event or
+  the end of a test run; one round runs at a time and shares its answers.
   No external library, no inline script or style (Content-Security-Policy).
   Copyright (c) 2026 William Watson. MIT License.
 */
@@ -119,6 +123,7 @@ function renderNav() {
     const b = document.createElement('button');
     b.type = 'button';
     b.textContent = s.label;
+    markNav(b, s);  // change-3a3db5d6 (FR-04)
     b.dataset.id = s.id;
     b.dataset.tip = `screen.${s.id}`;  // change-9d647a8e (FR-02)
     b.classList.toggle('active', s.id === active);
@@ -127,6 +132,51 @@ function renderNav() {
   });
   $('nav').replaceChildren(...buttons);
   applyTips($('nav'), null);
+}
+
+/* ---------- badges of the navigation (change-3a3db5d6 FR-04) ---------- */
+const BADGE_DELAY = 500;
+const badges = new Map();  // screen id -> {text, alert, label}
+let badgeTimer = null, badgeRound = false, badgeAgain = false;
+
+/* The badge of screen s in its button; its label is part of the button's accessible name */
+function markNav(b, s) {
+  const badge = badges.get(s.id);
+  const old = b.querySelector('.badge');
+  if (old) old.remove();
+  if (!badge) { b.removeAttribute('aria-label'); return; }
+  const mark = document.createElement('span');
+  mark.className = badge.alert ? 'badge alertb' : 'badge';
+  mark.textContent = badge.text;
+  mark.setAttribute('aria-hidden', 'true');
+  b.append(mark);
+  b.setAttribute('aria-label', `${s.label}, ${badge.label}`);
+}
+
+async function askBadges() {
+  badgeTimer = null;
+  if (badgeRound) { badgeAgain = true; return; }
+  badgeRound = true;
+  const answers = new Map();  // path -> promise, shared within this round
+  const api = { get(path) {
+    if (!answers.has(path)) answers.set(path, get(path));
+    return answers.get(path);
+  } };
+  await Promise.all(screens.map(async s => {
+    let badge = null;
+    try {
+      const module = await import(s.screen);
+      badge = module.badge ? await module.badge(api) : null;
+    } catch { badge = null; }  // a module that fails has no badge
+    if (badge) badges.set(s.id, badge); else badges.delete(s.id);
+  }));
+  for (const b of $('nav').querySelectorAll('button')) markNav(b, screens.find(s => s.id === b.dataset.id));
+  badgeRound = false;
+  if (badgeAgain) { badgeAgain = false; queueBadges(); }
+}
+
+function queueBadges() {
+  if (badgeTimer === null) badgeTimer = setTimeout(askBadges, BADGE_DELAY);
 }
 
 /* ---------- help and tips (change-9d647a8e FR-02) ---------- */
@@ -355,6 +405,10 @@ async function start() {
     return;
   }
   select(screens[0].id);
+  askBadges();  // change-3a3db5d6 (FR-04)
+  onShell('state', queueBadges);
+  onShell('activity', queueBadges);
+  onShell('tests.output', data => { if (data && data.ended) queueBadges(); });
 }
 
 start();

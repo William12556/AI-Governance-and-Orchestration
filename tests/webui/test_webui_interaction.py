@@ -501,4 +501,4 @@ def test_t10_waiting_without_sessions(tmp_path):
     full = status_service.dashboard(root, MANIFEST, work)
     base = status_service._dashboard(root, MANIFEST, work)
     assert full["waiting"] == base["waiting"] and full["waiting"]
-    assert all(set(w) <= {"kind", "uuid", "text"} for w in full["waiting"])
+    assert all(set(w) <= {"kind", "uuid", "stage", "text"} for w in full["waiting"])
