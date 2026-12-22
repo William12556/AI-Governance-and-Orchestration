@@ -19,7 +19,8 @@ import pytest
 
 from test_webui_c2_remediation import BUSY_JS, DOM_JS
 from test_webui_hardening_services import PAGE_JS
-from webui_support import REPO
+import fixture_project as fx
+from webui_support import PORT, REPO, TOKEN, headers, with_client
 
 from manifest import load_manifest, locate_manifest
 from services import help as help_service
@@ -344,3 +345,166 @@ def test_p4_task_register(tmp_path):
                                     "initial": rules.initial, "reason_required": []}, "notice": None}
     got = chips(tmp_path, "tasks", {"/api/tasks/": data})
     assert {s: bool(got[s]) for s in (*rules.statuses, "odd")} == {**dict.fromkeys(rules.statuses, True), "odd": False}
+
+
+# --- P5 (FR-04): the test-plan card and the output from the start of a run ---
+
+PLAN = {"path": f"ai/workspace/test/test-{UUID}-x.md", "type": "unit", "status": "planned"}
+STEPS = [{"id": "plan", "label": "Test plan (T04)", "done": True, "detail": PLAN["path"]}]
+CARD_SCRIPT = r"""
+const sent = []; api.openSession = async (id, f) => { sent.push([id, f.send]); return { title: id }; };
+const card = all().find(n => /tests-plan/.test(n.className));
+out.card = card.textContent;
+const b = walk(card).find(n => n.tagName === 'BUTTON'); await click(b);
+out.opened = opened; out.sent = sent;
+"""
+
+
+@needs_node
+def test_p5_test_plan_card(tmp_path):
+    with_plan = {**TESTS_GETS, f"/api/tests/?uuid={UUID}": overview_data(UUID, steps=STEPS, plan=PLAN)}
+    out = page(tmp_path, "tests", with_plan, CARD_SCRIPT, {"uuid": UUID})
+    assert out["card"] == f"Test plan{PLAN['path']}unit · plannedOpen"
+    assert out["opened"] == [["docs", {"path": PLAN["path"]}]] and out["sent"] == []
+
+    steps = [{**STEPS[0], "done": False, "detail": None}]
+    without = {**TESTS_GETS, f"/api/tests/?uuid={UUID}": overview_data(UUID, steps=steps)}
+    out = page(tmp_path, "tests", without, CARD_SCRIPT, {"uuid": UUID})
+    assert out["card"] == "Test planNo test plan yet.Write test plan with planner"
+    assert out["opened"] == [] and out["sent"][0][0] == UUID
+
+
+def test_p5_overview_names_the_plan(server, tmp_path):
+    root = Path(fx.build(tmp_path / "proj", MANIFEST))
+    app = server.create_app(root, TOKEN, PORT)
+    folder = root / "ai" / "workspace" / "test"
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / f"test-{UUID}-x.md"
+    path.write_text(f'# T\n\n```yaml\ntest_info:\n  id: "test-{UUID}"\n  title: "T"\n  status: "planned"\n  type: "unit"\n```\n',
+                    encoding="utf-8")
+
+    async def go(client):
+        found = []
+        for uuid in (UUID, OTHER):
+            r = await client.get(f"/api/tests/?uuid={uuid}", headers=headers())
+            found.append((await r.json())["plan"])
+        return found
+
+    assert with_client(app, go) == [PLAN, None]
+
+
+OUTPUT_JS = "const log = () => all().find(n => n.className === 'tests-log').children.map(n => n.textContent);\n"
+
+
+@needs_node
+def test_p5_output_before_the_answer_is_kept(tmp_path):
+    started = run_record("t-5", status="running", output=[])
+    script = OUTPUT_JS + f"const RUN = {json.dumps(started)};\n" + r"""
+api.post = async () => {
+  await emit('tests.output', { run: 't-0', lines: ['other run'] });
+  await emit('tests.output', { run: 't-5', lines: ['a', 'b'] });
+  GETS['/api/tests/?uuid=bbbbbbb2'].active = { ...RUN, output: ['a', 'b'] };
+  return { run: RUN };
+};
+await press('Run tests');
+await emit('tests.output', { run: 't-5', lines: ['c'] });
+out.log = log();
+// a refused start: the kept events go to the run that is shown
+api.post = async () => { await emit('tests.output', { run: 't-5', lines: ['d'] }); throw new Error('refused'); };
+const b = button('Run tests'); await b.listeners.click[0]({}); await tick();
+out.refused = log();
+// the run ends: the record's text does not repeat the lines, a late event adds nothing
+delete GETS['/api/tests/?uuid=bbbbbbb2'].active; GETS['/api/tests/?uuid=bbbbbbb2'].active = null;
+GETS['/api/tests/runs/t-5'] = { ...RUN, status: 'pass', output: ['a', 'b', 'c', 'd', 'e'] };
+await emit('state', { areas: ['engine'] });
+await emit('tests.output', { run: 't-5', lines: ['e'], ended: true });
+out.ended = log();
+"""
+    out = page(tmp_path, "tests", TESTS_GETS, script, {"uuid": UUID})
+    assert out["log"] == ["a", "b", "c"]
+    assert out["refused"] == ["a", "b", "c", "d"]
+    assert out["ended"] == ["a", "b", "c", "d", "e"]
+
+
+@needs_node
+def test_p5_run_that_ends_before_the_answer(tmp_path):
+    script = OUTPUT_JS + f"const RUN = {json.dumps(run_record('t-5', status='running', output=[]))};\n" + r"""
+api.post = async () => {
+  await emit('tests.output', { run: 't-5', lines: ['a', 'b'], ended: true });
+  GETS['/api/tests/runs/t-5'] = { ...RUN, status: 'pass', output: ['a', 'b'] };
+  return { run: RUN };
+};
+await press('Run tests');
+out.log = log(); out.chips = chips().map(c => c[0]);
+"""
+    out = page(tmp_path, "tests", TESTS_GETS, script, {"uuid": UUID})
+    assert out["log"] == ["a", "b"] and out["chips"][0] == "pass"
+
+
+# --- P6 (FR-04): the line limits ---
+
+@needs_node
+def test_p6_tests_keeps_5000_lines(tmp_path):
+    script = OUTPUT_JS + f"const RUN = {json.dumps(run_record('t-5', status='running', output=[]))};\n" + r"""
+const lines = (a, b) => Array.from({ length: b - a }, (_, i) => `line ${a + i}`);
+const look = () => { const l = log(); return [l.length, l[0], l[1], l[l.length - 1]]; };
+api.post = async () => { GETS['/api/tests/?uuid=bbbbbbb2'].active = RUN; return { run: RUN }; };
+await press('Run tests');
+await emit('tests.output', { run: 't-5', lines: lines(0, 5000) }); out.full = look();
+await emit('tests.output', { run: 't-5', lines: lines(5000, 5400) }); out.over = look();
+await emit('tests.output', { run: 't-5', lines: lines(5400, 6000) }); out.last = look();
+await emit('state', { areas: ['engine'] }); out.redrawn = look();
+GETS['/api/tests/?uuid=bbbbbbb2'].active = null;  // the record keeps fewer lines than the view
+GETS['/api/tests/runs/t-5'] = { ...RUN, status: 'fail', output: lines(4000, 6000) };
+await emit('tests.output', { run: 't-5', lines: [], ended: true }); out.ended = look();
+const sent = []; api.openSession = async (id, f) => { sent.push(f.send); return { title: id }; };
+await press('Ask planner about the failures'); out.sent = sent[0].match(/Output \(.*\)/)[0];
+"""
+    out = page(tmp_path, "tests", TESTS_GETS, script, {"uuid": UUID})
+    assert out["full"] == [5000, "line 0", "line 1", "line 4999"]
+    assert out["over"] == [5001, "400 earlier lines not shown", "line 400", "line 5399"]
+    assert out["last"] == out["redrawn"] == out["ended"] == [5001, "1000 earlier lines not shown", "line 1000", "line 5999"]
+    assert out["sent"].endswith(" of 6000)")
+
+
+LOG = "ai/state/engine_20261222-100000.LOG"
+LOGS_GETS = {"/api/logs/": {"files": [{"path": LOG, "size": 1, "source": "engine"}], "errors": [], "targets": [], "items": []}}
+LOGS_SCRIPT = r"""
+const ticks = []; window.setInterval = f => { ticks.push(f); return 1; }; window.clearInterval = () => {};
+const lines = (a, b) => Array.from({ length: b - a }, (_, i) => `line ${a + i}\n`).join('');
+const view = () => all().find(n => n.className === 'logs-view');
+const nodes = () => view().children.filter(n => n.textContent);
+const look = () => { const l = nodes().map(n => n.textContent); return [l.length, l[0], l[1], l[l.length - 1]]; };
+const info = () => all().filter(n => n.className === 'small muted').map(n => n.textContent).find(t => /line/.test(t));
+const feed = async text => { GETS['/api/logs/read'] = { text, offset: 1, size: 1, truncated: false, reset: false }; await ticks.at(-1)(); await tick(); };
+const box = all().find(n => n.id === 'logFollow'); box.checked = true;
+GETS['/api/logs/read'].text = ''; box.listeners.change[0]({}); await tick();
+await feed('ne 1\nli'); out.partial = look();
+const kept = nodes()[0], first = nodes()[1];
+await feed('ne 2\n'); out.added = look(); out.same = nodes()[0] === kept && nodes()[1] !== first;
+await feed(lines(3, 9000)); out.sameBefore = nodes()[0] === kept; const later = nodes()[5000];
+await feed(lines(9000, 12000)); out.full = look(); out.sameLater = nodes().includes(later); out.info = info();
+const f = all().find(n => n.id === 'logFilter'); f.value = 'LINE 11'; f.listeners.input[0]({}); await tick();
+out.filtered = look(); out.filterInfo = info(); out.kept = nodes().every(n => /earlier|line 11/.test(n.textContent));
+await feed('line 11 again\nother\n'); out.filterAdded = look();
+await feed('x'); out.noMatchTail = look();
+GETS['/api/logs/read'] = { text: 'new file\n', offset: 1, size: 1, truncated: false, reset: true };
+f.value = ''; f.listeners.input[0]({}); await ticks.at(-1)(); await tick(); out.reset = look(); out.resetInfo = info();
+"""
+
+
+@needs_node
+def test_p6_logs_keeps_10000_lines_and_adds_to_the_list(tmp_path):
+    gets = {**LOGS_GETS, "/api/logs/read": {"text": "line 0\nli", "offset": 1, "size": 1, "truncated": False, "reset": False}}
+    out = page(tmp_path, "logs", gets, LOGS_SCRIPT)
+    assert out["partial"] == [3, "line 0", "line 1", "li"]
+    assert out["added"] == [3, "line 0", "line 1", "line 2"]
+    assert out["sameBefore"] and out["sameLater"], "the shown lines were built again"
+    assert out["full"] == [10001, "2000 earlier lines not shown", "line 2000", "line 11999"]
+    assert out["info"] == "10000 kept lines"
+    # 'line 11' in the kept lines: 11000 to 11999; line 11, 110 to 119 and 1100 to 1199 are not kept
+    assert out["filtered"] == [1001, "2000 earlier lines not shown", "line 11000", "line 11999"] and out["kept"]
+    assert out["filterInfo"] == "1000 of 10000 kept lines match"
+    assert out["filterAdded"] == [1002, "2002 earlier lines not shown", "line 11000", "line 11 again"]
+    assert out["noMatchTail"] == out["filterAdded"][:1] + ["2003 earlier lines not shown"] + out["filterAdded"][2:]
+    assert out["reset"][0] == 1 and out["reset"][1] == "new file" and out["resetInfo"] == "1 lines"

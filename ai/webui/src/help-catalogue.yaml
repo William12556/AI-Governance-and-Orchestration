@@ -161,6 +161,7 @@ controls:
   tests.testTarget: "The test target: a named sequence of prepare, run and collect commands."
   tests.testLevel: "Progressive validation level: targeted, integration or the full suite."
   tests.testTargets: "Test paths for a targeted run, one per line; empty runs the whole suite."
+  tests.plan-open: "Opens the test plan in the Documents screen."
   tests.testRun: "Runs the target's prepare, run and collect commands; refused while the engine runs."
   tests.testCancel: "Stops the running test run."
   tests.testNext: "Selects the next validation level."
@@ -184,7 +185,7 @@ controls:
   audits.close-audit: "Moves the report and its index to closed/; possible once every finding has a disposition."
   # logs
   logs.logSel: "The log file to show."
-  logs.logFilter: "Shows only lines containing this text."
+  logs.logFilter: "Shows only the kept lines (at most the last 10000) containing this text."
   logs.logFollow: "Keeps the newest lines in view as the file grows."
   logs.logSession: "The planner session that receives Ask planner."
   logs.logAsk: "Sends the filtered lines (at most 200) to the selected planner session."

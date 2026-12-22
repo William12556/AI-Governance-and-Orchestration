@@ -2,14 +2,16 @@
 Tests routes (design-7d400678 §5.2, §7.8; requirements FR-15; change-c33c9452 FR-03).
 
 GET  /api/tests/?uuid=      {targets, errors, builtin, items, steps, runs,
-                            active, prefill, python}: the test targets, each
+                            active, prefill, python, plan}: the test targets, each
                             with display {prepare, run, collect} (argument
                             lists with {python} substituted and the argument
                             '{targets}' standing for the targets list), the
                             open work items for the picker, the item's five
                             steps, its runs (newest first, without output),
                             the active run (with its output so far) and the
-                            targets prefilled per level of each target
+                            targets prefilled per level of each target;
+                            plan: {path, type, status} of the item's active
+                            T04 document, or null (change-a4efecdd FR-04)
 GET  /api/tests/runs/{id}   one run record with its output, or 404
 POST /api/tests/run         {uuid, target, level, targets} -> {run};
                             409 {error, field} when refused (a test run or
@@ -33,6 +35,7 @@ from typing import Any
 from aiohttp import web
 
 from manifest import ManifestError
+from services import documents as documents_service
 from services import items as items_service
 from services import tests as tests_service
 
@@ -53,6 +56,15 @@ def register(app: web.Application, ctx) -> None:
     def runner() -> tests_service.Runner:
         return tests_service.runner(ctx)
 
+    def plan_of(steps: list[dict[str, Any]]) -> dict[str, Any] | None:
+        """change-a4efecdd (FR-04): path, type and status of the T04 document the plan step names."""
+        path = next((s["detail"] for s in steps if s["id"] == "plan" and s["done"]), None)
+        view = documents_service.cached_view(root, ctx.hub, ctx.manifest, path) if path else None
+        if view is None:
+            return None
+        fields = {f["name"]: f["value"] for f in view["fields"]}
+        return {"path": path, "type": fields.get("type"), "status": fields.get("status")}
+
     def overview(uuid: str | None, active: dict | None) -> dict:
         manifest = ctx.manifest()
         found = tests_service.targets(root)
@@ -66,8 +78,9 @@ def register(app: web.Application, ctx) -> None:
         prefill = {target["name"]: {level: tests_service.prefill(root, manifest, uuid, level)
                                     for level in target["levels"]}
                    for target in found["targets"]}
+        steps = tests_service.steps(root, manifest, uuid, item_runs)
         return {"targets": found["targets"], "errors": found["errors"], "builtin": found["builtin"],
-                "items": open_items, "steps": tests_service.steps(root, manifest, uuid, item_runs),
+                "items": open_items, "steps": steps, "plan": plan_of(steps),
                 "runs": item_runs, "active": active, "prefill": prefill, "python": py,
                 "engine_running": tests_service.engine_running(root)}
 

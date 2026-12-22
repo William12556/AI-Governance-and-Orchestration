@@ -19,6 +19,10 @@
   that run, once per opening. A run that cannot be read is named in one line.
   A finished run chosen by a link or in the list stays shown while another
   run is active.
+  change-a4efecdd (FR-04): the test-plan card names the T04 document with its
+  type and status, or offers to write it. Output events are kept from the
+  moment Run tests is pressed and matched to the run id of the answer. The
+  view keeps the last KEEP_LINES lines; its first line counts the others.
   With no open work item the full-suite run is offered without an item.
   The prototype's "Simulated outcome" control is not built (design §7.13).
   Text is set with textContent only; no inline script or style (CSP).
@@ -59,6 +63,8 @@ function chip(text, className, tip) {
 const STATE_TIP = { running: 'tests.state-running', pass: 'tests.state-pass', fail: 'tests.state-fail', error: 'tests.state-error',
                     cancelled: 'tests.state-cancelled', interrupted: 'tests.state-interrupted' };
 
+const KEEP_LINES = 5000;  // change-a4efecdd (FR-04)
+
 const STATUS_CLASS = { pass: 's-done', running: 's-run', fail: 's-blocked', error: 's-blocked',
                        cancelled: 's-blocked', interrupted: 's-blocked' };
 
@@ -81,9 +87,9 @@ function summary(run) {
           ...Object.entries(run.commands || {}).map(([k, v]) => `${k}: ${v.join(' ')}`)].join('\n');
 }
 
-function withLines(text, run, lines) {
+function withLines(text, run, lines, dropped) {
   const last = lines.slice(-LAST_LINES);
-  const cut = lines.length > LAST_LINES ? ` (the last ${LAST_LINES} of ${lines.length})` : '';
+  const cut = lines.length > LAST_LINES ? ` (the last ${LAST_LINES} of ${dropped + lines.length})` : '';
   return `${text}\n\n${summary(run)}\n\nOutput${cut}:\n\`\`\`\n${last.join('\n')}\n\`\`\``;
 }
 
@@ -94,10 +100,14 @@ export async function render(api) {
     target: null, level: null, targets: null, edited: false,
     data: null, shown: null, lines: [], note: '',
     wanted: (api.params && api.params.run) || null, picked: null, gone: '',  // change-a4efecdd (FR-02)
+    // change-a4efecdd (FR-04): lines dropped from the start; the lines are those of an ended run's record;
+    // the output events that arrive before the answer of the start request (null: no request is open)
+    dropped: 0, final: false, early: null,
   };
 
   const head = el('div', 'row');
   const steps = el('div', 'tests-wf');
+  const planBox = el('div');
   const form = el('div', 'card');
   const outHead = el('h2', null, 'Run output');
   const output = el('div', 'tests-log');
@@ -106,7 +116,7 @@ export async function render(api) {
   const runsHead = el('h2', null, 'Test runs');
   const runsBox = el('div', 'card');
   const errors = el('div');
-  root.replaceChildren(el('h1', null, 'Tests'), head, errors, steps, form, outHead, output, actions, noteLine,
+  root.replaceChildren(el('h1', null, 'Tests'), head, errors, steps, planBox, form, outHead, output, actions, noteLine,
                        runsHead, runsBox);
 
   const target = () => (st.data ? st.data.targets.find(t => t.name === st.target) : null);
@@ -141,20 +151,31 @@ export async function render(api) {
       } else st.gone = `Run ${id} is no longer available`;
     }
     if (data.active && (!st.picked || st.picked === data.active.id)) {
-      if (!st.shown || st.shown.id !== data.active.id) st.lines = data.active.output.slice();
+      if (!st.shown || st.shown.id !== data.active.id) { take(data.active.output); st.final = false; }
       st.shown = data.active;
     } else if (st.shown && st.shown.status === 'running') {
       const done = await api.get(`/api/tests/runs/${encodeURIComponent(st.shown.id)}`).catch(() => null);
       if (!api.active()) return;
-      if (done) { st.shown = done; st.lines = done.output || st.lines; }
+      if (done) {
+        st.shown = done;
+        // the record holds fewer lines than this view may have (services/tests.py OUTPUT_KEEP)
+        if ((done.output || []).length >= st.lines.length) { take(done.output || []); st.final = done.status !== 'running'; }
+      }
     }
     draw();
   }
 
   function showRun(rec) {
     st.shown = rec;
-    st.lines = rec.output || [];
+    take(rec.output || []);
+    st.final = rec.status !== 'running';
     st.picked = rec.id;
+  }
+
+  /* change-a4efecdd (FR-04): the last KEEP_LINES of lines, and how many were left out */
+  function take(lines) {
+    st.dropped = Math.max(0, lines.length - KEEP_LINES);
+    st.lines = lines.slice(st.dropped);
   }
 
   function levelsOf(t) {
@@ -204,7 +225,7 @@ export async function render(api) {
       sel.append(o);
     }
     sel.disabled = !items.length;
-    sel.addEventListener('change', () => { st.uuid = sel.value; st.edited = false; st.shown = null; st.lines = []; st.picked = null; st.gone = ''; guarded(load); });
+    sel.addEventListener('change', () => { st.uuid = sel.value; st.edited = false; st.shown = null; take([]); st.picked = null; st.gone = ''; guarded(load); });
     const label = el('label', 'muted small', 'Work item');
     label.htmlFor = 'testSel';
     head.replaceChildren(label, sel);
@@ -225,10 +246,29 @@ export async function render(api) {
       parts.push(chipEl);
     });
     steps.replaceChildren(...parts);
-    const plan = list.find(s => s.id === 'plan');
-    if (plan && !plan.done) {
-      steps.append(button('Write test plan with planner', () => guarded(() => ask('item', PLAN_TEXT))));
+    drawPlan(list.some(s => s.id === 'plan'));
+  }
+
+  /* change-a4efecdd (FR-04): the T04 document of the item, or the way to write it */
+  function drawPlan(hasItem) {
+    if (!hasItem) { planBox.replaceChildren(); return; }
+    const plan = st.data.plan;
+    const card = el('div', 'card tests-plan');
+    card.append(el('div', 'lbl', 'Test plan'));
+    const row = el('div', 'row tests-actions');
+    if (plan) {
+      const path = el('div');
+      path.append(el('code', 'small', plan.path));
+      card.append(path, el('div', 'small muted', `${plan.type || 'no type'} · ${plan.status || 'no status'}`));
+      const open = button('Open', () => api.open('docs', { path: plan.path }));
+      open.dataset.tip = 'tests.plan-open';
+      row.append(open);
+    } else {
+      card.append(el('div', 'small muted', 'No test plan yet.'));
+      row.append(button('Write test plan with planner', () => guarded(() => ask('item', PLAN_TEXT))));
     }
+    card.append(row);
+    planBox.replaceChildren(card);
   }
 
   function commandView() {
@@ -315,19 +355,38 @@ export async function render(api) {
     const run = st.shown;
     outHead.replaceChildren(document.createTextNode('Run output '));
     if (run) outHead.append(chip(run.status, STATUS_CLASS[run.status], STATE_TIP[run.status]), el('span', 'small muted', ` ${run.id} · ${run.target} · ${run.level || ''}`));
-    output.replaceChildren(...(st.lines.length ? st.lines.map(lineNode) : [el('span', 'muted', run ? 'No output.' : 'No run selected.')]));
+    output.replaceChildren(...(st.dropped ? [el('div', 'muted', droppedText())] : []),
+      ...(st.lines.length ? st.lines.map(lineNode) : [el('span', 'muted', run ? 'No output.' : 'No run selected.')]));
     output.scrollTop = output.scrollHeight;
     const parts = [];
     if (run && run.status !== 'running') {
       if (run.status !== 'cancelled' && run.status !== 'interrupted' && run.uuid) {
-        parts.push(button('Propose result document (T05)', () => guarded(() => ask('item', withLines(RESULT_TEXT, run, st.lines))), true));
+        parts.push(button('Propose result document (T05)', () => guarded(() => ask('item', withLines(RESULT_TEXT, run, st.lines, st.dropped))), true));
       }
       if (run.status === 'fail' || run.status === 'error') {
-        parts.push(button('Create issue with planner', () => guarded(() => ask('new', withLines(ISSUE_TEXT, run, st.lines)))));
-        if (run.uuid) parts.push(button('Ask planner about the failures', () => guarded(() => ask('item', withLines(ASK_TEXT, run, st.lines)))));
+        parts.push(button('Create issue with planner', () => guarded(() => ask('new', withLines(ISSUE_TEXT, run, st.lines, st.dropped)))));
+        if (run.uuid) parts.push(button('Ask planner about the failures', () => guarded(() => ask('item', withLines(ASK_TEXT, run, st.lines, st.dropped)))));
       }
     }
     actions.replaceChildren(...parts);
+  }
+
+  const droppedText = () => `${st.dropped} earlier lines not shown`;
+
+  /* change-a4efecdd (FR-04): adds lines below the shown ones and drops the oldest above KEEP_LINES */
+  function appendLines(lines) {
+    if (!lines.length) return;
+    if (!st.lines.length) output.replaceChildren();
+    const noted = st.dropped > 0;
+    const before = st.dropped;
+    take([...st.lines, ...lines]);
+    st.dropped += before;
+    output.append(...lines.slice(-KEEP_LINES).map(lineNode));
+    if (st.dropped) {
+      if (noted) output.firstElementChild.textContent = droppedText();
+      else output.prepend(el('div', 'muted', droppedText()));
+      while (output.children.length > st.lines.length + 1) output.children[1].remove();
+    }
   }
 
   function lineNode(text) {
@@ -374,11 +433,19 @@ export async function render(api) {
   }
 
   async function startRun() {
-    const res = await api.post('/api/tests/run', { uuid: st.uuid || null, target: st.target, level: st.level, targets: targetList() });
-    st.shown = res.run;
-    st.lines = [];
-    st.picked = null;
-    st.gone = '';
+    st.early = [];  // change-a4efecdd (FR-04): a short run can end before the answer arrives
+    try {
+      const res = await api.post('/api/tests/run', { uuid: st.uuid || null, target: st.target, level: st.level, targets: targetList() });
+      st.shown = res.run;
+      take([]);
+      st.final = false;
+      st.picked = null;
+      st.gone = '';
+    } finally {
+      const early = st.early;
+      st.early = null;
+      early.forEach(onOutput);
+    }
     await load();
   }
 
@@ -388,19 +455,18 @@ export async function render(api) {
     await load();
   }
 
-  api.on('tests.output', data => {
+  function onOutput(data) {
     if (!data || !api.active()) return;
+    if (st.early) { st.early.push(data); return; }
     if (!st.shown || st.shown.id !== data.run) {
       if (!st.picked && st.data && st.data.active && st.data.active.id === data.run) st.shown = st.data.active;
       else { if (data.ended) guarded(load); return; }
     }
-    for (const line of data.lines || []) {
-      st.lines.push(line);
-      output.append(lineNode(line));
-    }
+    if (!st.final) appendLines(data.lines || []);
     output.scrollTop = output.scrollHeight;
     if (data.ended) guarded(load);
-  });
+  }
+  api.on('tests.output', onOutput);
 
   api.on('state', data => {
     if (!api.active()) return;

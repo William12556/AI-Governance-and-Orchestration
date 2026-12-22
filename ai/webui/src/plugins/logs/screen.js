@@ -12,6 +12,9 @@
   Project, or an open work item's session, opened in the chat region with
   api.openSession(id, {send}) (change-9d647a8e FR-08).
   A file larger than one read shows its last part only.
+  change-a4efecdd (FR-04): the view keeps the last KEEP_LINES lines; its
+  first line counts the others, and the filter works on the kept lines. A
+  redraw adds the new lines; only another file or filter builds a new list.
   Text is set with textContent only; no inline script or style (CSP).
   Copyright (c) 2026 William Watson. MIT License.
 */
@@ -21,6 +24,7 @@ import { runBusy } from '/static/busy.js';
 const MAX_LINES_SENT = 200;
 const ASK_TEXT = 'Explain these log lines.';
 const FOLLOW_MS = 1000;
+const KEEP_LINES = 10000;  // change-a4efecdd (FR-04)
 const READ_BYTES = 262144;  // the service's max_bytes
 
 function el(tag, className, text) {
@@ -46,7 +50,10 @@ function sizeText(n) {
 export async function render(api) {
   const root = api.element;
   const st = { data: null, sel: null, filter: '', follow: false, lines: [], partial: '', offset: 0,
-               cut: false, gone: false, collected: null, session: 'project', note: '', timer: 0 };
+               cut: false, gone: false, collected: null, session: 'project', note: '', timer: 0,
+               dropped: 0 };  // change-a4efecdd (FR-04): lines left out before the kept ones
+  // the list in the view: its filter, the number of the next line to add, the line nodes by number, the partial line
+  let drawn = null;
 
   const bar = el('div', 'row logs-bar');
   const errors = el('div');
@@ -83,12 +90,22 @@ export async function render(api) {
   function add(text) {
     const parts = (st.partial + text).split('\n');
     st.partial = parts.pop();
-    st.lines.push(...parts);
+    const lines = st.lines.concat(parts);
+    const over = Math.max(0, lines.length + (st.partial ? 1 : 0) - KEEP_LINES);
+    st.lines = lines.slice(over);
+    st.dropped += over;
+  }
+
+  /* change-a4efecdd (FR-04): no lines, and a new list at the next redraw */
+  function clear() {
+    st.lines = []; st.partial = ''; st.cut = false; st.dropped = 0;
+    drawn = null;
   }
 
   async function openFile(path) {
     stopFollow();
-    st.sel = path; st.lines = []; st.partial = ''; st.offset = 0; st.cut = false; st.gone = false;
+    clear();
+    st.sel = path; st.offset = 0; st.gone = false;
     if (!path) { drawView(); return; }
     let res = await api.get(readUrl(path, 0));
     if (res.truncated) {  // a large file: its last part only
@@ -122,7 +139,7 @@ export async function render(api) {
       return;
     }
     if (st.sel !== path || !api.active()) return;
-    if (res.reset) { st.lines = []; st.partial = ''; st.cut = false; }
+    if (res.reset) clear();
     if (res.text) add(res.text);
     st.offset = res.offset;
     if (res.text || res.reset) drawView();
@@ -207,14 +224,41 @@ export async function render(api) {
       + 'webui.log_patterns below ai/ or the readable paths. "Collect" runs the target\'s collect command.';
   }
 
+  const lineNode = l => el('div', /ERROR|CRITICAL/.test(l) ? 'err' : /WARN/.test(l) ? 'warn' : null, l);
+
+  /* change-a4efecdd (FR-04): brings the list to the kept lines; the nodes of lines already shown stay */
+  function drawLines() {
+    const q = st.filter.toLowerCase();
+    const matches = l => !q || l.toLowerCase().includes(q);
+    if (!drawn || drawn.filter !== q) {
+      drawn = { filter: q, next: 0, nodes: [], head: el('div', 'muted'), tail: el('div') };
+      view.replaceChildren(drawn.head, drawn.tail);
+    }
+    while (drawn.nodes.length && drawn.nodes[0].n < st.dropped) drawn.nodes.shift().node.remove();
+    const added = [];
+    for (let n = Math.max(drawn.next, st.dropped); n < st.dropped + st.lines.length; n += 1) {
+      const line = st.lines[n - st.dropped];
+      if (matches(line)) added.push({ n, node: lineNode(line) });
+    }
+    drawn.next = st.dropped + st.lines.length;
+    drawn.nodes.push(...added);
+    const partial = st.partial && matches(st.partial);
+    const tail = partial ? lineNode(st.partial)
+      : drawn.nodes.length ? el('span') : el('span', 'muted', st.sel ? 'No lines.' : 'No file selected.');
+    drawn.tail.remove();
+    drawn.tail = tail;
+    view.append(...added.map(a => a.node), tail);
+    drawn.head.textContent = st.dropped ? `${st.dropped} earlier lines not shown` : '';
+    return drawn.nodes.length + (partial ? 1 : 0);
+  }
+
   function drawView() {
-    const lines = filtered();
-    view.replaceChildren(...(lines.length ? lines.map(l => el('div', /ERROR|CRITICAL/.test(l) ? 'err' : /WARN/.test(l) ? 'warn' : null, l))
-      : [el('span', 'muted', st.sel ? 'No lines.' : 'No file selected.')]));
+    const shown = drawLines();
     if (st.follow) view.scrollTop = view.scrollHeight;
     const total = allLines().length;
+    const kept = st.dropped || st.cut ? 'kept lines' : 'lines';
     const parts = [];
-    if (st.sel) parts.push(st.filter ? `${lines.length} of ${total} lines match` : `${total} lines`);
+    if (st.sel) parts.push(st.filter ? `${shown} of ${total} ${kept} match` : `${total} ${kept}`);
     if (st.cut) parts.push('only the last part of the file is shown');
     if (st.gone) parts.push('the file is gone');
     info.textContent = parts.join(' · ');
