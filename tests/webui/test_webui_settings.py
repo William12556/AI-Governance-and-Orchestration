@@ -10,6 +10,7 @@ from __future__ import annotations
 import copy
 import json
 import re
+import shlex
 from pathlib import Path
 
 import pytest
@@ -22,7 +23,7 @@ import fixture_project as fx
 from chat import runner
 from manifest import load_manifest, locate_manifest
 from services import config_writer as cw
-from services import settings
+from services import release, settings
 
 MANIFEST = load_manifest(locate_manifest(str(REPO / "ai" / "governance")))
 TEMPLATE = (REPO / "ai" / "engine" / "config.template.yaml").read_text(encoding="utf-8")
@@ -478,7 +479,7 @@ def test_t11_run_that_starts_while_saving(served, monkeypatch):
     assert (root / "ai" / "config.yaml").read_text(encoding="utf-8") == CONFIG
 
 
-ROUTES = [("get", "/api/settings/"), ("post", "/api/settings/")]
+ROUTES = [("get", "/api/settings/"), ("post", "/api/settings/"), ("get", "/api/settings/release")]
 
 
 @pytest.mark.parametrize("method, path", ROUTES)
@@ -491,3 +492,87 @@ def test_t11_every_route_is_protected(served, method, path):
                 out.append((await client.post(path, headers=sent, json={})).status)
         return out
     assert set(with_client(served[0], go)) <= {401, 403}
+
+
+# --- T15 (FR-06): the release check ---
+
+def with_path(root: Path, value) -> Path:
+    return project_at(root, CONFIG + f"  framework_path: {json.dumps(value)}\n")
+
+
+INSTALLED = MANIFEST.version
+MAJOR_NOW, MINOR_NOW = INSTALLED.split(".")[:2]
+
+
+@pytest.mark.parametrize("version, state, major", [
+    (f"{MAJOR_NOW}.{int(MINOR_NOW) + 1}", "newer", False), (f"{INSTALLED}.1", "newer", False),
+    (INSTALLED, "current", False), (f"{INSTALLED}.0", "current", False), (f"v{INSTALLED}", "current", False),
+    (f"{MAJOR_NOW}.2", "older", False), (f"{int(MAJOR_NOW) + 1}.0", "newer", True),
+    (f"{int(MAJOR_NOW) - 1}.99", "older", True)])
+def test_t15_states(tmp_path, version, state, major):
+    clone = framework(tmp_path / "clone", version)
+    root = with_path(tmp_path / "proj", str(clone))
+    assert release.check(root, MANIFEST) == {
+        "installed": INSTALLED, "framework_path": str(clone), "latest": version, "state": state,
+        "command": f"{clone}/bin/propagate.sh {root}", "note": release.MAJOR if major else ""}
+    assert "--allow-major" in release.MAJOR
+
+
+def test_t15_without_a_path(tmp_path):
+    root = project_at(tmp_path / "my project")
+    for text in (CONFIG, CONFIG + '  framework_path: ""\n', CONFIG + "  framework_path:\n", "webui: 3\n", None):
+        project_at(root, text)
+        assert release.check(root, MANIFEST) == {
+            "installed": INSTALLED, "framework_path": "", "latest": None, "state": "unknown",
+            "command": f"<framework>/bin/propagate.sh '{root}'",
+            "note": "No framework path is set (Web GUI tab)."}
+        (root / "ai" / "config.yaml").unlink(missing_ok=True)
+
+
+def test_t15_spaces_and_shell_characters_are_quoted(tmp_path):
+    clone = framework(tmp_path / "a clone; rm -rf $HOME", "99.1")
+    root = with_path(tmp_path / "it's a project", str(clone))
+    command = release.check(root, MANIFEST)["command"]
+    assert shlex.split(command) == [f"{clone}/bin/propagate.sh", str(root)]
+    assert command.startswith(f"'{clone}/bin/propagate.sh' ")
+
+
+def test_t15_home_folder_is_expanded_before_quoting(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path / "home dir"))
+    framework(tmp_path / "home dir" / "clone", INSTALLED)
+    got = release.check(with_path(tmp_path / "proj", "~/clone"), MANIFEST)
+    assert got["framework_path"] == "~/clone" and got["state"] == "current"
+    assert shlex.split(got["command"])[0] == f"{tmp_path}/home dir/clone/bin/propagate.sh"
+
+
+@pytest.mark.parametrize("content, note", [
+    ("model: [\n", "invalid YAML"), ("model: x\n", "model.version is missing"), ("model: {}\n", "model.version is missing"),
+    ("- 1\n", "model.version is missing"), ("", "model.version is missing"), ("model: {version: [1]}\n", "model.version is missing"),
+    ("a: 2026-99-99\n", "cannot be read"), (b"\xff\xfe", "cannot be read"), ("model: {version: next}\n", "cannot be compared")])
+def test_t15_broken_manifest(tmp_path, content, note):
+    clone = framework(tmp_path / "clone")
+    path = clone / "ai" / "governance" / MANIFEST.name / "manifest.yaml"
+    path.write_bytes(content if isinstance(content, bytes) else content.encode())
+    got = release.check(with_path(tmp_path / "proj", str(clone)), MANIFEST)
+    assert got["state"] == "unknown" and note in got["note"]
+
+
+def test_t15_path_that_is_no_clone_and_broken_configuration(tmp_path):
+    got = release.check(with_path(tmp_path / "proj", str(tmp_path / "nowhere")), MANIFEST)
+    assert got["state"] == "unknown" and got["note"].startswith("framework path: no framework clone")
+    assert got["command"].startswith("<framework>/")
+    got = release.check(with_path(tmp_path / "proj", 3), MANIFEST)
+    assert got["note"] == "framework path: must be a text"
+    got = release.check(project_at(tmp_path / "proj", "webui: [\n"), MANIFEST)
+    assert got["state"] == "unknown" and "ai/config.yaml" in got["note"]
+
+
+def test_t15_release_route(served):
+    app, _, root, _ = served
+    got, = calls(app, "/api/settings/release")
+    assert got == (200, release.check(root, MANIFEST))
+
+
+def test_t15_no_subprocess_and_no_network():
+    text = Path(release.__file__).read_text(encoding="utf-8")
+    assert not re.search(r"^\s*(import|from) (subprocess|socket|urllib|http|aiohttp|httpx|requests)", text, re.M)

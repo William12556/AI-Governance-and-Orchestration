@@ -1,6 +1,6 @@
 """
 Settings routes (design-7d400678 §5.2, §7.11; requirements FR-13;
-change-3da86f31 FR-03, FR-05).
+change-3da86f31 FR-03, FR-05, FR-06).
 
 Under /api/settings/, behind the security middleware:
 
@@ -15,6 +15,8 @@ Under /api/settings/, behind the security middleware:
     POST /trace   {session} or {all: true}: render sessions of closed work
              items to ai/workspace/trace/ and remove them
              (ChatService.render_sessions): {rendered, refused}
+    GET  /release the release check (services/release.py): {installed,
+             framework_path, latest, state, command, note}
 
 No key value is part of an answer (NFR-02).
 
@@ -30,6 +32,7 @@ from aiohttp import web
 
 from chat import runner as chat_runner
 from manifest import ManifestError
+from services import release as release_service
 from services import settings as settings_service
 
 
@@ -72,7 +75,11 @@ def register(app: web.Application, ctx) -> None:
         body = await body_of(request)
         return await guarded(lambda: chat_runner.service_of(request).render_sessions(body))
 
+    async def get_release(request: web.Request) -> web.Response:
+        return await guarded(lambda: asyncio.to_thread(lambda: release_service.check(root, ctx.manifest())))
+
     app.router.add_get("/", get_view)
     app.router.add_post("/", post_save)
     app.router.add_get("/data", get_data)
     app.router.add_post("/trace", post_trace)
+    app.router.add_get("/release", get_release)
