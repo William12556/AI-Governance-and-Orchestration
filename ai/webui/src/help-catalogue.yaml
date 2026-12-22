@@ -10,8 +10,8 @@
 #   characters joined by '-'); <screen>.<input kind> (checkbox, select,
 #   search, text, textarea). Ids stage.<id>, status.<name> and doc.<kind>
 #   take their text from the governance model's manifest help.
-# Screens of later batches (Task register, Audits, Settings) add their own
-# entries.
+# change-6a18c2a1 (FR-01): entries of the Task register and Audits screens.
+# Only the Settings screen (batch B2) still has to add its own entries.
 
 screens:
   dashboard:
@@ -26,6 +26,10 @@ screens:
     title: Documents
     purpose: "Governance documents and the planner's proposals: review, accept, edit or reject."
     anchor: 60-documents
+  tasks:
+    title: Task register
+    purpose: "Planned work in ai/task.md: add rows, start work items, and defer, park or drop them."
+    anchor: 70-task-register
   engine:
     title: Engine
     purpose: "Start, stop and watch engine runs; gate results, the live log and the run history."
@@ -34,6 +38,10 @@ screens:
     title: Tests
     purpose: "Test plans, test runs on the configured targets and test results per work item."
     anchor: 90-tests
+  audits:
+    title: Audits
+    purpose: "Audit reports and their findings: record a disposition for each, close the audit, start an ad-hoc audit."
+    anchor: 100-audits
   logs:
     title: Logs
     purpose: "Engine logs and project log files; follow them and ask the planner about lines."
@@ -89,6 +97,20 @@ controls:
   docs.edit-directly: "Edits this group yourself; a saved change resets the stage's approval."
   docs.textarea: "YAML of the group; it is checked before it is written."
   docs.text: "Your reason or note for the planner."
+  # task register (change-6a18c2a1 FR-01)
+  tasks.newTask: "The text of a new row, or a rough idea for the planner to word."
+  tasks.add: "Appends your text to ai/task.md as a new row with the initial status."
+  tasks.ask-planner-to-word-it: "Sends your text to the planner, which proposes a worded row; it is added only when you accept it."
+  tasks.plan: "Sets the row's status to Planned."
+  tasks.start-work-item: "Opens a new planner session with this row's text; the first document you accept links the row to its work item."
+  tasks.defer: "Postpones the row with a reason; a linked work item cannot run until you resume it."
+  tasks.park: "Sets the row aside with a reason; a linked work item cannot run until you resume it."
+  tasks.resume: "Returns the row to the status it had before it was deferred or parked."
+  tasks.drop: "Removes the row from ai/task.md after a reason and a confirmation."
+  tasks.reason-to-defer: "Why the row is postponed; recorded in its Status cell."
+  tasks.reason-to-park: "Why the row is set aside; recorded in its Status cell."
+  tasks.reason-to-drop: "Why the row is dropped; required, but not stored, because the row is removed."
+  tasks.cancel: "Closes the reason field without a change."
   # engine
   engine.engineTask: "The work item to run: only items whose loop stage is ready are listed."
   engine.worker-model: "Worker model for this run only; the default comes from Settings."
@@ -119,6 +141,16 @@ controls:
   tests.propose-result-document-t: "Asks the planner to propose a T05 result document from the run output."
   tests.create-issue-with-planner: "Asks the planner to propose a T06 issue for the failures."
   tests.ask-planner-about-the-failures: "Sends the failures to the planner for an explanation."
+  # audits (change-6a18c2a1 FR-01)
+  audits.audTarget: "What to audit: the whole project or one open work item."
+  audits.audBy: "The model that runs the audit; the default is the reviewer role's model."
+  audits.start-ad-hoc-audit: "Asks the planner to propose the list of items to audit; the run starts when you accept it."
+  audits.create-issue-with-planner: "Opens a new planner session with this finding and records the disposition issue."
+  audits.add-to-task-register: "Asks the planner to word this finding as a task; accepting its entry records the disposition."
+  audits.no-action: "Records that this finding needs no action; a reason is required."
+  audits.text: "Why this finding needs no action; recorded in the audit report."
+  audits.ask-planner-about-this-audit: "Asks the planner to suggest dispositions for the open findings; you decide on them together."
+  audits.close-audit: "Moves the report and its index to closed/; possible once every finding has a disposition."
   # logs
   logs.logSel: "The log file to show."
   logs.logFilter: "Shows only lines containing this text."
