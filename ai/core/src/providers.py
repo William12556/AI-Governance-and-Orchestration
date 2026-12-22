@@ -49,6 +49,10 @@ returns '<url>' when the first '?' or '#' comes before the last '@', so an
 change-9dac8a16 (FR-04; audit-3da86f31 F-02, audit-a0ffeb1d O-01): _log_url
 also removes ';' parameters, and the GUI shows an address with the same rule
 (chat/binding.endpoint).
+
+change-ee853b77 (FR-02; audit-9dac8a16 F-02): the messages of await_ready show
+the address through _log_url, also where the text of an exception quotes it
+(_without_address); an address the SDK refuses is not quoted either.
 """
 
 from __future__ import annotations
@@ -217,6 +221,24 @@ def _log_url(url: str) -> str:
         return urllib.parse.urlunsplit((parts.scheme, netloc, parts.path.split(";", 1)[0], "", ""))
     except Exception:  # ValueError for an invalid port or bracket
         return "<url>"
+
+
+def _without_address(text: str, provider: Any) -> str:
+    """
+    change-ee853b77 (FR-02): text without the credentials of the provider's
+    base_url: redact() first, then _log_url's form in place of each occurrence
+    of base_url, with or without a trailing '/'. Its redacted form and the
+    form in which the SDK client holds it (percent-encoded, for example) count
+    as base_url too.
+    """
+    text = provider.redact(text)
+    base = provider.base_url or ""
+    shown = _log_url(base).rstrip("/")
+    forms = {base, provider.redact(base), str(getattr(provider.client, "base_url", "") or "")}
+    for form in sorted((f.rstrip("/") for f in forms), key=len, reverse=True):
+        if form:
+            text = text.replace(form, shown)
+    return text
 
 
 def query_omlx_context_window(model_name: str, base_url: str) -> int | None:
@@ -497,7 +519,7 @@ class OpenAICompatProvider:
                 models = await self.client.models.list()
                 ids = [m.id for m in models.data]
             except Exception as e:
-                err = self.redact(str(e))  # change-5e8aea4f (audit-711a57d5 F-05)
+                err = _without_address(str(e), self)  # change-5e8aea4f (F-05), change-ee853b77 (FR-02)
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     raise TimeoutError(
@@ -511,7 +533,8 @@ class OpenAICompatProvider:
             if self.kind == "omlx":
                 echo(f"endpoint ready; '{model}' not listed — proceeding")
                 return
-            raise ProviderError(f"model '{model}' is not available at {self.base_url}")
+            raise ProviderError(  # change-ee853b77 (FR-02)
+                f"model '{model}' is not available at {_log_url(self.base_url)}")
 
     def live_context_window(self, model: str) -> int | None:
         """
@@ -699,11 +722,12 @@ class AnthropicProvider:
                     page = await self.client.models.list()
                     ids = [getattr(m, "id", None) for m in getattr(page, "data", None) or []]
                 except Exception as e:
-                    err = self.redact(str(e))  # change-5e8aea4f (audit-711a57d5 F-05)
+                    err = _without_address(str(e), self)  # change-5e8aea4f (F-05), change-ee853b77 (FR-02)
                     remaining = deadline - time.monotonic()
                     if remaining <= 0:
-                        raise TimeoutError(f"endpoint {self.base_url} not reachable after {timeout}s: {err}") from e
-                    echo(f"waiting for {self.base_url} (attempt {attempt}, {remaining:.0f}s remaining): {err}")
+                        raise TimeoutError(f"endpoint {_log_url(self.base_url)} not reachable "
+                                           f"after {timeout}s: {err}") from e
+                    echo(f"waiting for {_log_url(self.base_url)} (attempt {attempt}, {remaining:.0f}s remaining): {err}")
                     await asyncio.sleep(interval)
                     continue
                 echo(f"model ready: {model}" if model in ids
@@ -716,7 +740,7 @@ class AnthropicProvider:
             except Exception as e:
                 if getattr(e, "status_code", None) == 404:
                     raise ProviderError(f"model '{model}' is not available on the Anthropic API") from e
-                err = self.redact(str(e))  # change-5e8aea4f (audit-711a57d5 F-05)
+                err = _without_address(str(e), self)  # change-5e8aea4f (F-05), change-ee853b77 (FR-02)
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     raise TimeoutError(f"Anthropic API not reachable after {timeout}s: {err}") from e
@@ -746,7 +770,10 @@ def _is_local(base_url: str | None) -> bool:
     """True for an endpoint on this machine, where a literal key is no secret."""
     if not base_url:
         return False
-    host = urllib.parse.urlparse(base_url).hostname or ""
+    try:
+        host = urllib.parse.urlparse(base_url).hostname or ""
+    except ValueError:  # change-ee853b77 (FR-02): its text can quote the address
+        return False
     return host in _LOCAL_HOSTS
 
 
@@ -858,7 +885,22 @@ def validate_timeout(value: Any, field: str) -> float:
 
 
 def make_provider(name: str, pcfg: dict) -> Any:
-    """Build one provider from its configuration block."""
+    """
+    Build one provider from its configuration block.
+
+    change-ee853b77 (FR-02): an address the SDK's HTTP client refuses gives a
+    ConfigError without the client's text, which can quote a part of it.
+    """
+    try:
+        return _make_provider(name, pcfg)
+    except Exception as e:
+        if type(e).__name__ != "InvalidURL":  # httpx, an SDK dependency that is not imported here
+            raise
+    raise ConfigError(f"providers.{name}.base_url: not a valid address")
+
+
+def _make_provider(name: str, pcfg: dict) -> Any:
+    """make_provider without the check of a refused address."""
     if not isinstance(pcfg, dict):
         raise ConfigError(f"providers.{name}: must be a mapping")
     kind = pcfg.get("kind")

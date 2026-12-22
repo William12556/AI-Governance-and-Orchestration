@@ -1,0 +1,174 @@
+"""
+Findings of audit-9dac8a16 against the RC1 gate, engine and core part
+(change-ee853b77 FR-01, FR-02, FR-05; prompt-ee853b77 H1, H7 and the core and
+engine-mcp part of H4 to H6). The web GUI part is in
+tests/webui/test_webui_rc1_gate.py.
+
+No network beyond a refused connection on this machine, no model; the keys
+are dummies.
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+from pathlib import Path
+
+import pytest
+import yaml
+
+import engine_control
+import providers as P
+
+KEY = "KEY0dummy"
+
+# --- H1 (FR-02; audit-9dac8a16 F-02): a provider that is not ready ---
+
+ADDRESSES = {  # base_url of R10 with a credential -> what a message shows of it
+    f"user:{KEY}@host:8000/v1": "host:8000/v1",
+    f"{KEY}@host/v1": "host/v1",
+    f"https:/u:{KEY}@h/v1": "h/v1",
+    f"https:///u:{KEY}@h/v1": "h/v1",
+    f"https://h/v1;token={KEY}": "https://h/v1",
+    f"https://h/v1;token={KEY}/x": "https://h/v1",
+    f"omlx.local/v1;token={KEY}": "omlx.local/v1",
+    f"omlx.local/v1;u=a@b;token={KEY}": "<url>",
+    f"https://h;token={KEY}/v1": "<url>",
+    f"https://h;t=a@{KEY}/v1": "<url>",
+    f"http://u:{KEY}@127.0.0.1:9/v1?k={KEY}#{KEY}": "http://127.0.0.1:9/v1",
+    f"http://u:{KEY}@h:port/v1": "<url>",
+    f"http://u:{KEY}@[::1/v1": "<url>",
+    f"http://u:{KEY}@/v1": "http:///v1",
+    f"http://u:{KEY}@h:8000/v1/": "http://h:8000/v1",
+}
+
+
+class _Client:
+    """An SDK client whose model list raises error, or lists another model."""
+
+    def __init__(self, error: Exception | None = None, base_url: str = ""):
+        self.models, self.error, self.base_url = self, error, base_url
+
+    async def list(self):
+        if self.error is not None:
+            raise self.error
+        return argparse.Namespace(data=[argparse.Namespace(id="another")])
+
+
+def openai_provider(url, error=None, secret="", sdk=""):
+    return P.OpenAICompatProvider(kind="openai_compatible", base_url=url, client=_Client(error, sdk), secret=secret)
+
+
+def anthropic_provider(url, error=None, secret="", sdk=""):
+    return P.AnthropicProvider(base_url=url, client=_Client(error, sdk), secret=secret)
+
+
+def not_ready(provider, timeout) -> tuple[str, list[str]]:
+    """The text of the exception and the echo lines."""
+    echoed: list[str] = []
+    with pytest.raises((P.ProviderError, TimeoutError)) as e:
+        asyncio.run(provider.await_ready("m", timeout=timeout, interval=0.01, echo=echoed.append))
+    return str(e.value), echoed
+
+
+@pytest.mark.parametrize("url", list(ADDRESSES))
+def test_h1_a_model_that_is_not_listed(url):
+    message, _ = not_ready(openai_provider(url), 1)
+    assert message == f"model 'm' is not available at {P._log_url(url)}"
+    assert ADDRESSES[url] in message and KEY not in message
+
+
+@pytest.mark.parametrize("make", [openai_provider, anthropic_provider])
+@pytest.mark.parametrize("url", list(ADDRESSES))
+def test_h1_an_exception_that_quotes_the_address(url, make):
+    bare = url.rstrip("/")
+    error = OSError(f"no answer from {url} ({bare}), {bare}/ and {bare}/models")
+    for timeout in (0, 0.03):
+        message, echoed = not_ready(make(url, error), timeout)
+        assert len(echoed) >= (1 if timeout else 0)
+        for text in (message, *echoed):
+            assert KEY not in text and "no answer from " in text
+            quoted = text.split("no answer from ")[1]
+            assert quoted.count(ADDRESSES[url]) == 4 and quoted.endswith(f"{ADDRESSES[url]}/models")
+    if make is anthropic_provider:  # the message's own address
+        assert message.startswith(f"endpoint {P._log_url(url)} not reachable after ")
+        assert echoed[0].startswith(f"waiting for {P._log_url(url)} (attempt 1, ")
+
+
+@pytest.mark.parametrize("make", [openai_provider, anthropic_provider])
+def test_h1_the_key_of_the_provider_in_its_address(make):
+    """redact() runs first and changes the address that the exception quotes."""
+    url = f"http://account:{KEY}@h:8000/v1"
+    message, _ = not_ready(make(url, OSError(f"refused by {url}/models with {KEY}"), secret=KEY), 0)
+    assert KEY not in message and "account" not in message
+    assert message.endswith(f"refused by http://h:8000/v1/models with {P.REDACTED}")
+
+
+@pytest.mark.parametrize("make", [openai_provider, anthropic_provider])
+def test_h1_the_form_of_the_sdk_client(make):
+    sdk = f"http://u:{KEY}%20b@h/v1/"
+    message, _ = not_ready(make(f"HTTP://u:{KEY} b@H/v1", OSError(f"no answer from {sdk}models"), sdk=sdk), 0)
+    assert KEY not in message and message.endswith("no answer from http://h/v1/models")
+
+
+@pytest.mark.parametrize("kind", ["openai_compatible", "omlx", "anthropic"])
+def test_h1_a_refused_connection(kind):
+    if kind == "anthropic":
+        pytest.importorskip("anthropic")
+    provider = P.make_provider("p", {"kind": kind, "base_url": f"http://u:{KEY}@127.0.0.1:9/v1?k={KEY}",
+                                     "api_key": "local"})
+    for timeout in (0, 0.03):
+        message, echoed = not_ready(provider, timeout)
+        assert not [t for t in (message, *echoed) if KEY in t]
+
+
+@pytest.mark.parametrize("kind", ["openai_compatible", "omlx", "anthropic"])
+@pytest.mark.parametrize("url", [f"http://u:{KEY}/x@127.0.0.1:9/v1", f"http://127.0.0.1:9;{KEY}/v1",
+                                 f"http://u:{KEY}@h\u2100/v1"])
+def test_h1_an_address_the_sdk_refuses(kind, url, monkeypatch):
+    """The SDK's own text quotes a part of the address ('Invalid port: ...')."""
+    if kind == "anthropic":
+        pytest.importorskip("anthropic")
+    monkeypatch.setenv("H1_KEY", "local")
+    for key in ({"api_key": "local"}, {"api_key_env": "H1_KEY"}):
+        try:
+            P.make_provider("p", {"kind": kind, "base_url": url, **key})
+        except P.ConfigError as e:
+            assert str(e).startswith("providers.p") and KEY not in str(e)
+            assert e.__cause__ is None and e.__context__ is None
+
+
+@pytest.fixture
+def engine(orch, project, monkeypatch, engine_logger_state):
+    """run(provider) -> (rc, engine log, BLOCKED.md, blocked detail): main_async with this provider in both roles."""
+    config = project / "config.yaml"
+    config.write_text(yaml.safe_dump({
+        "omlx": {"base_url": "http://127.0.0.1:9/v1", "api_key": "local", "default_model": "m"},
+        "readiness": {"timeout_seconds": 0.03, "poll_interval_seconds": 0.01},
+        "loop": {"state_dir": "ai/state", "max_iterations": 1}}))
+    state = project / "ai" / "state"
+
+    def go(provider):
+        bindings = {r: P.Binding(r, "local", provider, "m") for r in ("worker", "reviewer")}
+        monkeypatch.setattr(orch, "_resolve_bindings_capturing", lambda config, args: (bindings, []))
+        rc = asyncio.run(orch.main_async(argparse.Namespace(
+            config=str(config), mode="worker", task="a text task", model=None, worker_model=None,
+            reviewer_model=None, max_iterations=None, duration=None)))
+        return (rc, "".join(p.read_text() for p in state.glob("engine_*.LOG")), (state / "BLOCKED.md").read_text(),
+                engine_control.engine_state(state)["blocked_detail"])
+    return go
+
+
+@pytest.mark.parametrize("make, error", [
+    (openai_provider, None), (openai_provider, OSError("no answer from {url}/")),
+    (anthropic_provider, OSError("no answer from {url}"))], ids=["not-listed", "openai", "anthropic"])
+def test_h1_the_outputs_of_a_run(engine, capsys, make, error):
+    url = f"http://u:{KEY}@host.invalid:8000/v1"
+    if error is not None:
+        error = OSError(str(error).format(url=url))
+    rc, log_text, blocked, detail = engine(make(url, error))
+    console = capsys.readouterr()
+    texts = (log_text, blocked, detail, console.out, console.err)
+    assert rc == 1 and not [t for t in texts if KEY in t]
+    for text in (log_text, blocked, detail, "".join(console.out.split())):
+        assert "host.invalid:8000/v1" in text
