@@ -156,7 +156,7 @@ def test_loop_defaults_are_those_of_the_engine():
         "phase_duration_minutes": "no limit"
         if 'config["loop"].get("phase_duration_minutes")\n' in text and
         "phase_duration_seconds = _phase_duration_min * 60 if _phase_duration_min else None" in text else "",
-        "mcp_timeout_seconds": f'{float(re.search(r"if mcp_timeout is None:\n +mcp_timeout = ([0-9.]+)", text)[1]):g}',
+        "mcp_timeout_seconds": format(float(re.search(r"if mcp_timeout is None:\n +mcp_timeout = ([0-9.]+)", text)[1]), "g"),
         **{key: re.search(rf'config\["loop"\]\.get\("{key}", (\d+)\)', text)[1]
            for key in ("mcp_error_threshold", "max_tool_calls_per_iteration")}}
     assert found == settings.LOOP_DEFAULTS and set(found) == set(cw.LOOP_KEYS)
