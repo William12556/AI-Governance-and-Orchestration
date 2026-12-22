@@ -628,6 +628,26 @@ def pending_all(store: Any, project_root: str | Path, manifest: Any, *, uuid: st
     return out
 
 
+def pending_cards(store: Any) -> list[dict]:
+    """
+    The pending proposals that are decided on their chat card only, kinds
+    commit, task, dispositions and audit-index, of every session's visible
+    events, newest first: {session, proposal: the stored proposal}
+    (change-3a3db5d6, FR-04; they are not in pending_all, which feeds the
+    Documents screen). Reads only; blocking: run in a thread.
+    """
+    out: list[tuple[str, int, dict]] = []
+    for entry in store.entries():
+        events, _ = store.visible(entry["id"])
+        decided = decisions(events)
+        for n, e in enumerate(events):
+            p = e.get("proposal") if e.get("type") == "proposal" else None
+            if isinstance(p, dict) and p.get("kind") in (COMMIT_KIND, *NEW_KINDS) and p.get("id") not in decided:
+                out.append((str(e.get("time") or ""), n, {"session": entry["id"], "proposal": p}))
+    # stored times have whole seconds: within one session, a later event of the same second is newer
+    return [x[2] for x in sorted(out, key=lambda x: x[:2], reverse=True)]
+
+
 # --- commit proposals (change-4ada53af, FR-05) ---
 
 def validate_commit(project_root: str | Path, args: Any) -> tuple[dict | None, list[str]]:

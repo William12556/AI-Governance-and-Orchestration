@@ -50,6 +50,7 @@ help: {}             # optional; not used yet
 5. A plugin's routes exist only under `/api/<id>/`; the server's security rules (`design-7d400678` §6.0) apply to them.
 6. `GET /plugins/<id>/<file>` serves only `.js` and `.css` files directly in the plugin folder.
 7. Front-end code uses no inline script, no inline style attribute and no external URL (Content-Security-Policy).
+8. A screen module may export `badge(api)` besides `render(api)`. It returns `null` or `{text, alert, label}` (or a promise of it): the mark shown in the screen's navigation button; `alert` colours it, and `label` becomes part of the button's accessible name. `api` has `get(path)` only. The shell asks all modules at the start, and 500 ms after a `state` or `activity` event or the end of a test run. One round runs at a time, and answers are shared within a round. A module that fails has no badge (change-3a3db5d6 FR-04).
 
 [Return to Table of Contents](#table-of-contents)
 
@@ -59,9 +60,9 @@ help: {}             # optional; not used yet
 
 | Plugin | Label | Order | Routes | Purpose |
 |---|---|---|---|---|
-| `dashboard` | Dashboard | 10 | `GET /api/dashboard/` | Engine, context budget and git cards; Waiting for you; pipeline counts; notices (read-only) |
-| `items` | Work items | 20 | `GET /api/items/`, `GET /api/items/activity?uuid=`, `GET /api/items/stages`, `GET /api/items/{uuid}` | Work items table with search, stage filter and Show closed; details panel with stages, documents, anomalies, engine runs, audit reports and test runs; New work item, Planner session and Review and approve open planner sessions (its own routes only read) |
-| `docs` | Documents | 30 | `GET /api/docs/`, `GET /api/docs/view?path=` | Governance documents of the manifest's `documents:` kinds with search, kind filter and Show closed; structured view of one document; proposals with Accept, Edit and Reject, Ask planner to revise and Edit directly through the server's `/api/proposals/` and `POST /api/docs/{uuid}/{kind}` (change-b82c3087, change-b93e1a9b) |
+| `dashboard` | Dashboard | 10 | `GET /api/dashboard/`, `GET /api/dashboard/activity`, `GET /api/dashboard/compliance` | Engine, context budget and git cards; Waiting for you; pipeline counts; notices; the recent actions made in the GUI (read-only; change-3a3db5d6 FR-02); the governance linter's findings on open documents (read-only; change-3a3db5d6 FR-09) |
+| `items` | Work items | 20 | `GET /api/items/`, `GET /api/items/activity?uuid=`, `GET /api/items/related?uuid=`, `GET /api/items/stages`, `GET /api/items/{uuid}` | Work items table with search, stage filter and Show closed; details panel with stages, documents, anomalies, engine runs, audit reports and test runs; New work item, Planner session and Review and approve open planner sessions (its own routes only read) |
+| `docs` | Documents | 30 | `GET /api/docs/`, `GET /api/docs/view?path=`, `GET /api/docs/related?path=` | Governance documents of the manifest's `documents:` kinds with search, kind filter and Show closed; structured view of one document; proposals with Accept, Edit and Reject, Ask planner to revise and Edit directly through the server's `/api/proposals/` and `POST /api/docs/{uuid}/{kind}` (change-b82c3087, change-b93e1a9b) |
 | `tasks` | Task register | 40 | `GET /api/tasks/`, `POST /api/tasks/action`, `/add`, `/start`, `/ask` | Rows of `ai/task.md` with the governance model's `task_register` rules: status chips, actions allowed for the status (reason for defer, park and drop), facts set automatically for linked rows; Add row, Ask planner to word it, Start work item (new planner session linked to the row by its first accepted document) (change-af917615 FR-05) |
 | `engine` | Engine | 50 | `GET /api/engine/`, `GET /api/engine/runs`, `GET /api/engine/runs/{id}`, `POST /api/engine/start`, `/stop`, `/reset`; SSE `engine.log` | Engine status, start of a loop run for a ready work item with worker and reviewer overrides, Stop (STOP marker, forced after 60 s) and Reset; outcome with Review and accept, Return to stage or the stop record; gate table, live log with filters and run history (change-4ada53af FR-03) |
 | `tests` | Tests | 60 | `GET /api/tests/?uuid=`, `GET /api/tests/runs/{id}`, `POST /api/tests/run`, `POST /api/tests/cancel` | Test targets of `webui.test_targets` (built-in `local` target when none); the five testing steps of a work item; runs of a target's prepare, run and collect commands without a shell, streamed as `tests.output`; run records in `<state_dir>/tests/`; planner actions for T04, T05 and failures (change-c33c9452) |
@@ -88,6 +89,7 @@ All use the services in `ai/webui/src/services/` (change-1577d969, change-b82c30
 | 1.4 | 2026-12-19 | §4.0 core plugins engine and git (change-4ada53af FR-09) |
 | 1.5 | 2026-12-22 | §4.0 core plugins settings (change-3da86f31 FR-07), tasks and audits (change-af917615) and help (change-9d647a8e) |
 | 1.6 | 2026-12-22 | §4.0: rows and routes of all plugins checked against the code; items, docs and git corrected (change-a4efecdd FR-07) |
+| 1.7 | 2026-12-22 | badge(api); §4.0: routes for activity, compliance and related documents (change-3a3db5d6 FR-02, FR-04, FR-06, FR-09, after change-a4efecdd) |
 
 ---
 

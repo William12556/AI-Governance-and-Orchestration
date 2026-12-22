@@ -39,6 +39,11 @@
   (FR-07): the details list Engine runs, Audit reports and Test runs of the
   item (GET /api/items/activity?uuid=): a run opens the Engine screen, a
   report the Documents screen, a test run the Tests screen at the item.
+  change-3a3db5d6 (FR-06): the stage table offers the next step of a stage:
+  'Open' (session and document), 'Write with planner' (sends the request to
+  the item's session), 'Start run' and 'Open engine' (the Engine screen;
+  nothing starts here) or the pause of the task register. The Documents card
+  lists the related documents (GET /api/items/related?uuid=).
   Copyright (c) 2026 William Watson. MIT License.
 */
 
@@ -116,6 +121,74 @@ function reviewButton(api, item, stage) {
     }
   }));
   box.append(b, err);
+  return box;
+}
+
+/* change-3a3db5d6 (FR-06): a button of the stage table; its error stands next to it */
+function stageButton(label, tip, name, fn) {
+  const box = el('span', 'row');
+  const err = el('span', 'err small');
+  const b = el('button', 'b sm', label);
+  b.type = 'button';
+  b.dataset.tip = tip;
+  b.addEventListener('click', () => runBusy(b, async () => {
+    err.textContent = '';
+    try { await fn(); } catch (e) { err.textContent = `${name}: ${e.message}`; }
+  }));
+  box.append(b, err);
+  return box;
+}
+
+/* change-3a3db5d6 (FR-06): the actions of one stage. si: its entry of /api/items/stages, docs: its documents,
+   later: it comes after the item's current stage. Nothing is started, approved or written here. */
+function stageActions(api, item, stage, si, docs, later) {
+  const out = [];
+  const current = docs.find(d => !d.closed);
+  if (si.evidence && current) {
+    out.push(stageButton('Open', 'items.stage-open', 'Open', async () => {
+      await api.openPlannerSession(item.uuid);
+      api.open('docs', { path: current.path });
+    }));
+  }
+  if (si.evidence && !docs.length && !item.closed) {
+    const box = stageButton('Write with planner', 'items.write-with-planner', 'Write with planner', () =>
+      api.openPlannerSession(item.uuid, { send: `Draft the ${si.document || stage} document for this work item with propose_document.` }));
+    if (later) {
+      box.children[0].disabled = true;
+      box.children[0].title = `Write the ${item.current_stage} document first`;
+    }
+    out.push(box);
+  }
+  if (si.owner === 'loop' && stage === item.current_stage) {
+    const paused = /^Paused \((.*)\)$/.exec(item.next_action.what);
+    if (paused) out.push(el('span', 'muted small', `paused (${paused[1]}): resume in the task register`));
+    if (item.next_action.who === 'Engine' && item.next_action.what === 'run the loop') {
+      out.push(stageButton('Start run', 'items.start-run', 'Start run', () => api.open('engine', { uuid: item.uuid })));
+    }
+    if (item.engine && ['running', 'blocked', 'stopped'].includes(item.engine.status)) {
+      out.push(stageButton('Open engine', 'items.open-engine', 'Open engine', () => api.open('engine')));
+    }
+  }
+  return out;
+}
+
+/* change-3a3db5d6 (FR-06): the related documents below the item's own; rel: the answer, {error} or null */
+function relatedList(api, rel) {
+  const box = el('div', 'gap-top');
+  box.append(el('div', 'lbl', 'Related'));
+  if (!rel) box.append(el('div', 'muted small', 'Loading…'));
+  else if (rel.error) box.append(el('div', 'err small', rel.error));
+  else if (!rel.documents.length) box.append(el('div', 'muted small', 'None.'));
+  for (const path of (rel && rel.documents) || []) {
+    const line = el('div', 'row between');
+    line.append(el('code', 'small', path), stageButton('Open', 'items.related-open', 'Open', async () => {
+      // the Documents view when Documents lists the path, else its text
+      const listed = (await api.get('/api/docs/')).documents.some(d => d.path === path);
+      api.open('docs', listed ? { path } : { related: path });
+    }));
+    box.append(line);
+  }
+  if (rel && rel.more) box.append(el('div', 'muted small', `… and ${rel.more} more`));
   return box;
 }
 
@@ -198,6 +271,12 @@ function cell(content, className) {
   return td;
 }
 
+/* change-3a3db5d6 (FR-04): the mark of this screen in the sidebar, the approvals of Waiting for you */
+export async function badge(api) {
+  const n = (await api.get('/api/dashboard/')).waiting.filter(w => w.kind === 'approval').length;
+  return n ? { text: String(n), alert: true, label: `${n} to approve` } : null;
+}
+
 export async function render(api) {
   const root = api.element;
   const params = api.params || {};
@@ -268,6 +347,7 @@ export async function render(api) {
   let sessions = [];     // change-9d647a8e (FR-06): GET /api/chat/sessions entries
   let stageInfo = [];    // change-9d647a8e (FR-06): GET /api/items/stages, read once per render
   const activity = {};   // change-9d647a8e (FR-07): uuid -> item_activity result or {error}
+  const related = {};    // change-3a3db5d6 (FR-06): uuid -> the related documents or {error}
 
   const page = el('div', 'fill');
   page.append(head, tableCard, status, sortNote, details);
@@ -389,6 +469,8 @@ export async function render(api) {
       state.append(chip(c.state, CHIP_CLASS[c.state], STATE_TIP[c.state]));
       // change-6e97d1c0 (FR-07): a stage that needs the operator's approval
       if (!item.closed && (item.approvals || []).includes(c.stage)) state.append(reviewButton(api, item, c.stage));
+      const at = item.chips.findIndex(x => x.stage === item.current_stage);  // change-3a3db5d6 (FR-06)
+      state.append(...stageActions(api, item, c.stage, si, docs, at >= 0 && item.chips.indexOf(c) > at));
       const stageCell = el('span', '', c.stage);
       stageCell.dataset.tip = `stage.${c.stage}`;  // change-9d647a8e (FR-02)
       tr.append(cell(stageCell), cell(si.owner || '—', 'muted'), cell(paths), cell(statuses.length ? statuses.join(', ') : '—', 'small'),
@@ -412,6 +494,7 @@ export async function render(api) {
         el('span', 'muted small', [d.status, d.closed ? 'closed' : 'active'].filter(Boolean).join(' · ')));
       docsCard.append(line);
     }
+    docsCard.append(relatedList(api, related[item.uuid]));  // change-3a3db5d6 (FR-06)
     const anomaliesCard = el('div', 'card');
     anomaliesCard.append(el('div', 'lbl', 'Anomalies'));
     if (!item.anomalies.length) anomaliesCard.append(el('div', 'muted small', 'None.'));
@@ -420,6 +503,7 @@ export async function render(api) {
     grid.append(docsCard, anomaliesCard, ...activityCards(api, activity[item.uuid]));  // change-9d647a8e (FR-07)
     grid.classList.add('gap-top');
     if (!(item.uuid in activity)) loadActivity(item.uuid);
+    if (!(item.uuid in related)) loadRelated(item.uuid);
 
     details.replaceChildren(head, stagesCard, grid);
   }
@@ -450,6 +534,19 @@ export async function render(api) {
     } catch (e) {
       activity[uuid] = { error: `Activity could not be loaded: ${e.message}` };
     }
+    if (view.selected === uuid && (!api.active || api.active())) drawDetails();
+  }
+
+  /* change-3a3db5d6 (FR-06): the item's related documents, fetched as its activity is */
+  async function loadRelated(uuid) {
+    related[uuid] = null;
+    let got;
+    try {
+      got = { documents: [], ...await api.get(`/api/items/related?uuid=${encodeURIComponent(uuid)}`) };
+    } catch (e) {
+      got = { error: `Related documents could not be loaded: ${e.message}`, documents: [] };
+    }
+    related[uuid] = got;
     if (view.selected === uuid && (!api.active || api.active())) drawDetails();
   }
 
@@ -487,6 +584,7 @@ export async function render(api) {
     if (text === drawn) return;
     drawn = text;
     for (const key of Object.keys(activity)) delete activity[key];  // change-9d647a8e (FR-07): re-read on change
+    for (const key of Object.keys(related)) delete related[key];
     const { got, failed } = latest;
     if (failed === null) {
       data = got;

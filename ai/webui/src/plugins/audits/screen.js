@@ -196,17 +196,24 @@ export async function render(api) {
     reportsCard.replaceChildren(table);
   }
 
+  /* change-3a3db5d6 (FR-09): a disposition chip with its help text */
+  function tipped(tip, text) {
+    const node = el('span', 'chip s-done', text);
+    node.dataset.tip = tip;
+    return node;
+  }
+
   function dispositionCell(r, f) {
     const td = el('td', 'audits-disp');
     const d = f.disposition;
     if (d) {
       if (d.action === 'issue') {
         const ref = d.uuid || (d.ref && d.ref.startsWith('session:') ? null : d.ref);
-        td.append(el('span', 'chip s-done', ref ? `issue ${ref}` : 'issue (in planner session)'));
+        td.append(tipped('audit.disposition-issue', ref ? `issue ${ref}` : 'issue (in planner session)'));
       } else if (d.action === 'task') {
-        td.append(el('span', 'chip s-done', 'task register'));
+        td.append(tipped('audit.disposition-task', 'task register'));
       } else {
-        td.append(el('span', 'chip s-done', 'no action'));
+        td.append(tipped('audit.disposition-none', 'no action'));
         if (d.reason) td.append(el('span', 'muted small', ` ${d.reason}`));
       }
       return td;

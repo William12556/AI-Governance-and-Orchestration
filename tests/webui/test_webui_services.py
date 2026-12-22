@@ -286,7 +286,7 @@ def test_b572aa29_t2_reopened_item_waiting_and_notices(closed_item):
     it = _by_uuid(work)[E]
     assert it["closed"] is False and it["inactive"] is True
     d = status_service.dashboard(closed_item, MANIFEST, work)
-    assert {"kind": "approval", "uuid": E, "text": f"Approve change of {E} Epsilon"} in d["waiting"]
+    assert {"kind": "approval", "uuid": E, "stage": "change", "text": f"Approve change of {E} Epsilon"} in d["waiting"]
     assert any(n.startswith(f"{E} Epsilon: no activity for 10 days") for n in d["notices"])
     assert all(a in d["notices"] for a in it["anomalies"]) and it["anomalies"]
 

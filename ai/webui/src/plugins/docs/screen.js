@@ -63,6 +63,8 @@
   and closed state as chips (a status chip carries the tip status.<status>,
   FR-02) and the note under the list. The prototype's single State column
   is not followed: kind, title and path stay, as the list holds every kind.
+  change-3a3db5d6 (FR-06): api.params {related: path} shows a workspace
+  document that is not listed here as text, without actions.
   Copyright (c) 2026 William Watson. MIT License.
 */
 
@@ -197,10 +199,24 @@ function toYaml(value) {
   return yamlValue(value, 0).replace(/^\n/, '') + '\n';
 }
 
+/* change-3a3db5d6 (FR-04): the mark of this screen in the sidebar */
+export async function badge(api) {
+  const n = (await api.get('/api/proposals?state=pending')).proposals.length;
+  return n ? { text: String(n), alert: true, label: `${n} pending proposal(s)` } : null;
+}
+
+/* change-3a3db5d6 (FR-09): a chip with its help text */
+function tipped(tip, text, className) {
+  const node = el('span', `chip ${className || ''}`.trim(), text);
+  node.dataset.tip = tip;
+  return node;
+}
+
 export async function render(api) {
   const root = api.element;
   const params = api.params || {};
   // change-94f50b11 (FR-04): {proposal: p-id} selects the proposed row
+  let related = params.related ? { path: params.related, text: null, error: null } : null;  // change-3a3db5d6 (FR-06)
   const view = { search: '', kind: 'all', showClosed: false,
     selected: params.path || (params.proposal ? PROPOSAL + params.proposal : null) };
   let data = { documents: [], kinds: [] };
@@ -323,7 +339,7 @@ export async function render(api) {
       cell(p.uuid ? el('span', 'uuid', p.uuid) : el('span', 'muted small', 'new work item')),
       cell(p.doc),
       cell(proposedTitle(p) || p.summary || '—', proposedTitle(p) || p.summary ? '' : 'muted'),
-      cell(el('span', 'chip s-current', 'Proposed')),
+      cell(tipped('docs.mark-proposed', 'Proposed', 's-current')),
       cell('—', 'small muted'),  // change-9796bd57 (FR-06): no summary as a path
     ], 'prow'));
     for (const d of visible()) {
@@ -340,7 +356,7 @@ export async function render(api) {
         statusCell.append(document.createTextNode(' '), c);
       }
       if (!d.closed && revisionsOf(d.path).length) {
-        statusCell.append(document.createTextNode(' '), el('span', 'chip s-current', 'revision proposed'));
+        statusCell.append(document.createTextNode(' '), tipped('docs.mark-revision', 'revision proposed', 's-current'));
       }
       rows.push(row(d.path, [
         cell(el('span', 'uuid', d.uuid)),
@@ -393,7 +409,7 @@ export async function render(api) {
     for (const f of fields) {
       const tr = el('tr');
       tr.append(cell(el('code', 'small', f.name)), cell(valueNode(f.value)),
-        cell(f.generated ? el('span', 'chip', 'generated') : '', 'small'));
+        cell(f.generated ? tipped('docs.mark-generated', 'generated') : '', 'small'));
       fBody.append(tr);
     }
     t.append(fHead, fBody);
@@ -457,7 +473,7 @@ export async function render(api) {
   /* change-94f50b11 (FR-02): what a redraw shows, as JSON text */
   function drawKey() {
     return JSON.stringify({ data, error, proposals, proposalError, doc, docError, selected: view.selected,
-      screenNote, notes: [...notes] });
+      screenNote, notes: [...notes], related });
   }
 
   /* change-94f50b11 (FR-02): only changed data, and not while the operator interacts */
@@ -581,7 +597,7 @@ export async function render(api) {
   function drawProposed(p) {  // a proposed new document in the structured form
     const h2 = el('h2', '', `${p.doc}: `);
     h2.append(p.uuid ? el('span', 'uuid', p.uuid) : el('span', 'muted', 'new work item'),
-      document.createTextNode(' '), el('span', 'chip s-current', 'Proposed'));
+      document.createTextNode(' '), tipped('docs.mark-proposed', 'Proposed', 's-current'));
     const tools = proposalTools(p);  // change-9796bd57 (FR-02)
     const dhead = el('div', 'dhead');
     dhead.append(h2, ...tools.head);  // change-9796bd57 (FR-02): the decision stays in view
@@ -686,8 +702,24 @@ export async function render(api) {
     return box;
   }
 
+  /* change-3a3db5d6 (FR-06): a workspace document that is not listed here, as text */
+  function drawRelated() {
+    const h2 = el('h2', '', 'Related: ');
+    h2.append(el('span', 'muted small', related.path));
+    const dhead = el('div', 'dhead');
+    dhead.append(h2);
+    const parts = [dhead, el('div', 'alert info small', 'Related document, read only.')];
+    if (related.error) parts.push(el('div', 'note err', related.error));
+    else {
+      const textCard = el('div', 'card');
+      textCard.append(el('pre', 'doctext', related.text || ''));
+      parts.push(textCard);
+    }
+    details.replaceChildren(...parts);
+  }
+
   function drawDetails() {
-    if (!view.selected) { details.replaceChildren(); return; }
+    if (!view.selected) { if (related) drawRelated(); else details.replaceChildren(); return; }
     const p = selectedProposal();
     if (view.selected.startsWith(PROPOSAL)) {
       if (p) drawProposed(p);
@@ -738,9 +770,9 @@ export async function render(api) {
       });
       const summary = el('summary');
       summary.append(el('code', '', g.name));
-      if (g.generated) summary.append(document.createTextNode(' '), el('span', 'chip', 'generated'));
-      if (!g.known) summary.append(document.createTextNode(' '), el('span', 'chip s-blocked', 'not in template'));
-      if (mine.length) summary.append(document.createTextNode(' '), el('span', 'chip s-current', 'revision proposed'));
+      if (g.generated) summary.append(document.createTextNode(' '), tipped('docs.mark-generated', 'generated'));
+      if (!g.known) summary.append(document.createTextNode(' '), tipped('docs.mark-unknown', 'not in template', 's-blocked'));
+      if (mine.length) summary.append(document.createTextNode(' '), tipped('docs.mark-revision', 'revision proposed', 's-current'));
       section.append(summary, valueNode(g.value));
       for (const r of mine) section.append(revisionPair(r, g.value));
       if (editable && g.known && !g.generated) section.append(groupTools(g.name, g.value));
@@ -750,7 +782,7 @@ export async function render(api) {
       const section = el('details', 'card gap-top');  // a revision of a group the document lacks
       section.open = true;
       const summary = el('summary');
-      summary.append(el('code', '', r.group), document.createTextNode(' '), el('span', 'chip s-current', 'revision proposed'));
+      summary.append(el('code', '', r.group), document.createTextNode(' '), tipped('docs.mark-revision', 'revision proposed', 's-current'));
       section.append(summary, revisionPair(r, undefined));
       parts.push(section);
     }
@@ -776,6 +808,7 @@ export async function render(api) {
 
   async function select(key) {
     if (key !== view.selected) screenNote = null;
+    related = null;  // change-3a3db5d6 (FR-06)
     view.selected = key;
     drawRows();
     if (key.startsWith(PROPOSAL)) { doc = null; docError = null; drawDetails(); centre(); return; }
@@ -813,5 +846,12 @@ export async function render(api) {
   }
 
   api.on('state', refresh);
+  if (related) {  // change-3a3db5d6 (FR-06)
+    try {
+      related.text = (await api.get(`/api/docs/related?path=${encodeURIComponent(related.path)}`)).text;
+    } catch (err) {
+      related.error = `${related.path} could not be read: ${err.message}`;
+    }
+  }
   await refresh();
 }

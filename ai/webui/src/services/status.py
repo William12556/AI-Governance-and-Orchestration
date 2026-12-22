@@ -45,11 +45,27 @@ change-af917615 (FR-03): without_paused() leaves the ready entries of
 paused work items (services/tasks.py paused_map) out of Waiting for you; it
 wraps the existing list in dashboard() and cached_dashboard(), whose
 entries are otherwise unchanged. The register is read on each call.
+
+change-3a3db5d6 (FR-09; FR-08-04): a notice names each open work item whose
+current stage has a document with a status that neither completes the stage nor
+waits for the approval. (FR-09; FR-14-01): compliance() gives the findings of
+the governance linter on the open documents of the workspace.
+
+change-3a3db5d6 (FR-01): project_summary() is the text of 'Summarise the
+project': open work items, Waiting for you, engine and git, from the same
+cached results, without a model call.
+
+change-3a3db5d6 (FR-04): approval entries carry stage; after the document
+proposals, session_entries() adds one card entry per pending commit, task,
+dispositions and audit-index proposal ({kind: card, session, proposal,
+text}) and then one audit entry per open audit report ({kind: audit,
+report, text}); the reports are read once per generation of the hub.
 """
 
 from __future__ import annotations
 
 import datetime
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -58,14 +74,25 @@ import engine_control
 import paths
 from chat import proposals, reviews, sessions
 from services import Cache
+from services import audits as audits_service  # change-3a3db5d6 (FR-04)
 from services import git as git_service  # change-4ada53af (FR-08)
 from services import items as items_service
 from services import tasks as tasks_service  # change-af917615 (FR-03)
+from services import writer  # change-3a3db5d6 (FR-09)
+from services.activity import one_line  # change-3a3db5d6 (FR-01)
 
 BUDGET_NOTICE_PCT = 80
 GIT_C_LOCALE = {"LC_ALL": "C", "LANGUAGE": "C"}  # change-c797fb0f (FR-04)
+# change-3a3db5d6 (FR-01): the project summary
+SUMMARY_HEAD = "Project summary (computed by the GUI from the project files; no model call)"
+SUMMARY_ITEMS = 20         # lines per list
+SUMMARY_LINE_CHARS = 200
+COMPLIANCE_MAX = 10  # change-3a3db5d6 (FR-09): findings shown
 
+_audit_cache = Cache()  # change-3a3db5d6 (FR-04)
 _cache = Cache()
+_compliance_lock = threading.Lock()
+_compliance: dict[str, tuple[tuple, dict[str, Any]]] = {}  # project -> (stamp, result)
 
 
 def git_info(project_root: str | Path) -> dict[str, Any]:
@@ -106,14 +133,54 @@ def _days_since(iso: str, now: float) -> int:
     return int((now - datetime.datetime.fromisoformat(iso).timestamp()) // 86400)
 
 
-def session_entries(project_root: str | Path, manifest, work: dict[str, Any]) -> list[dict[str, Any]]:
+CARD_ITEM_CHARS = 80
+
+
+def card_text(proposal: dict[str, Any]) -> str:
+    """The Waiting for you text of a pending proposal that is decided on its chat card (change-3a3db5d6, FR-04)."""
+    kind = proposal.get("kind")
+    if kind == proposals.COMMIT_KIND:
+        return f"Commit message pending: {len(proposal.get('paths') or [])} file(s)"
+    if kind == proposals.TASK_KIND:
+        return f"Task register entry pending: {one_line(proposal.get('item') or '', CARD_ITEM_CHARS)}"
+    if kind == proposals.DISPOSITIONS_KIND:
+        return f"Audit dispositions pending: {one_line(Path(str(proposal.get('report') or '')).name)}"
+    return f"Audit index pending: {one_line(proposal.get('target') or '')}"
+
+
+def audit_entries(project_root: str | Path, hub=None) -> list[dict[str, Any]]:
+    """
+    One entry per open audit report (change-3a3db5d6, FR-04): its findings
+    without a disposition, that it can be closed, or that it is not valid
+    UTF-8 and takes no disposition. With a hub the reports are read once per
+    generation. Blocking.
+    """
+    def read() -> list[dict[str, Any]]:
+        out = []
+        for report in audits_service.reports(project_root):
+            if report["status"] != "open":
+                continue
+            left = len(report["open"])
+            if audits_service.NOT_UTF8 in report["warnings"]:
+                state = "dispositions cannot be recorded; see the report"
+            else:
+                state = f"{left} finding(s) without a disposition" if left else "ready to close"
+            name = one_line(report["id"].removeprefix("audit-"), CARD_ITEM_CHARS)
+            out.append({"kind": "audit", "report": report["path"], "text": f"Audit {name}: {state}"})
+        return out
+    return read() if hub is None else _audit_cache.get(project_root, hub, read)
+
+
+def session_entries(project_root: str | Path, manifest, work: dict[str, Any], hub=None) -> list[dict[str, Any]]:
     """
     The review and proposal entries of Waiting for you (change-6e97d1c0,
-    FR-08): open reviews oldest first, then pending proposals newest first.
-    None without a sessions folder.
+    FR-08): open reviews oldest first, then pending proposals newest first,
+    then the card proposals and the open audits (change-3a3db5d6, FR-04).
+    Without a sessions folder only the audits.
     """
+    audits = audit_entries(project_root, hub)
     if not (Path(project_root) / sessions.SESSIONS_REL).is_dir():
-        return []
+        return audits
     store = sessions.SessionStore(project_root)
     out: list[dict[str, Any]] = []
     for r in reviews.open_all(store):
@@ -126,7 +193,10 @@ def session_entries(project_root: str | Path, manifest, work: dict[str, Any]) ->
         # change-94f50b11 (FR-04): proposal id for the card focus
         out.append({"kind": "proposal", "uuid": p.get("uuid"), "path": p.get("path"), "proposal": p.get("id"),
                     "text": f"Proposal pending: {p.get('doc')} of {p.get('uuid') or 'new work item'}"})
-    return out
+    for card in proposals.pending_cards(store):  # change-3a3db5d6 (FR-04)
+        out.append({"kind": "card", "session": card["session"], "proposal": card["proposal"].get("id"),
+                    "text": card_text(card["proposal"])})
+    return out + audits
 
 
 def with_session_entries(result: dict[str, Any], entries: list[dict[str, Any]]) -> dict[str, Any]:
@@ -169,7 +239,7 @@ def _dashboard(project_root: str | Path, manifest, work: dict[str, Any],
         na = it["next_action"]
         if na["who"] == "You" and na["what"].startswith("approve "):
             stage = na["what"][len("approve "):]
-            waiting.append({"kind": "approval", "uuid": it["uuid"],
+            waiting.append({"kind": "approval", "uuid": it["uuid"], "stage": stage,  # change-3a3db5d6 (FR-04)
                             "text": f"Approve {stage} of {_label(it)}"})
     for it in open_items:
         na = it["next_action"]
@@ -196,12 +266,66 @@ def _dashboard(project_root: str | Path, manifest, work: dict[str, Any],
     for it in open_items:
         if it["inactive"] and it["last_activity"]:
             notices.append(f"{_label(it)}: no activity for {_days_since(it['last_activity'], now)} days")
+    notices.extend(incomplete_statuses(manifest, open_items))  # change-3a3db5d6 (FR-09)
     for it in open_items:
         notices.extend(it["anomalies"])
     notices.extend(work["warnings"])
 
     return {"engine": engine, "budget": budget, "git": git, "waiting": waiting,
             "pipeline": pipeline, "notices": notices}
+
+
+def incomplete_statuses(manifest, open_items: list[dict[str, Any]]) -> list[str]:
+    """
+    One line per open work item whose current stage has an open document with
+    a status that does not complete the stage (change-3a3db5d6, FR-09;
+    requirement FR-08-04). None while the stage waits for your approval, which
+    Waiting for you lists.
+    """
+    out = []
+    for it in open_items:
+        stage = it["current_stage"]
+        evidence = manifest.stage(stage).evidence if stage else None
+        if not evidence or not evidence.get("status_field") or stage in it["approvals"]:
+            continue
+        found = [d["status"] for d in it["documents"] if d["stage"] == stage and not d["closed"]]
+        if found and not any(s in evidence["complete_statuses"] for s in found):
+            out.append(f"{_label(it)}: {stage} document status incomplete ({found[0]})")
+    return out
+
+
+def compliance(project_root: str | Path) -> dict[str, Any]:
+    """
+    {findings, more, error}: the lines of ai/engine/src/linter.py on the open
+    documents of ai/workspace/, errors first, at most COMPLIANCE_MAX, and how
+    many more there are (change-3a3db5d6, FR-09; requirement FR-14-01). error
+    is set when the linter cannot run. It runs again only after a file of the
+    workspace changed. Read-only, no model call. Blocking.
+    """
+    root = Path(project_root)
+    workspace = root / writer.WORKSPACE_REL
+    if not workspace.is_dir():
+        return {"findings": [], "more": 0, "error": None}
+    with _compliance_lock:  # one linter process at a time
+        stamp = []
+        for path in sorted(workspace.rglob("*")):
+            try:
+                found = path.lstat()
+            except OSError:  # removed meanwhile
+                continue
+            stamp.append((str(path), found.st_mtime_ns, found.st_size))
+        key = str(root.absolute())
+        last = _compliance.get(key)
+        if last is not None and last[0] == tuple(stamp):
+            return last[1]
+        try:
+            lines = [" ".join(ln.split()) for ln in writer.run_linter(root) if "/closed/" not in ln]
+            lines.sort(key=lambda ln: not ln.startswith("ERROR"))
+            result = {"findings": lines[:COMPLIANCE_MAX], "more": max(0, len(lines) - COMPLIANCE_MAX), "error": None}
+        except writer.WriteError as e:
+            result = {"findings": [], "more": 0, "error": e.message}
+        _compliance[key] = (tuple(stamp), result)
+        return result
 
 
 def cached_dashboard(project_root: str | Path, hub, manifest_fn) -> dict[str, Any]:
@@ -212,7 +336,8 @@ def cached_dashboard(project_root: str | Path, hub, manifest_fn) -> dict[str, An
     manifest = manifest_fn()
     work = items_service.cached_items(project_root, hub, lambda: manifest)
     base = _cache.get(project_root, hub, lambda: _dashboard(project_root, manifest, work))
-    return without_paused(with_rc1_entries(with_session_entries(base, session_entries(project_root, manifest, work)),
+    entries = session_entries(project_root, manifest, work, hub)  # change-3a3db5d6 (FR-04): hub for the audits
+    return without_paused(with_rc1_entries(with_session_entries(base, entries),
                                            rc1_entries(project_root)),  # change-4ada53af (FR-08)
                           tasks_service.paused_map(project_root, manifest))  # change-af917615 (FR-03)
 
@@ -300,3 +425,57 @@ def without_paused(result: dict[str, Any], paused: dict[str, str]) -> dict[str, 
     if len(waiting) == len(result["waiting"]):
         return result
     return {**result, "waiting": waiting}
+
+
+# --- change-3a3db5d6 (FR-01): the project summary ---
+
+def _summary_list(lines: list[str]) -> list[str]:
+    """At most SUMMARY_ITEMS lines, then '… and <n> more'."""
+    more = len(lines) - SUMMARY_ITEMS
+    return lines[:SUMMARY_ITEMS] + ([f"… and {more} more"] if more > 0 else [])
+
+
+def _in_screen_order(open_items: list[dict[str, Any]], manifest) -> list[dict[str, Any]]:
+    """The order of the Work items screen: current stage (manifest order), last activity, uuid."""
+    rank = {st.id: i for i, st in enumerate(manifest.stages)}
+
+    def key(it: dict[str, Any]) -> tuple:
+        last = it.get("last_activity")
+        return (rank.get(it["current_stage"], len(rank)),
+                -(datetime.datetime.fromisoformat(last).timestamp() if last else 0), it["uuid"])
+    return sorted(open_items, key=key)
+
+
+def project_summary(project_root: str | Path, hub, manifest_fn) -> str:
+    """
+    The summary of the project (change-3a3db5d6, FR-01): the open work items
+    with their stage and next action, Waiting for you, the engine and git.
+    hub None: computed without the caches. Read-only, no model call. Blocking.
+    """
+    manifest = manifest_fn()
+    if hub is None:
+        work = items_service.items(project_root, manifest)
+        dash = dashboard(project_root, manifest, work)
+    else:
+        work = items_service.cached_items(project_root, hub, lambda: manifest)
+        dash = cached_dashboard(project_root, hub, lambda: manifest)
+    open_items = _in_screen_order([it for it in work["items"] if not it["closed"]], manifest)
+    counts = ", ".join(f"{p['stage']} {p['count']}" for p in dash["pipeline"])
+    lines = [SUMMARY_HEAD, "", f"Open work items: {len(open_items)} ({counts})"]
+    rows = []
+    for it in open_items:
+        na = it["next_action"]
+        what = f"{na['who']}: {na['what']}" if na["who"] else na["what"]
+        rows.append(f"{_label(it)}: {it['current_stage'] or 'complete'}, next: {what}")
+    lines += _summary_list(rows)
+    lines += ["", f"Waiting for you: {len(dash['waiting'])}"]
+    lines += _summary_list([w["text"] for w in dash["waiting"]])
+    engine, git = dash["engine"], dash["git"]
+    lines += ["", f"Engine: {engine['status']}" + (f" ({engine['task_ref']})" if engine.get("task_ref") else "")]
+    if git["repository"]:
+        ahead = "no upstream" if git["unpushed"] is None else f"{git['unpushed']} commits not pushed"
+        name = git_service.branch(project_root) or "detached HEAD"
+        lines.append(f"Git: branch {name}, {git['changed']} changed, {ahead}")
+    else:
+        lines.append("Git: unavailable" if git.get("error") else "Git: not a git repository")
+    return "\n".join(one_line(ln, SUMMARY_LINE_CHARS) if ln else "" for ln in lines)

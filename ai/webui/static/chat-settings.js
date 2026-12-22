@@ -37,6 +37,8 @@
   changed(what)}; changed('profiles' | 'session') refreshes the chat's pickers
   and context indicator. Closed by its close button or Escape. Text is set
   with textContent; no inline script or style; no external library (CSP).
+  change-3a3db5d6 (FR-07): the tips come from the help catalogue (app.js), by
+  the ids chat.<label slug> or a data-tip.
   Copyright (c) 2026 William Watson. MIT License.
 */
 
@@ -45,12 +47,12 @@ import { runBusy, afterInteraction } from '/static/busy.js';  // change-b5ecda1f
 const CUSTOM = 'Custom Parameters';
 // change-b5ecda1f (FR-06): the Model tab's sections
 const SECTIONS = [['planner', 'Planner (this session)'], ['worker', 'Worker (engine)'], ['reviewer', 'Reviewer (engine)']];
-const FIELDS = {  // sampling inputs: min, max, step (change-b6ea5352, FR-01 ranges)
-  temperature: { min: 0, max: 2, step: 0.01 },
-  top_p: { min: 0, max: 1, step: 0.01 },
-  presence_penalty: { min: -2, max: 2, step: 0.01 },
-  frequency_penalty: { min: -2, max: 2, step: 0.01 },
-  max_tokens: { min: 1, max: 1000000, step: 1 },
+const FIELDS = {  // sampling inputs: min, max, step (change-b6ea5352, FR-01 ranges); tip: change-3a3db5d6 (FR-07)
+  temperature: { min: 0, max: 2, step: 0.01, tip: 'chat.temperature' },
+  top_p: { min: 0, max: 1, step: 0.01, tip: 'chat.top-p' },
+  presence_penalty: { min: -2, max: 2, step: 0.01, tip: 'chat.presence-penalty' },
+  frequency_penalty: { min: -2, max: 2, step: 0.01, tip: 'chat.frequency-penalty' },
+  max_tokens: { min: 1, max: 1000000, step: 1, tip: 'chat.max-tokens' },
 };
 const ALL_FIELDS = Object.keys(FIELDS);
 const ROUNDS_MAX = 32;
@@ -94,10 +96,12 @@ export function createSettings(ctx) {
 
   const view = { tab: 'profile', selected: null, busy: false, seq: 0, loadErrors: {} };  // loadErrors: change-e7d4d183 FR-02
   const TABS = [['profile', 'Profile'], ['model', 'Model'], ['chat', 'Chat']];
+  const TAB_TIPS = { profile: 'chat.tab-profile', model: 'chat.tab-model', chat: 'chat.tab-chat' };  // change-3a3db5d6 (FR-07)
   const tabButtons = TABS.map(([id, label]) => {
     const b = button(label, '', () => { view.tab = id; render(); });
     b.setAttribute('role', 'tab');
     b.dataset.tab = id;
+    b.dataset.tip = TAB_TIPS[id];  // 'Profile' and 'Model' are labels of the composer too
     return b;
   });
   tabs.append(...tabButtons);
@@ -128,6 +132,7 @@ export function createSettings(ctx) {
       input.disabled = disabled;
       input.value = stored && stored[key] != null ? String(stored[key]) : '';
       input.placeholder = 'unset';
+      input.dataset.tip = spec.tip;
       input.addEventListener('input', onInput);
       inputs[key] = input;
       grid.append(field(key, input));
@@ -222,6 +227,10 @@ export function createSettings(ctx) {
       if (ok) { view.selected = null; await ctx.changed('profiles'); render(); }
     });
 
+    // change-3a3db5d6 (FR-07): labels that other controls of the chat region have too
+    save.dataset.tip = 'chat.save-profile';
+    del.dataset.tip = 'chat.delete-profile';
+
     function dirty() {
       // Save only when a field differs from the stored value (FR-07)
       const value = { prompt: prompt.value === '' ? null : prompt.value, sampling: normal(samplingValue(stored.sampling, s.inputs)) };
@@ -314,6 +323,7 @@ export function createSettings(ctx) {
       const ok = await act(() => post('/api/chat/roles', { role, model: pick.value }), parts.err);
       if (ok) render();
     }));
+    save.dataset.tip = 'chat.save-role';  // change-3a3db5d6 (FR-07)
     const sync = () => { save.disabled = roles.engine_running || !pick.value || pick.value === key; };
     pick.disabled = roles.engine_running;
     pick.addEventListener('change', sync);
@@ -447,6 +457,8 @@ export function createSettings(ctx) {
       const ok = await act(() => post('/api/chat/context-window', { model: key, window: null }), err);
       if (ok) render();
     }));
+    save.dataset.tip = 'chat.save-window';  // change-3a3db5d6 (FR-07)
+    clear.dataset.tip = 'chat.clear-window';
     const sync = () => {
       const n = Number(input.value);
       save.disabled = !(input.value.trim() && Number.isInteger(n) && n > 0) || n === entry;
@@ -471,7 +483,7 @@ export function createSettings(ctx) {
       const ok = await act(() => get('/api/chat/models?refresh=1'), err);
       if (ok) render();
     }));
-    refresh.title = 'List the models of every provider again';
+    refresh.dataset.tip = 'chat.refresh-models';  // change-3a3db5d6 (FR-07)
     host.replaceChildren(el('span', p && !p.error && p.usable && !listError ? 'small' : 'small err', text), refresh);
   }
 
@@ -498,6 +510,7 @@ export function createSettings(ctx) {
       const ok = await act(() => post(`/api/chat/sessions/${encodeURIComponent(ctx.sessionId())}/settings`, { max_rounds: Number(rounds.value) }), err);
       if (ok) { await ctx.changed('session'); render(); }
     });
+    save.dataset.tip = 'chat.save-rounds';  // change-3a3db5d6 (FR-07)
     save.disabled = true;
     let stored = null;
     rounds.addEventListener('input', () => { save.disabled = view.busy || !rounds.value || Number(rounds.value) === stored; });

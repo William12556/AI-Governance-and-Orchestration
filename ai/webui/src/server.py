@@ -77,6 +77,7 @@ if web is not None:
     import security  # noqa: E402
     from chat.runner import ChatService, RequestError  # noqa: E402  change-e534ddb0
     from providers import ConfigError  # noqa: E402  change-b6ea5352
+    from services import activity  # noqa: E402  change-3a3db5d6 (FR-02)
     from services import writer  # noqa: E402  change-b93e1a9b (FR-09)
     from services.writer import EditError, WriteError  # noqa: E402  change-22173e83, change-b93e1a9b
     from services.approvals import ApprovalError  # noqa: E402  change-6e97d1c0
@@ -215,7 +216,9 @@ def create_app(project_root: Path, token: str, port: int, *,
     if git_paths is not None:
         areas["git"] = git_paths
     hub = events.EventHub(areas, resolvers={"engine": lambda: paths.state_dir(root)})  # change-1577d969
-    app = web.Application(middlewares=[security.make_middleware(token, port)])
+    recorder = activity.Recorder()  # change-3a3db5d6 (FR-02): in memory, empty at each start
+    app = web.Application(middlewares=[security.make_middleware(token, port),
+                                       activity.middleware(recorder, hub.publish)])
     app.on_response_prepare.append(security.add_security_headers)
     app[HUB_KEY] = hub
     app[PLUGINS_KEY] = loaded
@@ -261,7 +264,8 @@ def create_app(project_root: Path, token: str, port: int, *,
 
     _add_chat_routes(app, ChatService(root, hub.publish, hub))  # change-e534ddb0
 
-    ctx = plugin_loader.PluginContext(root, hub.publish, hub)  # change-1577d969: hub for FR-05
+    # change-1577d969: hub for FR-05; change-3a3db5d6 (FR-02): the activity recorder
+    ctx = plugin_loader.PluginContext(root, hub.publish, hub, recorder)
     for plugin in loaded:
         if plugin.register is None:
             continue
@@ -351,6 +355,8 @@ def _add_chat_routes(app: "web.Application", chat: "ChatService") -> None:
     change-b5ecda1f (design §7.11, §8.1), JSON POSTs under the security middleware:
 
         GET  /api/chat/roles                     {roles, source, planner_default, engine_running} (FR-03)
+        GET  /api/chat/bound                     {planner, worker, reviewer, notices}: the bound models with
+                                                 their load state (change-3a3db5d6 FR-03)
         POST /api/chat/roles                     {role, model} -> roles; 409 while an engine run is in
                                                  progress (FR-03)
         POST /api/chat/planner-default           {model} -> roles; writes webui.planner (FR-04)
@@ -363,6 +369,12 @@ def _add_chat_routes(app: "web.Application", chat: "ChatService") -> None:
         POST /api/chat/sessions/{id}/archive     {archived: true|false} -> the entry; 400 field
                                                  archived for another value; 409 refusals (FR-03)
         POST /api/chat/sessions/{id}/remove      -> {removed: id}; 409 unless archived (FR-03)
+
+    change-3a3db5d6, JSON POSTs under the security middleware:
+
+        POST /api/chat/summary                   {} -> {session, event}: the project summary, posted
+                                                 to the Project session without a model call; 409
+                                                 while a reply of that session runs (FR-01)
 
     Services run in threads or as tasks, so the poller is not blocked; the
     route handlers read the service from app[CHAT_KEY].
@@ -617,6 +629,17 @@ def _add_chat_routes(app: "web.Application", chat: "ChatService") -> None:
                                                                                body.get("window")))
         return await guarded(go)
 
+    async def bound(request: web.Request) -> web.Response:  # change-3a3db5d6 (FR-03)
+        async def go():
+            return web.json_response(await service(request).bound_models())
+        return await guarded(go)
+
+    async def summary(request: web.Request) -> web.Response:  # change-3a3db5d6 (FR-01)
+        async def go():
+            await json_body(request)
+            return web.json_response(await service(request).summarise())
+        return await guarded(go)
+
     async def context_use(request: web.Request) -> web.Response:
         async def go():
             session_id = request.query.get("session", "")
@@ -638,9 +661,11 @@ def _add_chat_routes(app: "web.Application", chat: "ChatService") -> None:
     app.router.add_post("/api/chat/model/unload", model_action("unload"))
     app.router.add_get("/api/chat/tools", tool_list)
     app.router.add_get("/api/chat/roles", roles)  # change-b5ecda1f
+    app.router.add_get("/api/chat/bound", bound)  # change-3a3db5d6 (FR-03)
     app.router.add_post("/api/chat/roles", set_role)
     app.router.add_post("/api/chat/planner-default", planner_default)
     app.router.add_post("/api/chat/context-window", context_window)
+    app.router.add_post("/api/chat/summary", summary)  # change-3a3db5d6 (FR-01)
     app.router.add_post("/api/chat/sessions/{id}/delete", delete_event)  # change-fba779c0
     app.router.add_post("/api/chat/sessions/{id}/edit", edit_event)
     app.router.add_post("/api/chat/sessions/{id}/regenerate", regenerate)

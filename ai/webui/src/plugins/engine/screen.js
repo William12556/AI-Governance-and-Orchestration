@@ -31,6 +31,10 @@
   history does, once per opening; a run that is not listed or cannot be read
   is named in one line above the default view.
 
+  change-3a3db5d6 (FR-04): api.params.uuid selects that work item in the task
+  picker, once per opening; an item that is not ready is named in one line.
+  Nothing starts. badge(api) shows a running, blocked or shipped run.
+
   Prototype-only controls are not built (design §7.13).
   Actions run through runBusy; text is set with textContent only; no inline
   script or style (CSP).
@@ -104,6 +108,14 @@ export function filterLines(lines, filter) {
   return lines.filter((_, i) => (filter === 'gate' ? marks[i].gate : marks[i].phase === filter));
 }
 
+/* change-3a3db5d6 (FR-04): the mark of this screen in the sidebar */
+const BADGES = { running: { text: '●', alert: false, label: 'run in progress' },
+  blocked: { text: '!', alert: true, label: 'run blocked' }, ship: { text: '✓', alert: false, label: 'run shipped' } };
+
+export async function badge(api) {
+  return BADGES[(await api.get('/api/dashboard/')).engine.status] || null;
+}
+
 export async function render(api) {
   const root = api.element;
   const ui = {
@@ -111,6 +123,7 @@ export async function render(api) {
     run: null, lines: [], from: 0, filter: 'all', follow: true,
     pick: { task: '', worker: '', reviewer: '', stage: '' }, error: '', drawn: null,
     wanted: (api.params && api.params.run) || null, gone: '', reveal: false,  // change-a4efecdd (FR-02)
+    wantedTask: (api.params && api.params.uuid) || null, notReady: '',  // change-3a3db5d6 (FR-04)
   };
 
   async function loadStatus() {
@@ -163,6 +176,12 @@ export async function render(api) {
         await loadRun();
       }
     } else await loadRun();
+    if (ui.wantedTask && ui.status) {  // change-3a3db5d6 (FR-04): once, so a later choice of the operator stays
+      const uuid = ui.wantedTask;
+      ui.wantedTask = null;
+      if (ui.status.ready.some(r => r.uuid === uuid)) ui.pick.task = uuid;
+      else ui.notReady = `Work item ${uuid} is not ready to run`;
+    }
     redraw();
   }
 
@@ -170,7 +189,7 @@ export async function render(api) {
     if (api.active && !api.active()) return;
     if (interacting()) { afterInteraction(redraw); return; }
     const key = JSON.stringify([ui.status, ui.runs, ui.models, ui.view, ui.run && ui.run.run, ui.run && ui.run.gates,
-      ui.lines.length, ui.from, ui.filter, ui.follow, ui.error, ui.gone, ui.reveal]);
+      ui.lines.length, ui.from, ui.filter, ui.follow, ui.error, ui.gone, ui.notReady, ui.reveal]);
     if (key === ui.drawn) return;
     ui.drawn = key;
     draw();
@@ -185,7 +204,7 @@ export async function render(api) {
     const r = s.roles[role];
     const text = over && live ? over : (r ? `${r.provider}:${r.model}` : '—');
     span.append(el('code', '', text));
-    if (over && live) span.append(' ', chip('override', 's-current'));
+    if (over && live) span.append(' ', chip('override', 's-current', 'engine.override'));
     return span;
   }
 
@@ -239,7 +258,7 @@ export async function render(api) {
     if (!s.ready.some(r => r.uuid === ui.pick.task)) ui.pick.task = s.ready.length ? s.ready[0].uuid : '';
     task.value = ui.pick.task;
     task.disabled = running || !s.ready.length;
-    task.addEventListener('change', () => { ui.pick.task = task.value; });
+    task.addEventListener('change', () => { ui.pick.task = task.value; ui.notReady = ''; });
     const taskLabel = el('label', 'muted', 'Task');
     taskLabel.htmlFor = 'engineTask';
     const chosen = s.ready.find(r => r.uuid === ui.pick.task);
@@ -359,7 +378,7 @@ export async function render(api) {
         const found = gates.filter(x => x.iteration === n && x.gate === g).pop();
         const td = el('td');
         if (found) td.append(chip(found.result, /^(PASS|SHIP)$/.test(found.result) ? 's-done'
-          : /^(FAIL|REVISE)$/.test(found.result) ? 's-blocked' : ''));
+          : /^(FAIL|REVISE)$/.test(found.result) ? 's-blocked' : '', 'engine.gate-result'));
         else td.append(el('span', 'muted', '—'));
         tr.append(td);
       }
@@ -469,6 +488,7 @@ export async function render(api) {
     grid.append(statusCard(), startCard());
     const parts = [el('h1', '', 'Engine'), grid];
     if (ui.error) parts.push(el('p', 'err', ui.error));
+    if (ui.notReady) parts.splice(1, 0, el('div', 'alert notice small', ui.notReady));  // change-3a3db5d6 (FR-04)
     if (ui.gone) parts.splice(1, 0, el('div', 'alert notice small', ui.gone));  // change-a4efecdd (FR-02)
     const outcome = outcomeCard();
     if (outcome) parts.push(outcome);

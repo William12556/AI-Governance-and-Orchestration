@@ -37,13 +37,19 @@ written and approved, FR-10-05). Other next actions are unchanged. The
 register is read on each call of items() and cached_items(), because the
 hub's generation does not count changes of ai/task.md; the cached result is
 never changed in place.
+
+change-3a3db5d6 (FR-06): related() lists the other documents of the
+workspace that belong to a work item, by their names and by what the item's
+documents name; read-only.
 """
 
 from __future__ import annotations
 
+import contextlib
 import datetime
 import os
 import re
+import stat
 import subprocess
 import time
 from pathlib import Path
@@ -52,6 +58,7 @@ from typing import Any
 import docs
 import engine_control
 import paths
+import plainfiles
 import stages
 from services import Cache
 
@@ -410,3 +417,62 @@ def item_activity(project_root: str | Path, uuid: str) -> dict[str, Any]:
         tests.append({"id": t.get("id"), "date": t.get("ended") or t.get("started"),
                       "passed": counts.get("passed"), "failed": counts.get("failed")})
     return {"runs": runs, "audits": _audits(project_root, uuid), "tests": tests}
+
+
+# --- related documents (change-3a3db5d6, FR-06) ---
+
+RELATED_MAX = 30
+RELATED_BYTES = 1024 * 1024
+
+
+def _workspace_files(project_root: str | Path) -> list[str]:
+    """Project-relative paths of the regular .md files below ai/workspace/, reached through no link, sorted."""
+    root = Path(project_root)
+    folder, _ = plainfiles.plain_folder(root, root / WORKSPACE_REL)
+    if folder is None:
+        return []
+    out = []
+    for dirpath, _dirs, files in os.walk(root / WORKSPACE_REL):  # follows no link to a folder
+        for name in files:
+            path = Path(dirpath) / name
+            with contextlib.suppress(OSError):
+                if name.endswith(".md") and stat.S_ISREG(os.lstat(path).st_mode):
+                    out.append(path.relative_to(root).as_posix())
+    return sorted(out)
+
+
+def _named_in(name: str, text: str) -> bool:
+    """text names the file name, or its '<prefix>-<8 hex>' part (FR-06 (b))."""
+    keys = {name, *(name[:m.end()] for m in re.finditer(r"(?<=[^-])-[0-9a-f]{8}(?=-|\.md$)", name))}
+    return any(re.search(rf"(?<![\w.-]){re.escape(key)}(?!\w)", text) for key in keys)
+
+
+def related(project_root: str | Path, found: dict[str, Any]) -> dict[str, Any]:
+    """
+    {documents: [path], more} of the work item found (an entry of items()):
+    the .md files below ai/workspace/ whose name holds the item's uuid or
+    that a document of the item names, without the item's own documents,
+    audit reports, audit indexes and README files. Sorted by path, at most
+    RELATED_MAX; more is the number left out. Read-only.
+    """
+    from services import audits as audits_service  # imported on use, as tests in item_activity
+    own = {d["path"].replace(os.sep, "/") for d in found["documents"]}
+    texts = []
+    for rel in sorted(own):
+        with contextlib.suppress(OSError):
+            with os.fdopen(plainfiles.open_below(project_root, Path(project_root) / rel), "rb") as fh:
+                texts.append(fh.read(RELATED_BYTES).decode("utf-8", "replace"))
+    text = "\n".join(texts)
+    out = []
+    for rel in _workspace_files(project_root):
+        name = rel.rsplit("/", 1)[-1]
+        if rel in own or name.lower() == "readme.md":
+            continue
+        if rel.startswith(f"{AUDIT_REL}/") and (name.startswith("audit-") or audits_service.INDEX_NAME.search(name)):
+            continue
+        if names_uuid(name, found["uuid"]) or _named_in(name, text):
+            out.append(rel)
+    if any(rel.startswith(f"{AUDIT_REL}/") for rel in out):  # a report under another name
+        reports = {r["path"] for r in audits_service.reports(project_root)}
+        out = [rel for rel in out if rel not in reports]
+    return {"documents": out[:RELATED_MAX], "more": max(0, len(out) - RELATED_MAX)}

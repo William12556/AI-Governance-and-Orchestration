@@ -29,6 +29,16 @@
   change-250201d5 (FR-03; audit-9d647a8e O-01): api.openSession(id, focus)
   also opens an existing session by its id ('item-<8 hex>', 'new-<8 hex>';
   'project' as before): chat.openItem recognises the session id and opens it.
+  change-3a3db5d6 (FR-07): the title bar and the chat region get their tips in
+  the same way, with the ids shell.<...> and chat.<...>; 'Show tips' acts on
+  both at once.
+  change-3a3db5d6 (FR-04): a screen module may export badge(api), which gives
+  null or {text, alert, label}: the mark of its navigation button. All modules
+  are asked at the start, and BADGE_DELAY ms after a state or activity event or
+  the end of a test run; one round runs at a time and shares its answers.
+  change-3a3db5d6 (FR-05): typed() tells the chat that the operator has typed
+  text into a text field of the active screen (search fields left out), so a
+  new proposal does not replace that screen.
   No external library, no inline script or style (Content-Security-Policy).
   Copyright (c) 2026 William Watson. MIT License.
 */
@@ -119,6 +129,7 @@ function renderNav() {
     const b = document.createElement('button');
     b.type = 'button';
     b.textContent = s.label;
+    markNav(b, s);  // change-3a3db5d6 (FR-04)
     b.dataset.id = s.id;
     b.dataset.tip = `screen.${s.id}`;  // change-9d647a8e (FR-02)
     b.classList.toggle('active', s.id === active);
@@ -127,6 +138,51 @@ function renderNav() {
   });
   $('nav').replaceChildren(...buttons);
   applyTips($('nav'), null);
+}
+
+/* ---------- badges of the navigation (change-3a3db5d6 FR-04) ---------- */
+const BADGE_DELAY = 500;
+const badges = new Map();  // screen id -> {text, alert, label}
+let badgeTimer = null, badgeRound = false, badgeAgain = false;
+
+/* The badge of screen s in its button; its label is part of the button's accessible name */
+function markNav(b, s) {
+  const badge = badges.get(s.id);
+  const old = b.querySelector('.badge');
+  if (old) old.remove();
+  if (!badge) { b.removeAttribute('aria-label'); return; }
+  const mark = document.createElement('span');
+  mark.className = badge.alert ? 'badge alertb' : 'badge';
+  mark.textContent = badge.text;
+  mark.setAttribute('aria-hidden', 'true');
+  b.append(mark);
+  b.setAttribute('aria-label', `${s.label}, ${badge.label}`);
+}
+
+async function askBadges() {
+  badgeTimer = null;
+  if (badgeRound) { badgeAgain = true; return; }
+  badgeRound = true;
+  const answers = new Map();  // path -> promise, shared within this round
+  const api = { get(path) {
+    if (!answers.has(path)) answers.set(path, get(path));
+    return answers.get(path);
+  } };
+  await Promise.all(screens.map(async s => {
+    let badge = null;
+    try {
+      const module = await import(s.screen);
+      badge = module.badge ? await module.badge(api) : null;
+    } catch { badge = null; }  // a module that fails has no badge
+    if (badge) badges.set(s.id, badge); else badges.delete(s.id);
+  }));
+  for (const b of $('nav').querySelectorAll('button')) markNav(b, screens.find(s => s.id === b.dataset.id));
+  badgeRound = false;
+  if (badgeAgain) { badgeAgain = false; queueBadges(); }
+}
+
+function queueBadges() {
+  if (badgeTimer === null) badgeTimer = setTimeout(askBadges, BADGE_DELAY);
 }
 
 /* ---------- help and tips (change-9d647a8e FR-02) ---------- */
@@ -178,7 +234,8 @@ function kindOf(node) {
   return '';
 }
 
-/* The tip text of one element of screen (null: the navigation) */
+/* The tip text of one element of screen (null: the navigation; change-3a3db5d6 FR-07: 'shell' the title
+   bar, 'chat' the chat region) */
 function tipFor(node, screen) {
   if (node.dataset.tip) return tipText(node.dataset.tip);
   if (!screen) return '';
@@ -191,14 +248,19 @@ function tipFor(node, screen) {
   return '';
 }
 
+const tipTexts = new WeakMap();  // change-3a3db5d6 (FR-07): node -> the catalogue text set as its title
+
 function applyTips(container, screen) {
   if (!container) return;
   for (const node of container.querySelectorAll('[data-tip], button, select, input, textarea')) {
-    if (node.dataset.tipSet === undefined && node.hasAttribute('title')) continue;  // the screen's own title
+    // change-3a3db5d6 (FR-07): a title set since, such as why a control is disabled, is the control's own
+    if (node.dataset.tipSet !== undefined && node.title !== tipTexts.get(node)) delete node.dataset.tipSet;
+    if (node.dataset.tipSet === undefined && node.title) continue;  // the screen's own title
     const text = tipsOn ? tipFor(node, screen) : '';
     if (text) {
       node.title = text;
       node.dataset.tipSet = '1';
+      tipTexts.set(node, text);
     } else if (node.dataset.tipSet !== undefined) {
       node.removeAttribute('title');
       delete node.dataset.tipSet;
@@ -209,6 +271,8 @@ function applyTips(container, screen) {
 function refreshTips() {
   applyTips($('nav'), null);
   applyTips($('main'), active);
+  applyTips(document.querySelector('header'), 'shell');  // change-3a3db5d6 (FR-07)
+  applyTips($('chat'), 'chat');
 }
 
 function setTips(on) {
@@ -239,9 +303,45 @@ const observer = new MutationObserver(() => {
 });
 observer.observe($('main'), { childList: true, subtree: true });
 
+/* change-3a3db5d6 (FR-07): the chat region, at most every CHAT_TIPS_MS, because a streamed reply
+   changes it with every part */
+const CHAT_TIPS_MS = 250;
+let chatTimer = null;
+let chatAt = -Infinity;
+const chatObserver = new MutationObserver(() => {
+  if (chatTimer !== null) return;
+  chatTimer = setTimeout(() => {
+    chatTimer = null;
+    chatAt = performance.now();
+    applyTips($('chat'), 'chat');
+  }, Math.max(0, chatAt + CHAT_TIPS_MS - performance.now()));
+});
+chatObserver.observe($('chat'), { childList: true, subtree: true });
+
+/* ---------- typed text of the active screen (change-3a3db5d6 FR-05) ---------- */
+const TEXT_INPUTS = ['', 'text', 'number', 'password', 'email', 'url', 'tel'];
+const isText = node => node.tagName === 'TEXTAREA' || (node.tagName === 'INPUT' && TEXT_INPUTS.includes(node.type));
+const typedFields = new Map();  // field -> its text after the last input event
+
+$('main').addEventListener('input', e => {
+  if (!isText(e.target)) return;
+  if (e.target.value === '') typedFields.delete(e.target); else typedFields.set(e.target, e.target.value);
+});
+
+/* True while a field holds typed text. A redraw may have replaced the field: then a field with its text counts. */
+function typed() {
+  const now = [...$('main').querySelectorAll('input, textarea')].filter(isText);
+  for (const [field, text] of typedFields) {
+    if (field.isConnected ? field.value !== '' : now.some(n => n.value === text)) return true;
+    typedFields.delete(field);
+  }
+  return false;
+}
+
 async function select(id, params) {
   const screen = screens.find(s => s.id === id);
   if (!screen) return;
+  typedFields.clear();  // change-3a3db5d6 (FR-05)
   const mine = ++generation;
   active = id;
   handlers = new Map();
@@ -335,6 +435,7 @@ async function start() {
   // change-e534ddb0; change-b6ea5352: show opens a hidden chat region, the result opens item sessions;
   // change-6e97d1c0 (FR-06 amendment 1): open lets a review card's document links open Documents
   chat = initChat({ element: $('chatBody'), region: $('chat'), get, post, on: onShell, show: showChat,
+                    typed,  // change-3a3db5d6 (FR-05)
                     open: (id, params) => select(id, params) });
   let shell;
   try {
@@ -355,6 +456,10 @@ async function start() {
     return;
   }
   select(screens[0].id);
+  askBadges();  // change-3a3db5d6 (FR-04)
+  onShell('state', queueBadges);
+  onShell('activity', queueBadges);
+  onShell('tests.output', data => { if (data && data.ended) queueBadges(); });
 }
 
 start();

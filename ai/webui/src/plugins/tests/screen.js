@@ -93,6 +93,11 @@ function withLines(text, run, lines, dropped) {
   return `${text}\n\n${summary(run)}\n\nOutput${cut}:\n\`\`\`\n${last.join('\n')}\n\`\`\``;
 }
 
+/* change-3a3db5d6 (FR-04): the mark of this screen in the sidebar */
+export async function badge(api) {
+  return (await api.get('/api/tests/')).active ? { text: '●', alert: false, label: 'a test run is active' } : null;
+}
+
 export async function render(api) {
   const root = api.element;
   const st = {

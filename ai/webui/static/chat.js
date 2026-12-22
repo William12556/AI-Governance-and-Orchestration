@@ -151,6 +151,17 @@
   item; openItem rejects for an existing session id that is neither listed
   nor loadable; the cards of the proposals that are no document name their
   kind and target (proposalTitle).
+  change-3a3db5d6 (FR-01): a summary event of the Project session is drawn as
+  a card 'Project summary' with its time and Copy; it is no message, so it
+  has no Edit or Delete and belongs to no reply group.
+  change-3a3db5d6 (FR-05): when a reply of the session on screen ends, the
+  first document proposal that is pending and was not in the view before the
+  reply opens in Documents (a revision: its target document). While the
+  operator has typed text on the screen (api.typed) or interacts, the panel
+  stays and a line below the card points to its 'Show in Documents' button.
+  change-3a3db5d6 (FR-07): app.js sets the tips of this region from the help
+  catalogue (chat.<label slug>); a control whose label changes has a data-tip.
+  Only a title that names a reason or a full name is set here.
   Copyright (c) 2026 William Watson. MIT License.
 */
 
@@ -172,6 +183,22 @@ function el(tag, className, text) {
   const node = document.createElement(tag);
   if (className) node.className = className;
   if (text !== undefined && text !== null) node.textContent = String(text);
+  return node;
+}
+
+/* change-3a3db5d6 (FR-09): the state chip of a card and the commit chip of a document, with their help texts */
+const STATE_TIPS = { pending: 'chat.state-pending', accepted: 'chat.state-accepted', rejected: 'chat.state-rejected',
+  superseded: 'chat.state-superseded', open: 'chat.state-open', approved: 'chat.state-approved' };
+
+function stateChip(st) {
+  const node = el('span', `chip pstate ${st}`, st);
+  if (STATE_TIPS[st]) node.dataset.tip = STATE_TIPS[st];
+  return node;
+}
+
+function commitChip(committed) {
+  const node = el('span', `chip ${committed ? 's-done' : 's-blocked'}`, committed ? 'committed' : 'uncommitted');
+  node.dataset.tip = committed ? 'chat.mark-committed' : 'chat.mark-uncommitted';
   return node;
 }
 
@@ -295,6 +322,9 @@ export function initChat(api) {
     testSeq: new Map(),  // change-a4efecdd (FR-05): uuid -> number of the latest activity request
     testSeqLast: 0,
     testLines: new Map(),  // change-250201d5 (FR-01): uuid -> 'Tests: …' of the acceptance review cards
+    replying: false,    // change-3a3db5d6 (FR-05): a reply of the session on screen runs or has just ended
+    known: null,        // change-3a3db5d6 (FR-05): ids of the pending document proposals before the reply
+    hints: new Set(),   // change-3a3db5d6 (FR-05): new proposals that did not open
   };
 
   /* --- skeleton --- */
@@ -312,11 +342,11 @@ export function initChat(api) {
     loadList();
   });
   archivedToggle.setAttribute('aria-pressed', 'false');
-  archivedToggle.title = 'List the archived sessions';
   sessHead.append(el('strong', '', 'Sessions'), button('New session', 'b sm', newSession), archivedToggle);
   sessPane.append(sessHead, search, list);
 
   const listToggle = button('', 'b sm', () => { prefs.listOpen = !prefs.listOpen; savePrefs(prefs); applyList(); });
+  listToggle.dataset.tip = 'chat.session-list';  // change-3a3db5d6 (FR-07): the label changes
   const title = el('strong', 'ctitle');
   const status = el('span', 'cstat muted');
   const headActions = el('span', 'cact');  // change-d94195f2 (FR-05): Archive, Restore, Delete permanently
@@ -335,6 +365,7 @@ export function initChat(api) {
   const profileSel = el('select');
   profileSel.setAttribute('aria-label', 'Profile');
   const ctxUse = el('span', 'ring', '');
+  ctxUse.dataset.tip = 'chat.context-use';  // change-3a3db5d6 (FR-07)
   const send = button('Send', 'b sm p', () => sendClicked());
   // change-94f50b11 (FR-08): the model list again, with the providers built again
   const refreshModels = busyButton('Refresh models', 'b sm', async () => {
@@ -346,7 +377,6 @@ export function initChat(api) {
     requestDraw();
     refreshContext();
   });
-  refreshModels.title = 'List the models of every provider again';
   const composerErr = el('div', 'err small');
   const tool = el('div', 'ctool');
   tool.append(modelSel, refreshModels, profileSel, ctxUse, send);
@@ -551,7 +581,6 @@ export function initChat(api) {
     try {
       const use = await get(`/api/chat/context?session=${encodeURIComponent(state.current)}&model=${encodeURIComponent(key)}`);
       ctxUse.textContent = `${use.estimate.toLocaleString('en')} / ${use.window.toLocaleString('en')} tokens`;
-      ctxUse.title = 'Estimated context use of the next request (characters / 4) and the model’s context window';
     } catch {
       ctxUse.textContent = '';
     }
@@ -638,7 +667,47 @@ export function initChat(api) {
   }
 
   function showView(v) {
-    if (v && v.session && v.session.id === state.current) { state.view = v; requestDraw(); }
+    if (v && v.session && v.session.id === state.current) { state.view = v; noteProposals(v); requestDraw(); }
+  }
+
+  /* --- a new document proposal opens in Documents (change-3a3db5d6, FR-05) --- */
+  const isDocument = p => (p.kind || 'document') === 'document';
+
+  /* Compare the pending document proposals of a loaded view with those before the reply */
+  function noteProposals(v) {
+    const docs = (v.events || []).filter(e => e.type === 'proposal').map(e => e.proposal || {})
+      .filter(p => p.id && isDocument(p) && (p.state || 'pending') === 'pending');
+    const before = state.known;
+    if (v.reply) {
+      state.replying = true;
+      if (before) return;  // a proposal stored during the reply is new when it ends
+    }
+    const ended = state.replying && !v.reply;
+    if (ended) state.replying = false;
+    state.known = new Set(docs.map(p => p.id));
+    const fresh = ended && before ? docs.find(p => !before.has(p.id)) : null;
+    if (fresh) showDocument(fresh, false);
+  }
+
+  /* Documents with the proposal, or with the target of a revision; asked: the operator pressed the button */
+  async function showDocument(p, asked) {
+    if (!open) return;
+    const id = state.current;
+    const held = () => !asked && (interacting() || Boolean(api.typed && api.typed()));
+    let params = { proposal: p.id };
+    if (!held() && p.op === 'group') {
+      try {
+        const found = ((await get('/api/proposals?state=pending')).proposals || []).find(x => x.id === p.id);
+        if (found && found.path) params = { path: found.path };
+      } catch { /* Documents names what it cannot show */ }
+      if (id !== state.current) return;
+    }
+    if (held()) state.hints.add(p.id);
+    else {
+      state.hints.delete(p.id);
+      open('docs', params);
+    }
+    requestDraw();
   }
 
   /* change-94f50b11 (FR-04): after a card action, its card stays in view */
@@ -688,6 +757,7 @@ export function initChat(api) {
         showComposerError(`Copy: ${err.message}`);
       }
     });
+    b.dataset.tip = 'chat.copy';  // change-3a3db5d6 (FR-07): the label changes to 'Copied'
     return b;
   }
 
@@ -725,7 +795,6 @@ export function initChat(api) {
         openSession('project');
       }));
     });
-    b.title = 'Hide the session from the list';
     return b;
   }
 
@@ -734,7 +803,6 @@ export function initChat(api) {
       await post(`/api/chat/sessions/${encodeURIComponent(s.id)}/archive`, { archived: false });
       await loadSession();
     }));
-    b.title = 'Show the session in the list again';
     return b;
   }
 
@@ -746,7 +814,6 @@ export function initChat(api) {
         openSession('project');
       }));
     });
-    b.title = 'Delete the session file';
     return b;
   }
 
@@ -788,7 +855,7 @@ export function initChat(api) {
     const card = el('div', `msg prop ${st}`);
     if (p.id) card.dataset.proposal = p.id;
     const head = el('div', 'prophead');
-    head.append(el('strong', '', 'Proposal: commit'), el('span', `chip pstate ${st}`, st));
+    head.append(el('strong', '', 'Proposal: commit'), stateChip(st));
     card.append(head, el('div', 'small muted',
       `${(p.paths || []).length} file(s)${p.review ? ` · commit-first for review ${p.review}` : ''} · ${p.id || ''}`));
     card.append(el('pre', 'code', p.message || ''));
@@ -851,7 +918,7 @@ export function initChat(api) {
     const head = el('div', 'prophead');
     const title = proposalTitle(p);
     head.append(el('strong', '', title || `Proposal: ${p.op === 'group' ? 'revise' : 'create'} ${p.doc || ''}`),
-      el('span', `chip pstate ${st}`, st));
+      stateChip(st));
     const groups = p.groups || {};
     const groupName = p.op === 'group' ? Object.keys(groups)[0] : null;
     const meta = el('div', 'small muted');
@@ -877,6 +944,11 @@ export function initChat(api) {
     const err = el('div', 'err small', note.error || '');
     if (note.error) card.append(err);
     if (st === 'pending' && !running) card.append(proposalActions(p, card, err));
+    if (st === 'pending' && isDocument(p) && open) {  // change-3a3db5d6 (FR-05)
+      const show = el('div', 'mact');
+      show.append(button('Show in Documents', 'b sm', () => showDocument(p, true)));
+      card.append(show);
+    }
     return card;
   }
 
@@ -940,6 +1012,7 @@ export function initChat(api) {
     const b = el('button', 'link');
     b.type = 'button';
     b.append(el('code', 'small', path));
+    b.dataset.tip = 'chat.doc-link';  // change-3a3db5d6 (FR-07)
     b.addEventListener('click', () => open('docs', { path }));
     return b;
   }
@@ -952,7 +1025,7 @@ export function initChat(api) {
     const card = el('div', `msg prop review ${st}`);
     if (r.id) card.dataset.review = r.id;  // change-94f50b11 (FR-04): focus and keep in view
     const head = el('div', 'prophead');
-    head.append(el('strong', '', `Review: ${r.stage || ''} of ${r.uuid || ''}`), el('span', `chip pstate ${st}`, st));
+    head.append(el('strong', '', `Review: ${r.stage || ''} of ${r.uuid || ''}`), stateChip(st));
     card.append(head, el('div', 'small muted', r.id || ''));
 
     const docs = r.documents || [];
@@ -960,7 +1033,7 @@ export function initChat(api) {
       const list = el('div', 'rdocs');
       for (const d of docs) {
         const line = el('div', 'row');
-        line.append(docPath(d.path), el('span', `chip ${d.committed ? 's-done' : 's-blocked'}`, d.committed ? 'committed' : 'uncommitted'));
+        line.append(docPath(d.path), commitChip(d.committed));
         list.append(line);
       }
       card.append(list);
@@ -1061,6 +1134,15 @@ export function initChat(api) {
     return card;
   }
 
+  /* change-3a3db5d6 (FR-01): the project summary the GUI computed */
+  function summaryCard(e) {
+    const card = el('div', 'msg summary');
+    const head = el('div', 'prophead');
+    head.append(el('strong', '', 'Project summary'), el('span', 'muted small', String(e.time || '').slice(0, 16).replace('T', ' ')));
+    card.append(head, el('pre', 'sumtext', e.text || ''), actionRow(copyAction(e.text || '')));
+    return card;
+  }
+
   function actionRow(...buttons) {
     const row = el('div', 'mact');
     row.append(...buttons);
@@ -1077,8 +1159,16 @@ export function initChat(api) {
     // change-fba779c0 (FR-07): reply groups of the shown events
     const shown = [];     // {e, node}
     for (const e of events) {
-      if (e.type === 'proposal') { nodes.push(proposalCard(e, running || archived)); continue; }  // change-22173e83, change-dc05ba17
+      if (e.type === 'proposal') {   // change-22173e83, change-dc05ba17
+        nodes.push(proposalCard(e, running || archived));
+        const p = e.proposal || {};  // change-3a3db5d6 (FR-05)
+        if (state.hints.has(p.id) && (p.state || 'pending') === 'pending') {
+          nodes.push(el('div', 'small muted prophint', 'New proposal: use Show in Documents.'));
+        }
+        continue;
+      }
       if (e.type === 'review') { nodes.push(reviewCard(e, running || archived)); continue; }  // change-6e97d1c0, change-dc05ba17
+      if (e.type === 'summary') { nodes.push(summaryCard(e)); continue; }  // change-3a3db5d6 (FR-01)
       if (e.type === 'error') {
         const n = el('div', 'alert notice small');
         n.append(el('div', '', e.text));
@@ -1171,6 +1261,7 @@ export function initChat(api) {
     if (data.session === state.current) {
       if (state.pending && state.pending.frame) cancelAnimationFrame(state.pending.frame);
       state.pending = null;
+      state.replying = true;  // change-3a3db5d6 (FR-05): also when no view was loaded while it ran
       loadSession();
       settings.configChanged();  // change-fede76db (FR-01): the open session's context use
     }
@@ -1182,7 +1273,7 @@ export function initChat(api) {
   function drawKey() {
     return JSON.stringify({ view: state.view, models: state.models, profiles: state.profiles,
       cardNotes: [...state.cardNotes], reviewNotes: [...state.reviewNotes],
-      testLines: [...state.testLines] });  // change-250201d5 (FR-01)
+      testLines: [...state.testLines], hints: [...state.hints] });  // change-250201d5 (FR-01)
   }
 
   /* change-94f50b11 (FR-02): render only changed data, and not while the operator interacts */
@@ -1237,6 +1328,7 @@ export function initChat(api) {
       const v = await get(`/api/chat/sessions/${encodeURIComponent(id)}`);
       if (id !== state.current) return null;
       state.view = v;
+      noteProposals(v);  // change-3a3db5d6 (FR-05)
     } catch (err) {
       // change-3da86f31 (FR-05): the session shown was rendered to the trace; as after Delete permanently
       if (id === state.current && id !== 'project' && state.view && state.view.session.id === id
@@ -1284,6 +1376,8 @@ export function initChat(api) {
     state.focus = focus || null;
     composerErr.textContent = '';
     state.modelError = null;  // change-9796bd57 (FR-10)
+    state.replying = false;  // change-3a3db5d6 (FR-05): the first view of a session opens nothing
+    state.known = null;
     state.testLines = new Map();  // change-250201d5 (FR-01): the lines of this session's loads
     renderList();
     return loadSession().then(err => { settings.refresh(); return err; });  // change-a4efecdd (FR-05)

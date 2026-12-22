@@ -28,8 +28,22 @@
   /api/git/), Waiting for you is a table with one
   action button per entry, and Pipeline lists 'stage n' buttons with '›'
   and a note. Controls carry data-tip ids of the help catalogue (FR-02).
-  Left out, without data: Activity and 'Summarise the project'.
   (FR-07): a review entry with tests shows that line under its text.
+  change-3a3db5d6 (FR-01): the Planner card's 'Summarise the project' posts
+  the project summary (POST /api/chat/summary, no model call) and opens the
+  Project session at its end; an error stays on the card (planner.error).
+  change-3a3db5d6 (FR-02): Activity, the recent actions made in the GUI (GET
+  /api/dashboard/activity), is read again on the event 'activity'.
+  change-3a3db5d6 (FR-03): the Planner card names the provider and the load
+  state of its model, and the notices name bound models that are not loaded
+  (GET /api/chat/bound). The screen is drawn before the providers answer.
+  change-3a3db5d6 (FR-04): 'Waiting for you' lists the pending proposals of
+  the chat cards and the open audits; 'Review and approve' opens the review of
+  an approval entry as the work item details do; 'Start run' opens the Engine
+  screen with the item selected. badge(api) counts the entries.
+  change-3a3db5d6 (FR-09): the notices end with the governance linter's
+  findings on the open documents (GET /api/dashboard/compliance), read once
+  per render and again after a change of the workspace.
   Copyright (c) 2026 William Watson. MIT License.
 */
 
@@ -91,13 +105,18 @@ function openButton(api, card, label, screen, tip) {
   return card;
 }
 
-/* change-9d647a8e (FR-06): the planner model of /api/chat/models, or its notice */
-function plannerCard(models) {
+/* change-3a3db5d6 (FR-03): the text of a load state; none for a provider without one */
+const LOAD_TEXT = { loaded: 'loaded', loading: 'loading', unloaded: 'not loaded', unknown: 'load state unknown' };
+
+/* change-9d647a8e (FR-06): the planner model of /api/chat/models, or its notice;
+   change-3a3db5d6 (FR-01): 'Summarise the project'; planner.error survives a redraw */
+function plannerCard(api, planner) {
+  const models = planner.models;
   const card = el('div', 'card');
   card.dataset.tip = 'dashboard.planner-card';
   card.append(el('div', 'lbl', 'Planner'));
   if (!models) {
-    card.append(el('div', 'muted small', 'Planner model unknown'));
+    card.append(el('div', 'muted small', planner.asked ? 'Planner model unknown' : 'Asking for the planner model…'));
   } else if (models.planner) {
     const line = el('div', 'small');
     line.append(el('code', '', models.planner));
@@ -105,6 +124,24 @@ function plannerCard(models) {
   } else {
     card.append(el('div', 'muted small', models.notice || 'No planner model configured'));
   }
+  const bound = models && models.planner && planner.bound && planner.bound.planner;  // change-3a3db5d6 (FR-03)
+  if (bound) card.append(el('div', 'muted small', [bound.provider, LOAD_TEXT[bound.load]].filter(Boolean).join(' · ')));
+  const row = el('div', 'row dash-actions');
+  const b = el('button', 'b sm p', 'Summarise the project');
+  b.type = 'button';
+  b.dataset.tip = 'dashboard.summarise';
+  const err = el('div', 'err small', planner.error);
+  b.addEventListener('click', () => runBusy(b, async () => {
+    planner.error = err.textContent = '';
+    try {
+      await api.post('/api/chat/summary', {});
+      await api.openSession('project');
+    } catch (e) {
+      planner.error = err.textContent = `Summary: ${e.message}`;
+    }
+  }));
+  row.append(b);
+  card.append(row, err);
   return card;
 }
 
@@ -154,6 +191,30 @@ function entryAction(api, entry, err) {
       }
     });
   }
+  // change-3a3db5d6 (FR-04): as 'Review and approve' of the work item details; nothing is approved here
+  if (entry.kind === 'approval' && entry.stage) {
+    return link => runBusy(link, async () => {
+      err.textContent = '';
+      try {
+        const out = await api.post('/api/reviews', { uuid: entry.uuid, stage: entry.stage });
+        await api.openPlannerSession(entry.uuid, out && out.review && out.review.id ? { review: out.review.id } : undefined);
+      } catch (e) {
+        err.textContent = `Review and approve: ${e.message}`;
+      }
+    });
+  }
+  if (entry.kind === 'ready') return () => api.open('engine', { uuid: entry.uuid });  // selects the item; starts nothing
+  if (entry.kind === 'card') {
+    return link => runBusy(link, async () => {
+      err.textContent = '';
+      try {
+        await api.openSession(entry.session, { proposal: entry.proposal });
+      } catch (e) {
+        err.textContent = `Planner session: ${e.message}`;
+      }
+    });
+  }
+  if (entry.kind === 'audit') return () => api.open('audits', { report: entry.report });
   if (entry.kind === 'stopped') return () => api.open('engine');  // change-4ada53af (FR-08)
   if (entry.kind === 'git') return () => api.open('git');
   if (entry.kind === 'proposal') {
@@ -164,9 +225,12 @@ function entryAction(api, entry, err) {
 }
 
 /* change-9d647a8e (FR-06): the action button's label of an entry */
-const ACTION_LABEL = { review: 'Open review', proposal: 'Open proposal', approval: 'Open work item',
-  ready: 'Open work item', stopped: 'Open engine', blocked: 'Open engine', git: 'Open git',
+const ACTION_LABEL = { review: 'Open review', proposal: 'Open proposal', approval: 'Review and approve',
+  ready: 'Start run', card: 'Open proposal', audit: 'Open audit', stopped: 'Open engine', blocked: 'Open engine', git: 'Open git',
   uncommitted: 'Open git', unpushed: 'Open git' };
+
+/* change-3a3db5d6 (FR-04): the tips of the buttons that do more than open a screen */
+const ACTION_TIP = { approval: 'dashboard.review-and-approve', ready: 'dashboard.start-run' };
 
 function waitingList(api, waiting) {
   const card = el('div', 'card');
@@ -188,7 +252,7 @@ function waitingList(api, waiting) {
     if (action) {
       const link = el('button', 'b sm', ACTION_LABEL[entry.kind] || 'Open');
       link.type = 'button';
-      link.dataset.tip = 'dashboard.waiting';
+      link.dataset.tip = ACTION_TIP[entry.kind] || 'dashboard.waiting';
       link.addEventListener('click', () => action(link));
       act.append(err, link);
     }
@@ -216,18 +280,46 @@ function pipelineCard(api, pipeline) {
   return card;
 }
 
-function noticesCard(notices) {
+/* compliance: change-3a3db5d6 (FR-09), {findings, more, error} or null before the answer */
+function noticesCard(notices, compliance) {
   const card = el('div', 'card small');
-  if (!notices.length) card.append(el('span', 'muted', 'No notices.'));
+  const { findings = [], more = 0, error = '' } = compliance || {};
+  if (!notices.length && !findings.length && !error) card.append(el('span', 'muted', 'No notices.'));
   for (const text of notices) card.append(el('div', 'alert info', text));
+  for (const text of findings) card.append(el('div', 'alert info', `Compliance: ${text}`));
+  if (more) card.append(el('div', 'muted', `… and ${more} more compliance findings`));
+  if (error) card.append(el('div', 'err', `Compliance check: ${error}`));
   return card;
+}
+
+/* change-3a3db5d6 (FR-02): the recent actions, newest first */
+function activityCard(activity) {
+  const card = el('div', 'card small');
+  if (activity.error) card.append(el('span', 'err', activity.error));
+  else if (!activity.entries.length) card.append(el('span', 'muted', 'No actions since the GUI was started.'));
+  for (const entry of activity.entries) {
+    const line = el('div', 'dash-activity');
+    line.append(el('span', 'muted', String(entry.time || '').slice(0, 16).replace('T', ' ')), ' ', el('span', '', entry.text));
+    card.append(line);
+  }
+  return card;
+}
+
+/* change-3a3db5d6 (FR-04): the mark of this screen in the sidebar */
+export async function badge(api) {
+  const n = (await api.get('/api/dashboard/')).waiting.length;
+  return n ? { text: String(n), alert: true, label: `${n} waiting for you` } : null;
 }
 
 export async function render(api) {
   const root = api.element;
   let drawn = null;    // change-94f50b11 (FR-02): JSON text of the data last drawn
   let latest = null;   // the data fetched last
-  let models = null;   // change-9d647a8e (FR-06): GET /api/chat/models, read once per render
+  // change-9d647a8e (FR-06): GET /api/chat/models, read once per render; change-3a3db5d6 (FR-03): bound, GET /api/chat/bound
+  const planner = { models: null, asked: false, bound: null, error: '' };
+  let boundRequest = 0;
+  let activity = { entries: [] };  // change-3a3db5d6 (FR-02)
+  let compliance = null;  // change-3a3db5d6 (FR-09)
   let branch = null;   // change-9d647a8e (FR-06): branch of GET /api/git/, read once per render
 
   async function refresh() {
@@ -248,6 +340,7 @@ export async function render(api) {
   function redraw() {
     if (api.active && !api.active()) return;  // change-347c1afe (FR-02): another screen is shown
     if (interacting()) { afterInteraction(redraw); return; }
+    if (!latest) return;
     const text = JSON.stringify(latest);
     if (text === drawn) return;
     drawn = text;
@@ -260,27 +353,69 @@ export async function render(api) {
     cards.append(openButton(api, opens(api, engineCard(data.engine), 'engine'), 'Open engine', 'engine', 'dashboard.open-engine'),
       budgetCard(data.budget),
       openButton(api, opens(api, gitCard(data.git), 'git'), 'Open git', 'git', 'dashboard.open-git'),
-      plannerCard(models));  // change-4ada53af (FR-08); change-9d647a8e (FR-06)
+      plannerCard(api, planner));  // change-4ada53af (FR-08); change-9d647a8e (FR-06)
     const waitingHead = el('h2', '', 'Waiting for you ');
     waitingHead.append(el('span', 'muted small', data.waiting.length));
     root.replaceChildren(
       el('h1', '', 'Dashboard'), cards,
       waitingHead, waitingList(api, data.waiting),
       el('h2', '', 'Pipeline'), pipelineCard(api, data.pipeline),
-      el('h2', '', 'Notices'), noticesCard(data.notices),
+      el('h2', '', 'Notices'), noticesCard([...data.notices, ...((planner.bound || {}).notices || [])], compliance),
+      el('h2', '', 'Activity'), activityCard(activity),
     );
   }
 
-  api.on('state', refresh);
-  try {
-    models = await api.get('/api/chat/models');  // change-9d647a8e (FR-06)
-  } catch (err) {
-    models = null;
+  async function loadActivity() {  // change-3a3db5d6 (FR-02)
+    try {
+      activity = { entries: (await api.get('/api/dashboard/activity')).activity || [] };
+    } catch (err) {
+      activity = { entries: [], error: `Activity could not be loaded: ${err.message}` };
+    }
+    drawn = '';  // redraw compares the answer of /api/dashboard/ only
+    redraw();
   }
+
+  async function loadModels() {  // change-9d647a8e (FR-06)
+    try {
+      planner.models = await api.get('/api/chat/models');
+    } catch (err) {
+      planner.models = null;
+    }
+    planner.asked = true;
+    drawn = '';
+    redraw();
+  }
+
+  async function loadBound() {  // change-3a3db5d6 (FR-03): the newest answer is shown
+    const mine = boundRequest += 1;
+    let bound = null;
+    try { bound = await api.get('/api/chat/bound'); } catch (err) { bound = null; }
+    if (mine !== boundRequest) return;
+    planner.bound = bound;
+    drawn = '';
+    redraw();
+  }
+
+  async function loadCompliance() {  // change-3a3db5d6 (FR-09)
+    try { compliance = await api.get('/api/dashboard/compliance'); } catch (err) { compliance = { error: err.message }; }
+    drawn = '';
+    redraw();
+  }
+
+  api.on('state', data => {
+    refresh();
+    if (((data && data.areas) || []).includes('workspace')) loadCompliance();
+    if (((data && data.areas) || []).some(a => a === 'engine' || a === 'config')) loadBound();
+  });
+  api.on('activity', () => { loadActivity(); loadBound(); });
+  loadModels();  // change-3a3db5d6 (FR-03): not awaited, a provider may answer late
+  loadBound();
+  loadCompliance();  // not awaited: the linter runs for a moment
   try {
     branch = (await api.get('/api/git/')).branch || null;
   } catch (err) {
     branch = null;
   }
+  await loadActivity();
   await refresh();
 }

@@ -68,10 +68,12 @@ class PluginContext:
     """Core services passed to register(app, ctx) (design §11.0)."""
 
     def __init__(self, project_root: Path, publish: Callable[[str, Any], None],
-                 hub: Any = None) -> None:
+                 hub: Any = None, activity: Any = None) -> None:
         self.project_root = Path(project_root)
         # change-1577d969 (FR-05): the event hub; services compare hub.generation
         self.hub = hub
+        # change-3a3db5d6 (FR-02): the application's activity recorder (services/activity.py)
+        self.activity = activity
         self.ai_dir = self.project_root / "ai"
         self.write_lock = asyncio.Lock()  # design §3.2: one write lock per process
         self._publish = publish

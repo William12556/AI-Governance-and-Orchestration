@@ -89,6 +89,12 @@ stops only on an operator message (role user, a merged entry included), so
 a summarised request continues with an operator message and never with an
 assistant message, a tool call or a NO_REPLY placeholder. The last operator
 message and everything after it are still never replaced.
+
+change-3a3db5d6 (FR-01): the text of the latest project summary (event
+type summary) since the last operator message is put at the start of the
+next operator message, after the decision and approval lines. An earlier
+summary of that stretch, and a summary no operator message follows, is not
+sent. A summary never gives a message of its own.
 """
 
 from __future__ import annotations
@@ -331,20 +337,25 @@ def decision_prefixes(events: list[dict]) -> dict[int, list[str]]:
     only when their time is before its time. A line the message's content
     already starts with is left out (reject's own message names its proposal).
     change-6e97d1c0 (FR-09): approval result lines are placed the same way.
+    change-3a3db5d6 (FR-01): then the text of the latest summary event of
+    that stretch.
     """
     by_id = reviews.reviews_by_id(events)
     out: dict[int, list[str]] = {}
     waiting: list[tuple[str, dict]] = []
     last_user: int | None = None
+    summary: str | None = None  # change-3a3db5d6 (FR-01): the latest since the last operator message
     for i, e in enumerate(events):
         if e.get("type") in ("decision", "approval"):
             line = (proposals.context_line(e) if e["type"] == "decision"
                     else reviews.context_line(e, by_id))
             if line:
                 waiting.append((line, e))
+        elif e.get("type") == "summary" and isinstance(e.get("text"), str):
+            summary = e["text"]
         elif e.get("type") == "message" and e.get("role") == "user":
-            out[i] = [line for line, _ in waiting]
-            waiting = []
+            out[i] = [line for line, _ in waiting] + ([summary] if summary else [])
+            waiting, summary = [], None
             last_user = i
     if waiting and last_user is not None:
         when = _time(events[last_user].get("time"))

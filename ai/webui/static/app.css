@@ -29,6 +29,9 @@ header .brand{font-weight:600}
 .muted{color:var(--muted)}.small{font-size:12px}.err{color:var(--err)}
 nav{border-right:1px solid var(--border);padding:8px 0;overflow:auto;background:var(--panel)}
 nav button{display:flex;justify-content:space-between;align-items:center;width:100%;text-align:left;border:0;background:none;color:var(--fg);padding:8px 14px;font:inherit;cursor:pointer}
+/* change-3a3db5d6 (FR-04): the mark of a screen */
+nav .badge{font-size:11px;font-weight:600;line-height:1;padding:3px 6px;border-radius:9px;background:var(--border);color:var(--fg)}
+nav .badge.alertb{background:var(--warn);color:var(--bg)}
 nav button.active{background:var(--bg);color:var(--accent);font-weight:600;box-shadow:inset 3px 0 var(--accent)}
 main{overflow:auto;padding:18px 22px 40px}
 aside{border-left:1px solid var(--border);width:350px;display:flex;flex-direction:column;background:var(--panel);overflow:hidden}
@@ -204,6 +207,11 @@ aside.collapsed .chead .csettings{display:none}
 .pstate.rejected{border-color:var(--err);color:var(--err)}.pstate.superseded{color:var(--muted)}
 details.propbody{font-size:12px;margin:4px 0}
 .msg.prop .mtext{margin:4px 0}
+/* change-3a3db5d6 (FR-02): a line of the Dashboard's Activity */
+.dash-activity{overflow-wrap:anywhere;padding:1px 0}
+/* change-3a3db5d6 (FR-01): the project summary card */
+.msg.summary{border-left:3px solid var(--border)}
+.sumtext{font-family:inherit;font-size:13px;white-space:pre-wrap;overflow-wrap:anywhere;margin:4px 0}
 .mact[hidden]{display:none}
 .rejrow .preason{flex:1 1 160px;font-size:12.5px;padding:3px 6px}
 /* change-9796bd57 (FR-01): the primary button of every action row keeps the accent fill; a disabled
