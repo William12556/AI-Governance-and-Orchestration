@@ -259,8 +259,13 @@ ancestor_conflict() {
 # ai/ (or historic framework/ai/, skel/ai/) in the history of the framework's
 # checked-out HEAD only — not other branches, tags or stashes (N-06; A5).
 
+# change-a4efecdd (FR-08): with the versions that the resolution of a merge
+# created; -m where git does not know --diff-merges (before 2.31).
+
 BLOBS="${WORK}/blobs"
-git -C "${REPO_ROOT}" log HEAD --format= --raw --no-abbrev --no-renames \
+DIFF_MERGES="--diff-merges=separate"
+git -C "${REPO_ROOT}" log -1 "${DIFF_MERGES}" --format= HEAD > /dev/null 2>&1 || DIFF_MERGES="-m"
+git -C "${REPO_ROOT}" log HEAD "${DIFF_MERGES}" --format= --raw --no-abbrev --no-renames \
     -- ai framework/ai skel/ai 2>/dev/null \
   | awk -F'\t' '{ split($1, m, " "); p = $2; sub(/^(framework|skel)\//, "", p); sub(/^ai\//, "", p);
                    if (m[4] !~ /^0+$/) print m[4] " " p }' \
