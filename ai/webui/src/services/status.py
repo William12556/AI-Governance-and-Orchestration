@@ -45,11 +45,16 @@ change-af917615 (FR-03): without_paused() leaves the ready entries of
 paused work items (services/tasks.py paused_map) out of Waiting for you; it
 wraps the existing list in dashboard() and cached_dashboard(), whose
 entries are otherwise unchanged. The register is read on each call.
+
+change-3a3db5d6 (FR-01): project_summary() is the text of 'Summarise the
+project': open work items, Waiting for you, engine and git, from the same
+cached results, without a model call.
 """
 
 from __future__ import annotations
 
 import datetime
+import re
 import time
 from pathlib import Path
 from typing import Any
@@ -64,6 +69,10 @@ from services import tasks as tasks_service  # change-af917615 (FR-03)
 
 BUDGET_NOTICE_PCT = 80
 GIT_C_LOCALE = {"LC_ALL": "C", "LANGUAGE": "C"}  # change-c797fb0f (FR-04)
+# change-3a3db5d6 (FR-01): the project summary
+SUMMARY_HEAD = "Project summary (computed by the GUI from the project files; no model call)"
+SUMMARY_ITEMS = 20         # lines per list
+SUMMARY_LINE_CHARS = 200
 
 _cache = Cache()
 
@@ -300,3 +309,63 @@ def without_paused(result: dict[str, Any], paused: dict[str, str]) -> dict[str, 
     if len(waiting) == len(result["waiting"]):
         return result
     return {**result, "waiting": waiting}
+
+
+# --- change-3a3db5d6 (FR-01): the project summary ---
+
+def one_line(text: Any, limit: int = SUMMARY_LINE_CHARS) -> str:
+    """text on one line without control characters, at most limit characters ('…' when cut)."""
+    line = " ".join(re.sub(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]", " ", str(text)).split())
+    return line if len(line) <= limit else line[:limit - 1] + "…"
+
+
+def _summary_list(lines: list[str]) -> list[str]:
+    """At most SUMMARY_ITEMS lines, then '… and <n> more'."""
+    more = len(lines) - SUMMARY_ITEMS
+    return lines[:SUMMARY_ITEMS] + ([f"… and {more} more"] if more > 0 else [])
+
+
+def _in_screen_order(open_items: list[dict[str, Any]], manifest) -> list[dict[str, Any]]:
+    """The order of the Work items screen: current stage (manifest order), last activity, uuid."""
+    rank = {st.id: i for i, st in enumerate(manifest.stages)}
+
+    def key(it: dict[str, Any]) -> tuple:
+        last = it.get("last_activity")
+        return (rank.get(it["current_stage"], len(rank)),
+                -(datetime.datetime.fromisoformat(last).timestamp() if last else 0), it["uuid"])
+    return sorted(open_items, key=key)
+
+
+def project_summary(project_root: str | Path, hub, manifest_fn) -> str:
+    """
+    The summary of the project (change-3a3db5d6, FR-01): the open work items
+    with their stage and next action, Waiting for you, the engine and git.
+    hub None: computed without the caches. Read-only, no model call. Blocking.
+    """
+    manifest = manifest_fn()
+    if hub is None:
+        work = items_service.items(project_root, manifest)
+        dash = dashboard(project_root, manifest, work)
+    else:
+        work = items_service.cached_items(project_root, hub, lambda: manifest)
+        dash = cached_dashboard(project_root, hub, lambda: manifest)
+    open_items = _in_screen_order([it for it in work["items"] if not it["closed"]], manifest)
+    counts = ", ".join(f"{p['stage']} {p['count']}" for p in dash["pipeline"])
+    lines = [SUMMARY_HEAD, "", f"Open work items: {len(open_items)} ({counts})"]
+    rows = []
+    for it in open_items:
+        na = it["next_action"]
+        what = f"{na['who']}: {na['what']}" if na["who"] else na["what"]
+        rows.append(f"{_label(it)}: {it['current_stage'] or 'complete'}, next: {what}")
+    lines += _summary_list(rows)
+    lines += ["", f"Waiting for you: {len(dash['waiting'])}"]
+    lines += _summary_list([w["text"] for w in dash["waiting"]])
+    engine, git = dash["engine"], dash["git"]
+    lines += ["", f"Engine: {engine['status']}" + (f" ({engine['task_ref']})" if engine.get("task_ref") else "")]
+    if git["repository"]:
+        ahead = "no upstream" if git["unpushed"] is None else f"{git['unpushed']} commits not pushed"
+        name = git_service.branch(project_root) or "detached HEAD"
+        lines.append(f"Git: branch {name}, {git['changed']} changed, {ahead}")
+    else:
+        lines.append("Git: unavailable" if git.get("error") else "Git: not a git repository")
+    return "\n".join(one_line(ln) if ln else "" for ln in lines)

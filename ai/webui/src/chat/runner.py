@@ -157,6 +157,12 @@ with a role change, while no engine run is in progress.
 change-3da86f31 (FR-05): render_sessions() renders sessions of closed work
 items to ai/workspace/trace/ (services/trace.py) and removes them from the
 store (SessionStore.render_out); stored_data() lists the files below ai/chat/.
+
+change-3a3db5d6 (FR-01): summarise() posts the project summary
+(services/status.py project_summary, no model call) to the Project session
+as an event {type: summary, text, time}. The event is no message: the
+planner gets the latest one with the operator's next message
+(context.decision_prefixes).
 """
 
 from __future__ import annotations
@@ -183,6 +189,7 @@ from services import git as git_service  # change-4ada53af (FR-05, FR-06)
 from services import config_writer  # change-b5ecda1f (FR-03 to FR-05)
 from services import items as items_service
 from services import settings as settings_service  # change-3da86f31 (FR-03)
+from services import status as status_service  # change-3a3db5d6 (FR-01)
 from services import tasks as tasks_service  # change-af917615 (FR-04)
 from services import trace as trace_service  # change-3da86f31 (FR-05)
 from services import writer
@@ -423,6 +430,34 @@ class ChatService:
                       if found else None)
         return {"session": entry, "events": events, "warnings": warnings, "status": status,
                 "reply": self.running.get(session_id)}
+
+    # --- project summary (change-3a3db5d6, FR-01) ---
+
+    async def summarise(self) -> dict[str, Any]:
+        """
+        POST /api/chat/summary (change-3a3db5d6, FR-01): append the project
+        summary to the Project session, created with the default profile and
+        model when it does not exist yet; no model call and no message. 409
+        while a reply or an action of that session runs, with nothing
+        written. Returns {session, event}.
+        """
+        self._check_idle(sessions.PROJECT)
+        self._acting.add(sessions.PROJECT)  # before any await: no reply starts meanwhile
+
+        def work() -> dict[str, Any]:
+            text = status_service.project_summary(self.project_root, self.hub, self.manifest)
+            if self.store.get(sessions.PROJECT) is None:
+                profile, binding_ = self.defaults()
+                self.store.create(sessions.PROJECT, profile=profile, model=binding_)
+            event = self.store.append(sessions.PROJECT, {"type": "summary", "text": text, "time": _now()})
+            return {"session": self.store.get(sessions.PROJECT), "event": event}
+
+        try:
+            out = await asyncio.to_thread(work)
+        finally:
+            self._acting.discard(sessions.PROJECT)
+        self.publish("state", {"areas": ["chat"]})
+        return out
 
     # --- archive, restore and permanent delete (change-d94195f2, FR-03) ---
 

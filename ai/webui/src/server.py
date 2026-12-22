@@ -364,6 +364,12 @@ def _add_chat_routes(app: "web.Application", chat: "ChatService") -> None:
                                                  archived for another value; 409 refusals (FR-03)
         POST /api/chat/sessions/{id}/remove      -> {removed: id}; 409 unless archived (FR-03)
 
+    change-3a3db5d6, JSON POSTs under the security middleware:
+
+        POST /api/chat/summary                   {} -> {session, event}: the project summary, posted
+                                                 to the Project session without a model call; 409
+                                                 while a reply of that session runs (FR-01)
+
     Services run in threads or as tasks, so the poller is not blocked; the
     route handlers read the service from app[CHAT_KEY].
     """
@@ -617,6 +623,12 @@ def _add_chat_routes(app: "web.Application", chat: "ChatService") -> None:
                                                                                body.get("window")))
         return await guarded(go)
 
+    async def summary(request: web.Request) -> web.Response:  # change-3a3db5d6 (FR-01)
+        async def go():
+            await json_body(request)
+            return web.json_response(await service(request).summarise())
+        return await guarded(go)
+
     async def context_use(request: web.Request) -> web.Response:
         async def go():
             session_id = request.query.get("session", "")
@@ -641,6 +653,7 @@ def _add_chat_routes(app: "web.Application", chat: "ChatService") -> None:
     app.router.add_post("/api/chat/roles", set_role)
     app.router.add_post("/api/chat/planner-default", planner_default)
     app.router.add_post("/api/chat/context-window", context_window)
+    app.router.add_post("/api/chat/summary", summary)  # change-3a3db5d6 (FR-01)
     app.router.add_post("/api/chat/sessions/{id}/delete", delete_event)  # change-fba779c0
     app.router.add_post("/api/chat/sessions/{id}/edit", edit_event)
     app.router.add_post("/api/chat/sessions/{id}/regenerate", regenerate)

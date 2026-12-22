@@ -151,6 +151,9 @@
   item; openItem rejects for an existing session id that is neither listed
   nor loadable; the cards of the proposals that are no document name their
   kind and target (proposalTitle).
+  change-3a3db5d6 (FR-01): a summary event of the Project session is drawn as
+  a card 'Project summary' with its time and Copy; it is no message, so it
+  has no Edit or Delete and belongs to no reply group.
   Copyright (c) 2026 William Watson. MIT License.
 */
 
@@ -1061,6 +1064,15 @@ export function initChat(api) {
     return card;
   }
 
+  /* change-3a3db5d6 (FR-01): the project summary the GUI computed */
+  function summaryCard(e) {
+    const card = el('div', 'msg summary');
+    const head = el('div', 'prophead');
+    head.append(el('strong', '', 'Project summary'), el('span', 'muted small', String(e.time || '').slice(0, 16).replace('T', ' ')));
+    card.append(head, el('pre', 'sumtext', e.text || ''), actionRow(copyAction(e.text || '')));
+    return card;
+  }
+
   function actionRow(...buttons) {
     const row = el('div', 'mact');
     row.append(...buttons);
@@ -1079,6 +1091,7 @@ export function initChat(api) {
     for (const e of events) {
       if (e.type === 'proposal') { nodes.push(proposalCard(e, running || archived)); continue; }  // change-22173e83, change-dc05ba17
       if (e.type === 'review') { nodes.push(reviewCard(e, running || archived)); continue; }  // change-6e97d1c0, change-dc05ba17
+      if (e.type === 'summary') { nodes.push(summaryCard(e)); continue; }  // change-3a3db5d6 (FR-01)
       if (e.type === 'error') {
         const n = el('div', 'alert notice small');
         n.append(el('div', '', e.text));

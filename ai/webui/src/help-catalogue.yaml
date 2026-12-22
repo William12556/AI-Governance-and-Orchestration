@@ -61,6 +61,8 @@ screens:
     anchor: 140-help
 
 controls:
+  # change-3a3db5d6: the new controls of the Dashboard, Work items and Documents;
+  # shell.* and chat.*, the title bar and the chat region (FR-07).
   # shell
   shell.help: "Opens the Help screen at this screen's section of the web GUI guide."
   # dashboard
@@ -68,6 +70,7 @@ controls:
   dashboard.git-card: "Changed files and commits not pushed. Select the card to open the Git screen."
   dashboard.budget-card: "The context budget the engine reported for its last run (warn at 80 %)."
   dashboard.planner-card: "The planner model the chat uses and its provider."
+  dashboard.summarise: "Posts a summary of the project to the Project session. The GUI computes it from the project files; no model is used."
   dashboard.waiting: "A decision only you can make. Select it to open the place where you make it."
   dashboard.pipeline: "Work items by current stage. Select a count to open Work items filtered to that stage."
   dashboard.open-engine: "Opens the Engine screen."

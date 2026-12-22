@@ -204,6 +204,9 @@ aside.collapsed .chead .csettings{display:none}
 .pstate.rejected{border-color:var(--err);color:var(--err)}.pstate.superseded{color:var(--muted)}
 details.propbody{font-size:12px;margin:4px 0}
 .msg.prop .mtext{margin:4px 0}
+/* change-3a3db5d6 (FR-01): the project summary card */
+.msg.summary{border-left:3px solid var(--border)}
+.sumtext{font-family:inherit;font-size:13px;white-space:pre-wrap;overflow-wrap:anywhere;margin:4px 0}
 .mact[hidden]{display:none}
 .rejrow .preason{flex:1 1 160px;font-size:12.5px;padding:3px 6px}
 /* change-9796bd57 (FR-01): the primary button of every action row keeps the accent fill; a disabled

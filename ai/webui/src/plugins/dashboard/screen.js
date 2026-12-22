@@ -28,8 +28,10 @@
   /api/git/), Waiting for you is a table with one
   action button per entry, and Pipeline lists 'stage n' buttons with '›'
   and a note. Controls carry data-tip ids of the help catalogue (FR-02).
-  Left out, without data: Activity and 'Summarise the project'.
   (FR-07): a review entry with tests shows that line under its text.
+  change-3a3db5d6 (FR-01): the Planner card's 'Summarise the project' posts
+  the project summary (POST /api/chat/summary, no model call) and opens the
+  Project session at its end; an error stays on the card (planner.error).
   Copyright (c) 2026 William Watson. MIT License.
 */
 
@@ -91,8 +93,10 @@ function openButton(api, card, label, screen, tip) {
   return card;
 }
 
-/* change-9d647a8e (FR-06): the planner model of /api/chat/models, or its notice */
-function plannerCard(models) {
+/* change-9d647a8e (FR-06): the planner model of /api/chat/models, or its notice;
+   change-3a3db5d6 (FR-01): 'Summarise the project'; planner.error survives a redraw */
+function plannerCard(api, planner) {
+  const models = planner.models;
   const card = el('div', 'card');
   card.dataset.tip = 'dashboard.planner-card';
   card.append(el('div', 'lbl', 'Planner'));
@@ -105,6 +109,22 @@ function plannerCard(models) {
   } else {
     card.append(el('div', 'muted small', models.notice || 'No planner model configured'));
   }
+  const row = el('div', 'row dash-actions');
+  const b = el('button', 'b sm p', 'Summarise the project');
+  b.type = 'button';
+  b.dataset.tip = 'dashboard.summarise';
+  const err = el('div', 'err small', planner.error);
+  b.addEventListener('click', () => runBusy(b, async () => {
+    planner.error = err.textContent = '';
+    try {
+      await api.post('/api/chat/summary', {});
+      await api.openSession('project');
+    } catch (e) {
+      planner.error = err.textContent = `Summary: ${e.message}`;
+    }
+  }));
+  row.append(b);
+  card.append(row, err);
   return card;
 }
 
@@ -227,7 +247,7 @@ export async function render(api) {
   const root = api.element;
   let drawn = null;    // change-94f50b11 (FR-02): JSON text of the data last drawn
   let latest = null;   // the data fetched last
-  let models = null;   // change-9d647a8e (FR-06): GET /api/chat/models, read once per render
+  const planner = { models: null, error: '' };  // change-9d647a8e (FR-06): GET /api/chat/models, read once per render
   let branch = null;   // change-9d647a8e (FR-06): branch of GET /api/git/, read once per render
 
   async function refresh() {
@@ -260,7 +280,7 @@ export async function render(api) {
     cards.append(openButton(api, opens(api, engineCard(data.engine), 'engine'), 'Open engine', 'engine', 'dashboard.open-engine'),
       budgetCard(data.budget),
       openButton(api, opens(api, gitCard(data.git), 'git'), 'Open git', 'git', 'dashboard.open-git'),
-      plannerCard(models));  // change-4ada53af (FR-08); change-9d647a8e (FR-06)
+      plannerCard(api, planner));  // change-4ada53af (FR-08); change-9d647a8e (FR-06)
     const waitingHead = el('h2', '', 'Waiting for you ');
     waitingHead.append(el('span', 'muted small', data.waiting.length));
     root.replaceChildren(
@@ -273,9 +293,9 @@ export async function render(api) {
 
   api.on('state', refresh);
   try {
-    models = await api.get('/api/chat/models');  // change-9d647a8e (FR-06)
+    planner.models = await api.get('/api/chat/models');  // change-9d647a8e (FR-06)
   } catch (err) {
-    models = null;
+    planner.models = null;
   }
   try {
     branch = (await api.get('/api/git/')).branch || null;

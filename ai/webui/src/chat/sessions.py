@@ -78,6 +78,12 @@ change-6a18c2a1 (FR-05; audit-af917615 F-06):
                  null: the reviewer role's model), until its audit index is
                  accepted; kept by an index rebuild
 
+change-3a3db5d6 (FR-01):
+
+    {type: summary, text, time}
+                 a project summary computed by the GUI, in the Project
+                 session; no message, so it counts as none
+
 change-dc05ba17 (FR-02; audit-d94195f2 O-02): ID_PATTERN and UUID_PATTERN end
 with \\Z instead of $, so an id with a trailing newline is not valid.
 
