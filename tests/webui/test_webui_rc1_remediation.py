@@ -13,6 +13,9 @@ import asyncio
 import json
 import logging
 import os
+import sys
+import threading
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -21,6 +24,8 @@ import pytest
 
 import yaml
 
+import engine_control
+import fixture_project as fx
 import providers
 from chat import binding, proposals, reviews, tools
 from chat.runner import RequestError
@@ -29,17 +34,19 @@ from services import audits as audits_service
 from services import git as git_service
 from services import help as help_service
 from services import tasks as tasks_service
+from services import tests as tests_service
 from services import trace as trace_service
+from services import writer
 from test_webui_audits import ENGINE_REL, T08_REL, chat_app, post, wait_idle
 from test_webui_audits import root as audit_root  # noqa: F401 - fixture
-from test_webui_engine_screen import app_and_routes  # noqa: F401 - fixture
+from test_webui_engine_screen import FakePopen, app_and_routes, post_headers  # noqa: F401 - fixture
 from test_webui_engine_screen import root as engine_root  # noqa: F401 - fixture
 from test_webui_git import repos, sh  # noqa: F401 - fixture
 from test_webui_hardening_services import MANIFEST, before_open, engine_app, guides, write  # noqa: F401 - fixtures
 from test_webui_settings import needs_node, screen
 from test_webui_trace import CLOSED, ITEM, TRACE, document, render, say, seed, served, session_file  # noqa: F401
 from test_webui_trace import root as trace_root  # noqa: F401 - fixture
-from webui_support import PORT, TOKEN, headers, with_client
+from webui_support import HOST_HEADER, PORT, TOKEN, headers, with_client
 
 OUTSIDE = "text of a file outside the project"
 
@@ -661,3 +668,52 @@ await click('render'); await click('render-all');
 out.confirms = confirms;
 """, files=files)
     assert len(got["confirms"]) == 2 and all(NOTE in c for c in got["confirms"])
+
+
+# --- R12 (FR-06; audit-3da86f31 O-01): reads asked for by another page ---
+
+ORIGIN = f"http://{HOST_HEADER}"
+FOREIGN = [({"Origin": o}, "forbidden: foreign Origin header")
+           for o in ("http://evil.example", "null", "", f"http://localhost:{PORT}", f"https://{HOST_HEADER}",
+                     "http://127.0.0.1:9000")]
+FOREIGN += [({"Sec-Fetch-Site": s}, "forbidden: request from another site")
+            for s in ("cross-site", "same-site", "", "Same-Origin, cross-site")]
+FOREIGN += [({"Origin": ORIGIN, "Sec-Fetch-Site": "same-site"}, "forbidden: request from another site")]
+OWN = [{}, {"Origin": ORIGIN}, {"Sec-Fetch-Site": "same-origin"}, {"Sec-Fetch-Site": "none"},
+       {"Origin": ORIGIN, "Sec-Fetch-Site": "same-origin"}]
+
+
+def test_r12_reads_of_another_page_are_refused(served):  # noqa: F811
+    app, _, root, _ = served
+    # a GET of the register writes the automatic facts, so it is not only a read
+    register = write(root, "ai/task.md", "| ID | Item | Status | References |\n| --- | --- | --- | --- |\n"
+                                         f"| `{CLOSED}` | Gamma | Active | |\n")
+    before = register.read_bytes()
+
+    async def ask(client, method: str, path: str, extra: dict) -> tuple[int, dict | None]:
+        r = await client.request(method, path, headers=headers(**extra))
+        body = await r.json() if r.status == 403 and method == "GET" else None
+        r.close()  # the event stream does not end
+        return r.status, body
+
+    async def go(client):
+        for extra, message in FOREIGN:
+            for path in ("/api/tasks/", "/api/events", "/api/none"):
+                assert await ask(client, "GET", path, extra) == (403, {"error": message}), (extra, path)
+            assert (await ask(client, "HEAD", "/api/tasks/", extra))[0] == 403, extra
+            for path in ("/", "/static/app.js"):  # pages and static files as before
+                assert (await ask(client, "GET", path, extra))[0] == 200, (extra, path)
+        assert register.read_bytes() == before
+        for extra in OWN:
+            for path in ("/api/tasks/", "/api/events", "/", "/static/app.js"):
+                assert (await ask(client, "GET", path, extra))[0] == 200, (extra, path)
+            assert (await ask(client, "HEAD", "/api/tasks/", extra))[0] == 200, extra
+            assert (await ask(client, "GET", "/api/none", extra))[0] == 404
+        # without the cookie the answer stays 401; a localhost page has its own Origin
+        r = await client.get("/api/tasks/", headers=headers(cookie=None, Origin="http://evil.example"))
+        own = await client.get("/api/tasks/", headers=headers(host=f"localhost:{PORT}",
+                                                              Origin=f"http://localhost:{PORT}"))
+        assert (r.status, own.status) == (401, 200)
+        assert register.read_bytes() != before
+
+    with_client(app, go)

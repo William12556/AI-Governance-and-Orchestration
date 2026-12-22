@@ -12,6 +12,10 @@ included, and enforces, in order:
 4. Session cookie: every other request needs the cookie holding the token.
 5. Request token and Origin: every request that is not GET or HEAD also needs
    the X-AIGO-Token header and an Origin equal to the GUI's own.
+6. Reads (change-9dac8a16 FR-06; audit-3da86f31 O-01): a GET or HEAD below
+   /api/ whose Origin or Sec-Fetch-Site header names another page is refused.
+   The cookie alone does not tell: it is sent to every port of the host.
+   Without these headers the request is answered.
 
 The response hook adds the Content-Security-Policy and nosniff headers to
 every response and strips any Access-Control-* header. change-94f50b11
@@ -31,6 +35,7 @@ COOKIE_NAME = "aigo_token"
 TOKEN_HEADER = "X-AIGO-Token"
 CSP = "default-src 'self'; frame-ancestors 'none'"
 _SAFE_METHODS = ("GET", "HEAD")
+OWN_FETCH_SITES = ("same-origin", "none")  # change-9dac8a16 (FR-06); none: the operator typed the address
 NO_STORE = "no-store"  # change-94f50b11 (FR-08)
 EVENTS_PATH = "/api/events"  # change-94f50b11 (FR-08): keeps its own no-cache
 
@@ -86,6 +91,11 @@ def make_middleware(token: str, port: int):
                 return error_response(request, 403, f"forbidden: missing or wrong {TOKEN_HEADER} header")
             if request.headers.get("Origin") != "http://" + host:
                 return error_response(request, 403, "forbidden: missing or foreign Origin header")
+        elif request.path.startswith("/api/"):  # change-9dac8a16 (FR-06)
+            if any(o != "http://" + host for o in request.headers.getall("Origin", [])):
+                return error_response(request, 403, "forbidden: foreign Origin header")
+            if any(s not in OWN_FETCH_SITES for s in request.headers.getall("Sec-Fetch-Site", [])):
+                return error_response(request, 403, "forbidden: request from another site")
 
         try:
             return await handler(request)
