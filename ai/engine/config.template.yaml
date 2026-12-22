@@ -135,3 +135,11 @@ context:
 #   planner: { provider: omlx, model: "<model>" }   # default planner model (design-7d400678 §9.2)
 #   port: 8731
 #   python: "~/.venvs/ael/bin/python"   # optional; else AIGO_PYTHON or python3
+#   readable_paths: ["docs/", "logs/"]   # folders outside ai/ for the Logs screen and ad-hoc audits
+#   log_patterns: ["logs/*.log"]         # files of the Logs screen, within the readable paths
+#   framework_path: "~/src/AI-Governance-and-Orchestration"   # local framework clone, for the release check only
+#   test_targets:                        # targets of the Tests screen; without any: the built-in target local
+#     - name: "rig"
+#       location: "ssh: host-alias"      # a note; the commands use your SSH configuration
+#       run: "bin/run_tests.sh"          # required; prepare and collect are optional
+#       levels: ["system", "acceptance"]

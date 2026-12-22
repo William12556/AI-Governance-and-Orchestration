@@ -68,6 +68,7 @@ help: {}             # optional; not used yet
 | `audits` | Audits | 70 | `GET /api/audits/`, `GET /api/audits/report?path=`, `POST /api/audits/dispose`, `/issue`, `/task`, `/ask`, `/close`, `/start` | Reports of `ai/workspace/audit/` and `closed/` with findings and dispositions (issue, task, none with a reason) kept in the report; Ask planner, Close audit when every finding has a disposition; ad-hoc audit start through a planner-proposed audit index and `engine_control.start(audit=True)`; autonomy recommendation read-only (change-af917615 FR-08) |
 | `logs` | Logs | 80 | `GET /api/logs/`, `GET /api/logs/read?path=&offset=`, `POST /api/logs/collect` | Engine logs and the files of `webui.log_patterns` below `ai/` or the readable paths; filter, Follow, Collect from a test target, Ask planner about the filtered lines (change-c33c9452) |
 | `git` | Git | 90 | `GET /api/git/`, `GET /api/git/diff?path=`, `GET /api/git/diff-stat?path=`, `GET /api/git/log`, `POST /api/git/commit`, `/fetch`, `/push`, `/pull-rebase`, `/rebase-continue`, `/rebase-abort` | Changes grouped by work item, diff, commit of selected paths, Draft message with planner, remote ahead and behind, Fetch, Push, a rejected push with Pull (rebase), then push, a stopped rebase with Continue and Abort, history with chips (change-4ada53af FR-04) |
+| `settings` | Settings | 100 | `GET /api/settings/`, `POST /api/settings/`, `GET /api/settings/data`, `POST /api/settings/trace`, `GET /api/settings/release` | One draft of the settings in `ai/config.yaml` over the tabs Roles, Gates, Loop, Access, Testing and Web GUI, validated together and written once with comments kept; provider status; stored chat files with rendering of completed sessions to `ai/workspace/trace/`; release check against a local framework clone; installed screens (change-3da86f31) |
 | `help` | Help | 110 | `GET /api/help/`, `GET /api/help/guide?name=` | Guides of `ai/governance/<model>/doc/`, `ai/engine/doc/` and `ai/webui/doc/` rendered as text, search across guides, the Show tips switch, Ask the planner; help texts of the manifest and `help-catalogue.yaml` for the tips and the shell's help button (change-9d647a8e FR-01 to FR-03) |
 
 All use the services in `ai/webui/src/services/` (change-1577d969, change-b82c3087).
@@ -85,6 +86,7 @@ All use the services in `ai/webui/src/services/` (change-1577d969, change-b82c30
 | 1.2 | 2026-12-04 | §4.0 core plugin docs (change-b82c3087) |
 | 1.3 | 2026-12-19 | §4.0 core plugins tests and logs (change-c33c9452) |
 | 1.4 | 2026-12-19 | §4.0 core plugins engine and git (change-4ada53af FR-09) |
+| 1.5 | 2026-12-22 | §4.0 core plugins settings (change-3da86f31 FR-07), tasks and audits (change-af917615) and help (change-9d647a8e) |
 
 ---
 

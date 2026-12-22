@@ -68,7 +68,7 @@ Stop the GUI with Ctrl-C in its terminal. Engine runs continue; on the next star
 - **Navigation:** the screens in a fixed order. Select one to show it in the context panel.
 - **Context panel:** the active screen. Each screen's title has a help button **?** that opens this guide at the screen's section in the Help screen.
 - **Chat region:** the planner chat with its sessions list (§15.0). **Hide** collapses it, **Chat** opens it again; in Over/under the divider above it sets its height. The GUI remembers the layout, the divider position and whether the chat is open.
-- **Tips:** most controls, status chips and stage names show a short explanation when the pointer rests on them. Tips are switched off and on in the Help screen (**Show mouse-over tips**); the choice is kept by the browser.
+- **Tips:** most controls, status chips and stage names show a short explanation when the pointer rests on them. Tips are switched off and on in the Help screen (**Show mouse-over tips**) or in Settings, tab Web GUI; the choice is kept by the browser.
 
 Screens update when project files, the engine state or the configuration change, without a reload. A screen does not redraw while you are typing or selecting in it; it catches up afterwards.
 
@@ -210,12 +210,50 @@ This section describes the Audits screen as designed (design-7d400678 §7.9). Th
 
 ## 13.0 Settings
 
-This section describes the Settings screen as designed (design-7d400678 §7.11). The screen is delivered with batch B2 of release candidate 1; until then `ai/config.yaml` is edited by hand, and the chat drawer's Model tab sets the planner, worker and reviewer models.
+This screen shows and edits the project's settings in `ai/config.yaml`. It was delivered with batch B2 of release candidate 1, as designed (design-7d400678 §7.11). `ai/config.yaml` can still be edited by hand.
 
-- Tabs: Providers, Roles, Gates, Loop, Access, Testing, Web GUI, Stored data, Release and Screens.
-- Changes are kept as a draft across tabs. **Save** validates all values together and writes `ai/config.yaml` once, or lists every error and writes nothing; **Discard** drops the draft.
-- Access holds the readable paths and log patterns, Testing the test targets, Web GUI the tips switch (it then moves there from the Help screen).
-- Stored data lists the files of `ai/chat/` and renders sessions of completed work items to `ai/workspace/trace/`. Release shows the installed governance version and the update command.
+**Draft and Save**
+
+- The tabs Roles, Gates, Loop, Access, Testing and Web GUI edit one draft. It is kept when you change the tab or the screen, not when you reload the page.
+- **Save** checks all values together and writes the file once, or lists every error with its tab and writes nothing. **Discard** drops the draft.
+- Save changes only the lines of the changed values; comments and all other lines stay as they are.
+- When the file changes outside the screen, the new values appear and your own changes are kept. Nothing is saved until you select **Save**.
+
+**Tabs**
+
+| Tab | Content | A change applies |
+|---|---|---|
+| Providers | Kind, endpoint, where the key comes from, and whether the provider answers. Display only; a key is never shown. | – |
+| Roles | Models of the worker, the reviewer and the planner. Worker and reviewer cannot be changed while an engine run is in progress. | Worker and reviewer: next run. Planner: new sessions |
+| Gates | The command of each gate of the governance model. An empty field uses the model's own command. | Next run |
+| Loop | The limits of an engine run. An empty field shows what the engine uses without the key. | Next run |
+| Access | Folders outside `ai/` that the Logs screen and ad-hoc audits may read, and the log patterns within them. | At once |
+| Testing | The test targets of the Tests screen. | At once |
+| Web GUI | Port, framework path and the tips switch, which is also on the Help screen. | Port: next start. Tips and framework path: at once |
+| Stored data | The files of `ai/chat/`, and rendering to the trace. | – |
+| Release | The installed governance version, the version of the clone at the framework path, and the update command. | – |
+| Screens | The installed screens and their folders. | – |
+
+**Layouts that Save refuses**
+
+Save does not guess. It refuses a change, names the key and writes nothing when the place in `ai/config.yaml` has one of these forms:
+
+- a comment inside a list that would be rewritten;
+- a parent key or a gate written in braces on one line (`loop: { ... }`);
+- a text over several lines, an anchor, alias or merge key, a tab in the indentation, or a key that occurs twice.
+
+Then edit the file by hand: make the change there, or write the entry with one key per line and save again. A field whose value has the wrong type is shown but cannot be edited; correct it in the file.
+
+**Rendering to the trace**
+
+- **Render to trace** writes a session as Markdown to `ai/workspace/trace/session-<uuid>.md` and then removes the original; a further session of the same work item gets `.2.md`, `.3.md` and so on. **Render all completed sessions to trace** does this for every session it can.
+- A session can be rendered when its work item is closed, no reply is running, no proposal is pending and no review is open.
+- Kept: the messages, tool calls, proposals and reviews with their outcome, and errors, each with its time. Left out: the planner's reasoning, the results of tool calls, statistics and deleted messages.
+- The file is not committed for you; commit it on the Git screen.
+
+**Framework path and Release**
+
+Set the framework path to a local clone of the framework, for example `~/src/AI-Governance-and-Orchestration`. **Check for release** compares its version with the installed one and shows the command to run in a terminal. The GUI does not update itself and uses no network for this; update the clone with `git pull` first.
 
 [Return to Table of Contents](#table-of-contents)
 
@@ -295,6 +333,7 @@ Typical messages to the planner, in the session named:
 | Version | Date | Description |
 |---|---|---|
 | 1.0 | 2026-12-21 | Initial document (change-9d647a8e FR-04; requirements-7d400678 DEP-08; dev/task.md R-08) |
+| 1.1 | 2026-12-22 | §13.0: the delivered Settings screen; §3.0: tips switch in both places (change-3da86f31 FR-07) |
 
 ---
 

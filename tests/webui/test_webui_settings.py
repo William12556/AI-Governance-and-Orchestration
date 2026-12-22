@@ -26,6 +26,7 @@ import fixture_project as fx
 from chat import runner
 from manifest import load_manifest, locate_manifest
 from services import config_writer as cw
+from services import help as help_service
 from services import release, settings
 
 MANIFEST = load_manifest(locate_manifest(str(REPO / "ai" / "governance")))
@@ -944,3 +945,49 @@ def test_t16_static_checks():
         assert banned not in text, banned
     assert re.findall(r"^import .* from '([^']+)'", text, re.M) == ["/static/busy.js"]
     assert text.count("window.confirm(") == 1
+
+
+@needs_node
+def test_t16_every_control_has_a_text_in_the_catalogue(tmp_path):
+    """The ids that the screen gives its controls in every tab, a locked field and stored sessions included."""
+    row = {"path": "ai/chat/sessions/item-ccccccc3.jsonl", "size": 1, "last_use": "2026-12-22T10:00:00+00:00", "archived": False,
+           "session": "item-ccccccc3", "title": "T", "item": {"uuid": "ccccccc3", "state": "closed"}, "can_render": True, "reason": None}
+    got = screen(tmp_path, r"""
+out.ids = []; out.bare = [];
+for (const t of TABS) {
+  await click(`tab-${t}`); await tick();
+  if (t === 'release') { await click('check-release'); await tick(); }
+  for (const n of all().filter(x => ['BUTTON', 'INPUT', 'SELECT', 'TEXTAREA'].includes(x.tagName))) {
+    if (n.dataset.tip) out.ids.push(n.dataset.tip); else out.bare.push(n.textContent);
+  }
+}
+""", CONFIG.replace("max_iterations: 5 ", "max_iterations: many ") + TARGETS, files=[row], release={
+        "installed": "1", "framework_path": "", "latest": None, "state": "unknown", "note": "n", "command": "c"})
+    controls = help_service.load_catalogue()["controls"]
+    texts = {k for k in controls if k.startswith("settings.")}
+    assert got["bare"] == []
+    # max_iterations is the locked field of this run
+    assert set(got["ids"]) | {"settings.loop-max-iterations"} == texts
+
+
+def test_t16_catalogue_and_guide():
+    catalogue = help_service.load_catalogue()
+    assert catalogue["screens"]["settings"]["title"] == "Settings"
+    assert catalogue["screens"]["settings"]["anchor"] == "130-settings"
+    source = (REPO / "ai/webui/src/help-catalogue.yaml").read_text(encoding="utf-8")
+    assert "still has to add" not in source
+    guide = (REPO / "ai/webui/doc/guide-webui.md").read_text(encoding="utf-8")
+    part = guide[guide.index("## 13.0 Settings"):guide.index("## 14.0 Help")]
+    for name in ("Providers", "Roles", "Gates", "Loop", "Access", "Testing", "Web GUI", "Stored data", "Release", "Screens"):
+        assert f"| {name} |" in part, name
+
+
+def test_t16_template_names_the_new_keys_and_reads_as_configuration(tmp_path):
+    """The commented webui: block of config.template.yaml, uncommented, is accepted by the view."""
+    lines = TEMPLATE[TEMPLATE.index("# webui:"):].splitlines()
+    data = yaml.safe_load("\n".join(line[2:] for line in lines))
+    assert set(data["webui"]) == {"planner", "port", "python", "readable_paths", "log_patterns", "framework_path", "test_targets"}
+    root = project_at(tmp_path / "proj", yaml.safe_dump(data))
+    view = settings.view(root, MANIFEST)
+    assert view["locked"] == {} and view["values"]["test_targets"] == data["webui"]["test_targets"]
+    assert settings._target_errors(view["values"]["test_targets"]) == []

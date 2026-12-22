@@ -39,6 +39,7 @@ const TARGET_FIELDS = [['name', 'Name', ''], ['location', 'Location', ''], ['pre
 const REQUIRED = ['name', 'run'];
 const KEPT = 'ai/config.yaml changed outside this screen; your changes are kept.';
 const COPIED_MS = 1500;
+const TIPS = 'settings';
 
 const held = { view: null, base: null, draft: null, tab: 'providers', errors: [], notice: '', newPath: '', seq: 0 };
 
@@ -103,10 +104,13 @@ function el(tag, className, text) {
   return node;
 }
 
+/* The control's entry settings.<name> of help-catalogue.yaml (FR-07) */
+function setTip(node, name) { node.dataset.tip = [TIPS, name].join('.'); }
+
 function button(label, tip, onClick, className) {
   const b = el('button', className || 'b sm', label);
   b.type = 'button';
-  b.dataset.tip = `settings.${tip}`;
+  setTip(b, tip);
   b.addEventListener('click', () => runBusy(b, onClick));
   return b;
 }
@@ -216,7 +220,7 @@ export async function render(api) {
     tabs.replaceChildren(...TABS.map(([id, label]) => {
       const b = el('button', id === held.tab ? 'on' : null, label);
       b.type = 'button';
-      b.dataset.tip = `settings.tab-${id}`;
+      setTip(b, `tab-${id}`);
       b.setAttribute('aria-pressed', String(id === held.tab));
       b.addEventListener('click', () => { held.tab = id; draw(); if (id === 'data') loadFiles(); });
       return b;
@@ -334,7 +338,7 @@ export async function render(api) {
     node.placeholder = (options || {}).placeholder || '';
     if ((options || {}).numeric) node.inputMode = 'numeric';
     node.setAttribute('aria-label', label);
-    node.dataset.tip = `settings.${tip}`;
+    setTip(node, tip);
     node.addEventListener('input', () => { onText(node.value.trim()); edited(); });
     return node;
   }
@@ -347,7 +351,7 @@ export async function render(api) {
     node.value = String(read(held.draft, name) ?? '');
     node.disabled = true;
     node.setAttribute('aria-label', name);
-    node.dataset.tip = 'settings.locked';
+    setTip(node, 'locked');
     box.append(node, el('div', 'note', reason));
     return box;
   }
@@ -402,7 +406,7 @@ export async function render(api) {
   function select(tip, label, options, onChange) {
     const node = el('select');
     node.setAttribute('aria-label', label);
-    node.dataset.tip = `settings.${tip}`;
+    setTip(node, tip);
     node.append(...options);
     node.addEventListener('change', () => { onChange(node.value); edited(); });
     return node;
@@ -493,7 +497,7 @@ export async function render(api) {
       text.value = held.newPath;
       text.placeholder = 'e.g. docs/';
       text.setAttribute('aria-label', 'New readable path');
-      text.dataset.tip = 'settings.new-path';
+      setTip(text, 'new-path');
       text.addEventListener('input', () => { held.newPath = text.value; });
       const add = button('Add', 'add-path', () => {
         const value = text.value.trim();
@@ -557,7 +561,7 @@ export async function render(api) {
     const tips = el('input');
     tips.type = 'checkbox';
     tips.checked = !!api.tips();
-    tips.dataset.tip = 'settings.tips';
+    setTip(tips, 'tips');
     tips.addEventListener('change', () => api.setTips(tips.checked));  // at once; not part of the draft
     const tipsLabel = el('label', 'small');
     tipsLabel.append(tips, document.createTextNode(' show (applies at once)'));
@@ -652,7 +656,7 @@ export async function render(api) {
       if (r.note) out.push(el('div', 'alert info', r.note));
       const copy = el('button', 'b sm', 'Copy');
       copy.type = 'button';
-      copy.dataset.tip = 'settings.copy';
+      setTip(copy, 'copy');
       copy.addEventListener('click', async () => {
         try { await navigator.clipboard.writeText(r.command); copy.textContent = 'Copied'; } catch { copy.textContent = 'Copy failed'; }
         setTimeout(() => { copy.textContent = 'Copy'; }, COPIED_MS);
