@@ -282,7 +282,7 @@ def root(request) -> Path:
     return request.getfixturevalue("trace_root" if "served" in request.fixturenames else "engine_root")
 
 
-# --- R6 (FR-03; audit-a0ffeb1d O-03): the Engine screen follows no link ---
+# --- R6 (FR-03; audit-a0ffeb1d F-02): the Engine screen follows no link ---
 
 LOG = "engine_20261222-1{:05d}.LOG"
 LINE = "2026-12-22 10:00:00,000 INFO "
@@ -366,7 +366,7 @@ def test_r6_the_folder_replaced_during_the_read(engine_app, app_and_routes, monk
     assert published == []
 
 
-# --- R7 (FR-03; audit-a0ffeb1d F-02): the diff of an untracked link ---
+# --- R7 (FR-03; audit-a0ffeb1d O-03): the diff of an untracked link ---
 
 def test_r7_diff_of_untracked_links(repos, outside):  # noqa: F811
     work, _ = repos
@@ -672,7 +672,7 @@ out.confirms = confirms;
     assert len(got["confirms"]) == 2 and all(NOTE in c for c in got["confirms"])
 
 
-# --- R12 (FR-06; audit-3da86f31 O-01): reads asked for by another page ---
+# --- R12 (FR-06; audit-a0ffeb1d O-02): reads asked for by another page ---
 
 ORIGIN = f"http://{HOST_HEADER}"
 FOREIGN = [({"Origin": o}, "forbidden: foreign Origin header")

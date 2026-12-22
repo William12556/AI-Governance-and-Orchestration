@@ -47,7 +47,7 @@ Engine log formats read here (orchestrator.py; format
 - stop:      'engine stopped by request at iteration <i> phase <phase>'
 - end:       'engine end rc=<n>'
 
-change-9dac8a16 (FR-03; audit-a0ffeb1d O-03): run logs, the state texts and
+change-9dac8a16 (FR-03; audit-a0ffeb1d F-02): run logs, the state texts and
 the context budget are read through plainfiles, so no symbolic link in the
 state folder or the archive shows a file outside them.
 

@@ -23,7 +23,7 @@ change-a5bd4fe1 (audit-caab2052 L-02): a write path that cannot be resolved is
 refused.
 change-f7120c1b (FR-02): STOP and STOPPED.md are signal files, so the worker
 can neither write nor delete them; the engine and engine_control still do.
-change-9dac8a16 (FR-02; audit-6a18c2a1 O-01): the worker cannot write in the
+change-9dac8a16 (FR-02; audit-6a18c2a1 F-01): the worker cannot write in the
 folder of the audit records (AUDIT_FOLDER) that the orchestrator passes to
 check(), except files that the T03 deliverables name.
 """

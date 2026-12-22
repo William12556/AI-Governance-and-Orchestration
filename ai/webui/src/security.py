@@ -12,7 +12,7 @@ included, and enforces, in order:
 4. Session cookie: every other request needs the cookie holding the token.
 5. Request token and Origin: every request that is not GET or HEAD also needs
    the X-AIGO-Token header and an Origin equal to the GUI's own.
-6. Reads (change-9dac8a16 FR-06; audit-3da86f31 O-01): a GET or HEAD below
+6. Reads (change-9dac8a16 FR-06; audit-a0ffeb1d O-02): a GET or HEAD below
    /api/ whose Origin or Sec-Fetch-Site header names another page is refused.
    The cookie alone does not tell: it is sent to every port of the host.
    Without these headers the request is answered.

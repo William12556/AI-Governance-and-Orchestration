@@ -130,7 +130,7 @@ def test_r5_the_engine_archives_as_before(orch, project):
     assert _archive(orch, project, b"# Report\n") == (b"# Report\n", [])
 
 
-# --- R6 (FR-03; audit-a0ffeb1d O-03): run logs and state files behind links ---
+# --- R6 (FR-03; audit-a0ffeb1d F-02): run logs and state files behind links ---
 
 STAMP = "2026-12-22 10:00:00,000 INFO "
 OUTSIDE = STAMP + "engine task=text of a file outside the project"
