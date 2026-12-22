@@ -49,8 +49,8 @@ export async function showSession(api, out) {
 }
 
 /* change-a4efecdd (FR-03): tips of the status keywords of ai/task.md (governance P00.20) */
-const STATUS_TIP = { Active: 'tasks.status-active', Planned: 'tasks.status-planned', 'Open — not raised': 'tasks.status-open',
-  Deferred: 'tasks.status-deferred', Parked: 'tasks.status-parked' };
+const STATUS_TIP = { Active: 'register.status-active', Planned: 'register.status-planned', 'Open — not raised': 'register.status-open',
+  Deferred: 'register.status-deferred', Parked: 'register.status-parked' };
 
 export async function render(api) {
   const root = api.element;

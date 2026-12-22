@@ -61,7 +61,7 @@ function chip(text, className, tip) {
 
 /* change-a4efecdd (FR-03): tips of the stage states, engine outcomes and audit states */
 const STATE_TIP = { done: 'items.state-done', current: 'items.state-current', pending: 'items.state-pending' };
-const AUDIT_TIP = { open: 'audits.state-open', closed: 'audits.state-closed' };
+const AUDIT_TIP = { open: 'audit.state-open', closed: 'audit.state-closed' };
 const outcomeTip = o => ({ running: 'engine.state-running', SHIPPED: 'engine.state-ship', BLOCKED: 'engine.state-blocked',
   stopped: 'engine.state-stopped' }[o] || (/^rc=/.test(o || '') ? 'engine.state-ended' : null));
 
