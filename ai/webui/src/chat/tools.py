@@ -282,7 +282,8 @@ class ToolSet:
                  "message: a Conventional Commits message whose first line is at most "
                  f"{proposals.COMMIT_SUBJECT_MAX} characters, '<type>[(scope)]: <description>' with type "
                  "feat, fix, docs, test, refactor, chore, style, perf, build or ci, optionally followed "
-                 "by a blank line and a body. An invalid proposal returns an error listing every problem.",
+                 "by a blank line and a body without trailer lines such as Signed-off-by. An invalid proposal "
+                 "returns an error listing every problem.",
                  _schema({"paths": {"type": "array", "items": {"type": "string"},
                                     "description": "the changed files to commit"},
                           "message": {"type": "string", "description": "the commit message"}},

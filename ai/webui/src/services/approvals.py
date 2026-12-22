@@ -32,6 +32,11 @@ writer.LOCK, so the approval follows the commit with no write between them.
 A failed commit raises ApprovalError 422 with git's first error line and
 nothing is approved or written. The commit changes no blob hash, so the
 review stays bound. The result then carries hash, the new commit.
+
+change-a0ffeb1d (FR-03; audit-4ada53af F-06): on_commit(hash) is called
+directly after that commit, so the caller records it whatever happens
+later. A later failure, raised or returned, says 'the commit <short hash>
+was made' in the first line of its message.
 """
 
 from __future__ import annotations
@@ -85,14 +90,21 @@ def run_approve(project_root: str | Path, uuid: str, stage: str, python: str | N
     return False, (proc.stderr.strip() or proc.stdout.strip() or f"approve.py exit status {proc.returncode}")
 
 
+def _with_commit(text: str, committed: str) -> str:
+    """text with 'the commit <short hash> was made' added to its first line (change-a0ffeb1d, FR-03)."""
+    first, *rest = text.splitlines() or ["the approval failed"]
+    return "\n".join([f"{first.rstrip()}; the commit {committed[:7]} was made", *rest])
+
+
 def approve(project_root: str | Path, manifest: Any, uuid: str, stage: str, *,
             check: Callable[[], None] | None = None, python: str | None = None,
             timeout: float | None = None, linter_timeout: float = writer.LINTER_TIMEOUT,
-            commit_first: tuple[list[str], str, str | None] | None = None) -> dict[str, Any]:
+            commit_first: tuple[list[str], str, str | None] | None = None,
+            on_commit: Callable[[str], None] | None = None) -> dict[str, Any]:
     """
     Run one approval (module docstring). Returns {state, message, status_set,
     status_undone} (change-81d5b289, FR-08), and hash with commit_first
-    (change-4ada53af, FR-06).
+    (change-4ada53af, FR-06); on_commit: module docstring (change-a0ffeb1d).
     Raises ApprovalError (409: the stage no longer needs approval; 404:
     unknown work item) or WriteError (422: linter ERROR on the status
     change), with nothing written.
@@ -113,21 +125,39 @@ def approve(project_root: str | Path, manifest: Any, uuid: str, stage: str, *,
                 committed = git_service.commit_locked(root, paths, message, trailer)
             except git_service.GitError as e:
                 raise ApprovalError(422, f"commit failed: {e}") from e
-        extra = {"hash": committed} if committed else {}
-        kind = stage_kind(manifest, stage)
-        completed = (writer.complete_status_locked(root, manifest, kind, uuid, timeout=linter_timeout)
-                     if kind else None)
-        status_set, before = completed if completed else (None, None)
-        try:
-            ok, text = run_approve(root, uuid, stage, python, timeout)
-        except BaseException:
-            if status_set is not None:
-                writer.restore(root, status_set["path"], before)
+        if committed is None:
+            return _after_check(root, manifest, uuid, stage, python, timeout, linter_timeout)
+        try:  # change-a0ffeb1d (FR-03): the commit is recorded before anything that can fail
+            if on_commit is not None:
+                on_commit(committed)
+            result = _after_check(root, manifest, uuid, stage, python, timeout, linter_timeout)
+        except (ApprovalError, writer.WriteError) as e:
+            e.message = _with_commit(e.message, committed)
+            e.args = (e.message,)
             raise
-        if ok:
-            return {"state": "approved", "message": text, "status_set": status_set, "status_undone": False,
-                    **extra}
+        except Exception as e:  # noqa: BLE001 - reported to the operator with the commit
+            raise ApprovalError(500, _with_commit(f"{type(e).__name__}: {e}", committed)) from e
+        if result["state"] != "approved":
+            result["message"] = _with_commit(result["message"], committed)
+        return {**result, "hash": committed}
+
+
+def _after_check(root: Path, manifest: Any, uuid: str, stage: str, python: str | None,
+                 timeout: float | None, linter_timeout: float) -> dict[str, Any]:
+    """Steps 2 to 4 of approve() (module docstring), writer.LOCK held; its result without hash."""
+    kind = stage_kind(manifest, stage)
+    completed = (writer.complete_status_locked(root, manifest, kind, uuid, timeout=linter_timeout)
+                 if kind else None)
+    status_set, before = completed if completed else (None, None)
+    try:
+        ok, text = run_approve(root, uuid, stage, python, timeout)
+    except BaseException:
         if status_set is not None:
             writer.restore(root, status_set["path"], before)
-        return {"state": "failed", "message": text, "status_set": None,
-                "status_undone": status_set is not None, **extra}  # change-81d5b289 (FR-08)
+        raise
+    if ok:
+        return {"state": "approved", "message": text, "status_set": status_set, "status_undone": False}
+    if status_set is not None:
+        writer.restore(root, status_set["path"], before)
+    return {"state": "failed", "message": text, "status_set": None,
+            "status_undone": status_set is not None}  # change-81d5b289 (FR-08)

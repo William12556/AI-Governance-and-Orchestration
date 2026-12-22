@@ -1715,19 +1715,25 @@ class ChatService:
         Accept a commit proposal (FR-05): validate again, commit with the
         planner trailer and record the hash; with an open linked review,
         commit and approve under one hold of writer.LOCK (FR-06). Blocking.
-        Returns {hash, approved, view}.
+        Returns {hash, approved, view}. change-a0ffeb1d (FR-03): with an open
+        review, 409 unless the paths are exactly the review's uncommitted
+        documents; checked first, so that a document committed meanwhile is
+        named, and again inside the lock.
         """
         raw = self._pending(session_id, proposal_id)["proposal"]
+        review_id = raw.get("review")
+        events, _ = self.store.visible(session_id)
+        review = reviews.find(events, review_id) if isinstance(review_id, str) else None
+        linked = review is not None and reviews.state(events, review_id) == reviews.OPEN
+        if linked:
+            self._check_review_paths(review, raw.get("paths"))
         proposal, problems = proposals.validate_commit(self.project_root, {
             "paths": raw.get("paths"), "message": raw.get("message")})
         if problems:
             raise RequestError(422, "Proposal no longer valid: " + "; ".join(problems))
         trailer = f"Co-Authored-By: planner ({self._proposal_model(session_id, proposal_id)})"
-        review_id = raw.get("review")
-        events, _ = self.store.visible(session_id)
-        review = reviews.find(events, review_id) if isinstance(review_id, str) else None
         approved = False
-        if review is not None and reviews.state(events, review_id) == reviews.OPEN:
+        if linked:
             result = self._approve_locked(session_id, review_id, review["uuid"], review["stage"],
                                           commit_first=(proposal["paths"], proposal["message"], trailer),
                                           proposal_id=proposal_id)
@@ -1741,6 +1747,17 @@ class ChatService:
             proposals.decide(self.store, session_id, proposal_id, "accepted", hash=h)
         self.publish("state", {"areas": ["git"]})
         return {"hash": h, "approved": approved, "view": self.view(session_id, fresh=True)}
+
+    def _check_review_paths(self, review: dict, paths: Any) -> None:
+        """409 unless paths are exactly the review's uncommitted documents, as sets (change-a0ffeb1d, FR-03)."""
+        needed = set(self._review_paths(review["uuid"], review["stage"]))
+        given = set(paths or [])
+        if given == needed:
+            return
+        parts = [f"{label}: {', '.join(sorted(found))}" for label, found in
+                 (("missing", needed - given), ("in excess", given - needed)) if found]
+        raise RequestError(409, "the proposal does not name exactly the review's uncommitted documents; "
+                                f"use Commit first again ({'; '.join(parts)})", "paths")
 
     def _review_paths(self, uuid: str, stage: str) -> list[str]:
         """The uncommitted stage documents of uuid as repository-relative paths (FR-06). Blocking."""
@@ -2144,7 +2161,8 @@ class ChatService:
         approvals.approve with the review check (change-81d5b289, FR-04 (c))
         and the approval event; change-4ada53af (FR-06): commit_first is
         passed on, and the accepted decision of proposal_id is appended as
-        soon as the commit exists. Blocking. Returns approve()'s result.
+        soon as the commit exists (change-a0ffeb1d, FR-03: in on_commit, so
+        a later failure does not lose it). Blocking. Returns approve()'s result.
         """
         manifest = self.manifest()
 
@@ -2158,11 +2176,17 @@ class ChatService:
                     raise RequestError(409, f"review {review_id} is superseded: {reason}", "review")
                 raise RequestError(409, f"review {review_id} is superseded: {reason}; "
                                         f"open a new review with Review and approve", "review")
+            if proposal_id is not None and commit_first is not None:  # change-a0ffeb1d (FR-03)
+                self._check_review_paths(review, commit_first[0])
+
+        def committed(commit: str) -> None:
+            """change-a0ffeb1d (FR-03): directly after the commit, before any later step."""
+            if proposal_id is not None:
+                proposals.decide(self.store, session_id, proposal_id, "accepted", hash=commit)
+            self.publish("state", {"areas": ["git"]})
 
         result = approvals_service.approve(self.project_root, manifest, uuid, stage, check=check,
-                                           commit_first=commit_first)
-        if proposal_id is not None and result.get("hash"):
-            proposals.decide(self.store, session_id, proposal_id, "accepted", hash=result["hash"])
+                                           commit_first=commit_first, on_commit=committed)
         reviews.record_approval(self.store, session_id, review_id, result["state"], result["message"],
                                 result["status_set"], result["status_undone"])  # change-81d5b289 (FR-08)
         if commit_first is not None:

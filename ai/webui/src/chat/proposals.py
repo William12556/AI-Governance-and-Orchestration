@@ -52,8 +52,10 @@ change-4ada53af (FR-05): commit proposals.
                          list, all in the current git status (services/git.py
                          check_paths); message non-empty, first line at most
                          COMMIT_SUBJECT_MAX characters and matching
-                         COMMIT_SUBJECT (Conventional Commits). Every problem
-                         is listed, as validate() does.
+                         COMMIT_SUBJECT (Conventional Commits); no body line
+                         that starts with a word ending in '-by:', a trailer
+                         (change-a0ffeb1d, FR-03). Every problem is listed,
+                         as validate() does.
     record()             a commit proposal is stored as {id, kind: commit,
                          paths, message, summary, state, review?} (review:
                          the r-id of the commit-first request it answers,
@@ -117,6 +119,7 @@ REMOVED_REASON = "Its reply was removed."            # change-b93e1a9b (FR-06)
 COMMIT_KIND = "commit"                               # change-4ada53af (FR-05)
 COMMIT_SUBJECT = re.compile(r"^(feat|fix|docs|test|refactor|chore|style|perf|build|ci)(\([^)]+\))?!?: .+$")
 COMMIT_SUBJECT_MAX = 72
+COMMIT_TRAILER = re.compile(r"^\s*\S*-by:", re.IGNORECASE)  # change-a0ffeb1d (FR-03)
 TASK_KIND = "task"                                   # change-af917615 (FR-04)
 DISPOSITIONS_KIND = "dispositions"                   # change-af917615 (FR-06)
 AUDIT_INDEX_KIND = "audit-index"                     # change-af917615 (FR-07)
@@ -635,6 +638,10 @@ def validate_commit(project_root: str | Path, args: Any) -> tuple[dict | None, l
         if not COMMIT_SUBJECT.match(subject):
             problems.append("message: the first line must be '<type>[(scope)][!]: <description>' with type one "
                             "of feat, fix, docs, test, refactor, chore, style, perf, build, ci")
+        for line in message.strip().splitlines()[1:]:  # change-a0ffeb1d (FR-03): a commit typed in Git may have them
+            if COMMIT_TRAILER.match(line):
+                problems.append(f"message: the line '{line.strip()[:80]}' is a trailer; leave it out, "
+                                "the GUI adds the Co-Authored-By trailer")
     if problems:
         return None, problems
     return {"kind": COMMIT_KIND, "paths": list(dict.fromkeys(paths_)), "message": message.strip(),

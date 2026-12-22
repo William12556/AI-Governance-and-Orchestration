@@ -21,13 +21,17 @@ import yaml
 
 import engine_control
 import fixture_project as fx
-from chat import tools
+from chat import proposals, tools
 from manifest import load_manifest, locate_manifest
+from proposal_support import create
+from services import approvals as approvals_service
 from services import audits as audits_service
 from services import help as help_service
 from services import logs as logs_service
 from services import tests as tests_service
 from services import writer
+from test_webui_commit_first import U, events_of, head, log, make_app, post, wait_idle
+from test_webui_commit_first import root as chat_root  # noqa: F401 - fixture
 from test_webui_c2_remediation import BUSY_JS, DOM_JS
 from test_webui_engine_screen import FakePopen, app_and_routes, post_headers  # noqa: F401 - fixture
 from test_webui_engine_screen import root as engine_root  # noqa: F401 - fixture
@@ -449,6 +453,131 @@ out.count = [posts.length, confirms.length];
     assert got["alerts"] == [INDEX_NOTE] and got["refused"] == [0, 1]
     assert got["posts"] == ["/api/engine/start"] and all(INDEX_NOTE in c for c in got["confirms"])
     assert got["after"] == [] and got["count"] == [2, 2]
+
+
+# --- H8 to H10 (FR-03): commit-first ---
+
+def _review_with_two_documents(root: Path) -> list[str]:
+    """The two uncommitted documents of the change stage of U."""
+    first = create(root, "change", U)["path"]
+    second = str(Path(first).with_name(f"change-{U}-second.md"))
+    write(root, second, (root / first).read_text())
+    return sorted([first, second])
+
+
+def _commit_first(server, root: Path, docs, paths, *, before_accept=lambda: None, accepts: int = 1) -> dict:
+    """Open the review of U, record a commit proposal of paths for it and accept it."""
+    app, svc = make_app(server, root, planner=False)
+    start = head(root)
+
+    async def go(client):
+        status, body = await post(client, "/api/reviews", {"uuid": U, "stage": "change"})
+        assert status == 201, body
+        rid, sid = body["review"]["id"], body["session"]["id"]
+        assert sorted(d["path"] for d in body["review"]["documents"]) == docs
+        pid = proposals.record(svc.store, sid, {"kind": "commit", "paths": paths, "summary": "docs: x",
+                                                "message": "docs: change documents", "review": rid})
+        before_accept()
+        answers = [await post(client, f"/api/proposals/{pid}/accept", {"session": sid}) for _ in range(accepts)]
+        events = events_of(root, sid)
+        return {"answers": answers, "state": proposals.state(events, pid), "start": start,
+                "decisions": [e for e in events if e["type"] == "decision" and e["proposal"] == pid],
+                "approvals": [e for e in events if e["type"] == "approval"]}
+
+    return with_client(app, go)
+
+
+@pytest.mark.parametrize("case", ["equal", "subset", "superset", "other"])
+def test_h8_commit_first_names_exactly_the_reviews_documents(server, chat_root, case):  # noqa: F811
+    root = chat_root
+    docs = _review_with_two_documents(root)
+    write(root, "notes.txt")
+    paths = {"equal": list(reversed(docs)), "subset": docs[:1], "superset": docs + ["notes.txt"],
+             "other": ["notes.txt"]}[case]
+    got = _commit_first(server, root, docs, paths)
+    status, body = got["answers"][0]
+    if case == "equal":
+        assert status == 200 and body["approved"] is True, body
+        assert "Co-Authored-By: planner" in log(root, "HEAD~1")
+        return
+    assert status == 409
+    assert body["error"].startswith("the proposal does not name exactly the review's uncommitted documents; "
+                                    "use Commit first again (")
+    assert ("missing: " in body["error"]) == (case != "superset")
+    assert ("in excess: notes.txt" in body["error"]) == (case != "subset")
+    assert (docs[1] in body["error"]) == (case != "superset")
+    assert head(root) == got["start"] and got["state"] == "pending"
+    assert got["decisions"] == [] and got["approvals"] == []
+
+
+@pytest.mark.parametrize("failure", ["linter", "timeout", "unexpected"])
+def test_h9_the_commit_is_recorded_before_a_later_failure(server, chat_root, monkeypatch, failure):  # noqa: F811
+    root = chat_root
+    docs = [create(root, "change", U)["path"]]
+
+    def break_the_approval():
+        if failure == "timeout":
+            monkeypatch.setattr(approvals_service, "APPROVE_TIMEOUT", 0.001)
+            return
+        error = (writer.WriteError(422, "linter ERROR on the written files", ["x.md: ERROR"])
+                 if failure == "linter" else RuntimeError("disk gone"))
+
+        def fail(*_a, **_k):
+            raise error
+        monkeypatch.setattr(writer, "complete_status_locked", fail)
+
+    got = _commit_first(server, root, docs, docs, before_accept=break_the_approval, accepts=2)
+    commit = head(root)
+    assert fx.git(root, "rev-parse", "HEAD~1").strip() == got["start"]
+    status, body = got["answers"][0]
+    text = f"the commit {commit[:7]} was made"
+    if failure == "timeout":  # the approval failed; the commit's Accept succeeded, as before
+        assert text in got["approvals"][0]["message"] and got["approvals"][0]["state"] == "failed"
+    else:
+        assert status == (422 if failure == "linter" else 500) and text in body["error"], body
+        assert got["approvals"] == []
+    if failure == "linter":
+        assert body["findings"] == ["x.md: ERROR"]
+    assert [(d["state"], d["hash"]) for d in got["decisions"]] == [("accepted", commit)]
+    assert got["state"] == "accepted" and got["answers"][1][0] == 409  # a second Accept: decided already
+
+
+def test_h9_direct_commit_and_approve_names_the_commit(server, chat_root, monkeypatch):  # noqa: F811
+    root = chat_root
+    create(root, "change", U)
+    app, _ = make_app(server, root, planner=False)
+    monkeypatch.setattr(approvals_service, "APPROVE_TIMEOUT", 0.001)
+
+    async def go(client):
+        _, body = await post(client, "/api/reviews", {"uuid": U, "stage": "change"})
+        return await post(client, "/api/approvals", {"uuid": U, "stage": "change", "session": body["session"]["id"],
+                                                     "review": body["review"]["id"], "commit_message": "docs: x"})
+
+    status, body = with_client(app, go)
+    assert status == 422 and f"the commit {head(root)[:7]} was made" in body["error"], body
+
+
+H10 = [("Co-Authored-By: someone <a@b.c>", False), ("  signed-off-by: x", False), ("Stand-by: mode", False),
+       ("Signed-off-by without a colon", True), ("A sentence that names Signed-off-by: in the middle", True)]
+
+
+@pytest.mark.parametrize("line, accepted", H10)
+def test_h10_trailer_lines(server, chat_root, line, accepted):  # noqa: F811
+    root = chat_root
+    write(root, "notes.txt")
+    message = f"docs: notes\n\nBody.\n{line}"
+    proposal, problems = proposals.validate_commit(root, {"paths": ["notes.txt"], "message": message})
+    assert (proposal is not None) == accepted and (problems == []) == accepted
+    if not accepted:
+        assert "the GUI adds the Co-Authored-By trailer" in problems[0] and line.strip() in problems[0]
+    app, _ = make_app(server, root, planner=False)
+
+    async def go(client):  # typed on the Git screen
+        return await post(client, "/api/git/commit", {"paths": ["notes.txt"], "message": message})
+
+    status, body = with_client(app, go)
+    assert status == 200, body
+    assert line.strip() in log(root)
 
 
 # --- H20 (FR-07): the engine logger between tests ---
