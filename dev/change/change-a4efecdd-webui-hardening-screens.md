@@ -29,6 +29,7 @@ scope:
     - { name: "shell and chat", file_path: "ai/webui/static/", change_type: "modify" }
     - { name: "Dashboard, Work items, Engine, Tests, Logs, Audits screens", file_path: "ai/webui/src/plugins/", change_type: "modify" }
     - { name: "work items service", file_path: "ai/webui/src/services/items.py", change_type: "modify" }
+    - { name: "settings service and save", file_path: "ai/webui/src/services/settings.py, ai/webui/src/chat/runner.py", change_type: "modify" }
     - { name: "guides and documents", file_path: "ai/webui/doc/, ai/engine/doc/, docs/, README.md, CLAUDE.md, ai/core/README.md", change_type: "modify" }
     - { name: "propagation", file_path: "bin/propagate.sh, .gitignore", change_type: "modify" }
     - { name: "tests", file_path: "tests/", change_type: "add" }
@@ -41,7 +42,7 @@ scope:
 
 rational:
   problem_statement: "See issue-a4efecdd."
-  proposed_solution: "FR-01 to FR-08 below; precisions in prompt-a4efecdd."
+  proposed_solution: "FR-01 to FR-09 below; precisions in prompt-a4efecdd."
   requirements:
     - id: "FR-01"
       finding: "LC6-01; FR-01-10"
@@ -67,6 +68,9 @@ rational:
     - id: "FR-08"
       finding: "audit-9d647a8e O-04"
       text: "propagate.sh recognises a framework file version that a merge commit created and does not back it up as a local modification."
+    - id: "FR-09"
+      finding: "planner review of change-3da86f31; report-3da86f31 §6.0 items 1, 2; FR-13-04"
+      text: "An unchanged role, planner or framework path whose provider, model or folder is not available does not stop the save of other settings; the operator sees a note. Changed values are checked as before."
   alternatives_considered:
     - "Closing the drawer automatically while typing: rejected; the settings are often read while composing"
   benefits:
@@ -76,7 +80,7 @@ rational:
 
 technical_details:
   current_behavior: "See issue-a4efecdd and the named audits."
-  proposed_behavior: "FR-01 to FR-08 above."
+  proposed_behavior: "FR-01 to FR-09 above."
   implementation_approach: "Claude Code cloud session per prompt-a4efecdd, last of the queue; planner review; operator merge; verification audit after the queue."
   code_changes:
     - { component: "chat.js, app.css", file: "ai/webui/static/", change_summary: "FR-01, FR-05", functions_affected: ["loadTestLines", "openExisting", "proposal cards"] }
@@ -92,7 +96,7 @@ dependencies:
 testing_requirements:
   test_approach: "Screen tests in Node with a stubbed api, unit tests, document tests, mutations, headless smoke with measured positions."
   test_cases:
-    - "See prompt-a4efecdd testing.unit_tests P1 to P12"
+    - "See prompt-a4efecdd testing.unit_tests P1 to P13"
   regression_scope: ["tests/engine", "tests/webui", "tests/core"]
   validation_criteria:
     - "Full suite passes; both checkers 0 errors; mutations killed; smoke passes"
@@ -100,7 +104,7 @@ testing_requirements:
 implementation:
   effort_estimate: "one session"
   implementation_steps:
-    - "FR-01; FR-02; FR-03; FR-04; FR-05; FR-06; FR-08; FR-07; mutations; smoke; report"
+    - "FR-01; FR-02; FR-03; FR-04; FR-05; FR-06; FR-08; FR-09; FR-07; mutations; smoke; report"
   rollback_procedure: "Revert the implementation commits."
   deployment_notes: "Combined RC1 live check."
 
@@ -117,6 +121,9 @@ version_history:
   - version: "1.1"
     date: "2026-12-22"
     changes: ["Approved by the operator"]
+  - version: "1.2"
+    date: "2026-12-22"
+    changes: ["FR-05 names the auditor model on the card; FR-09 added and the guide test allowed to change (planner review of change-3da86f31); approved by the operator"]
 
 metadata:
   copyright: "Copyright (c) 2026 William Watson. MIT License."
