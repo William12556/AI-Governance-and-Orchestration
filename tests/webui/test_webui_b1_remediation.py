@@ -10,6 +10,7 @@ network, no model, no engine process.
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -19,6 +20,7 @@ from pathlib import Path
 import pytest
 
 from chat_support import StubProvider, text_reply, tool_reply
+from fixture_project import C
 from test_webui_audits import (A, ENGINE_REL, ENGINE_REPORT, T08_REL, T08_REPORT, FakeProc, aroot,  # noqa: F401
                                chat_app, post, root, stub_popen, view_of, wait_idle)
 from test_webui_c2_remediation import BUSY_JS, DOM_JS
@@ -490,3 +492,72 @@ def test_a8_refused_start_records_nothing(server, aroot):  # noqa: F811
 
     with_client(app, go)
     assert svc.store.get("project")["audit_request"]["model"] == "big-model"
+
+
+# --- A9 (FR-06): a register without rules is not written ---
+
+def without_rules(root: Path) -> None:  # noqa: F811
+    """The project gets its own copy of the governance model without the task_register block."""
+    folder = root / "ai" / "governance"
+    source = folder.resolve()
+    if folder.is_symlink():
+        folder.unlink()
+        shutil.copytree(source, folder)
+    path = folder / "software-engineering" / "manifest.yaml"
+    text, n = re.subn(r"(?m)^task_register:\n(?:[ #].*\n|\n)*", "", path.read_text())
+    assert n == 1
+    path.write_text(text)
+
+
+@pytest.mark.parametrize("rules", [False, True], ids=["without rules", "with rules"])
+def test_a9_get_tasks(server, root, rules):  # noqa: F811
+    if not rules:
+        without_rules(root)
+    text = ("# Task Register\n\n| ID | Item | Status | References |\n| --- | --- | --- | --- |\n"
+            f"| `{C}` | Gamma | Active | old |\n|`{A}`|  Alpha|Planned | old |\n")
+    path = root / "ai" / "task.md"
+    path.write_bytes(text.encode())
+    before = path.stat()
+    app, _ = chat_app(server, root)
+
+    async def go(client):
+        r = await client.get("/api/tasks/", headers=headers())
+        return r.status, await r.json()
+
+    status, body = with_client(app, go)
+    assert status == 200 and body["read_only"] is not rules
+    if rules:
+        assert [r["item"] for r in body["rows"]] == ["Alpha"]
+        assert "Gamma" not in path.read_text() and "old" not in path.read_text()
+    else:
+        assert [(r["item"], r["status_text"], r["references"]) for r in body["rows"]] == [
+            ("Gamma", "Active", "old"), ("Alpha", "Planned", "old")]
+        assert all(r["actions"] == [] for r in body["rows"])
+        assert path.read_bytes() == text.encode()
+        assert (path.stat().st_ino, path.stat().st_mtime_ns) == (before.st_ino, before.st_mtime_ns)
+
+
+# --- A10 (audit-af917615 F-07): a symlinked report ---
+
+@pytest.mark.parametrize("inside", [True, False], ids=["project", "outside"])
+def test_a10_symlinked_report_is_not_found(server, root, tmp_path, inside):  # noqa: F811
+    target = (root / "ai" / "elsewhere.md") if inside else (tmp_path / "outside.md")
+    target.write_text(ENGINE_REPORT, encoding="utf-8")
+    rel = "ai/workspace/audit/audit-9f9f9f9f-report.md"
+    os.symlink(target, root / rel)
+    for call in (lambda: audits.report_path(root, rel), lambda: audits.report_path(root, rel, open_only=False),
+                 lambda: audits.dispose(root, rel, "F-1", "none", "x"), lambda: audits.close(root, rel)):
+        with pytest.raises(audits.AuditError) as e:
+            call()
+        assert e.value.status == 404
+    app, _ = chat_app(server, root)
+
+    async def go(client):
+        r = await client.get(f"/api/audits/report?path={rel}", headers=headers())
+        return [r.status, (await post(client, "/api/audits/dispose", {
+            "report": rel, "finding": "F-1", "action": "none", "reason": "x"}))[0],
+            (await post(client, "/api/audits/close", {"report": rel}))[0]]
+
+    assert with_client(app, go) == [404, 404, 404]
+    assert target.read_text(encoding="utf-8") == ENGINE_REPORT and (root / rel).is_symlink()
+    assert rel not in [r["path"] for r in audits.reports(root)]

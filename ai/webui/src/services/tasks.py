@@ -17,7 +17,8 @@ defer or park, so Resume can return to it; the file stays readable.
 
 Linked row: its ID cell holds an 8-hex UUID (with or without backticks) of
 an existing work item. Automatic facts, applied on each write and on GET and
-written only when they change something:
+written only when they change something (change-6a18c2a1 FR-06: without
+task_register rules none is applied and GET writes nothing):
 
     a linked row whose work item is in progress (open, as items.py decides)
         and whose status is not paused gets the linked status;
@@ -359,16 +360,19 @@ def register(project_root: str | Path, manifest: Any, work: dict | None = None) 
     GET /api/tasks/ (FR-05): {path, exists, rows, rules, read_only, notice}.
     The automatic facts are applied and written when they change something
     (only when the file exists; a missing file is created on the first
-    write of an action or an add).
+    write of an action or an add). change-6a18c2a1 (FR-06): without
+    task_register rules the register is read-only: the rows are shown as they
+    are, no fact is applied and nothing is written.
     """
     rules = rules_of(manifest)
     work = _work(project_root, manifest, work)
     with _lock():
         before = read_text(project_root)
         reg = parse(before or "")
-        _apply_facts(reg, rules, work)
-        if before is not None:
-            _write(project_root, reg, before)
+        if rules is not None:  # change-6a18c2a1 (FR-06)
+            _apply_facts(reg, rules, work)
+            if before is not None:
+                _write(project_root, reg, before)
         return _listing(project_root, rules, reg, work)
 
 
