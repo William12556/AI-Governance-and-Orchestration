@@ -26,6 +26,7 @@ from manifest import load_manifest, locate_manifest
 from proposal_support import create
 from services import approvals as approvals_service
 from services import audits as audits_service
+from services import git as git_service
 from services import help as help_service
 from services import logs as logs_service
 from services import tests as tests_service
@@ -35,6 +36,7 @@ from test_webui_commit_first import root as chat_root  # noqa: F401 - fixture
 from test_webui_c2_remediation import BUSY_JS, DOM_JS
 from test_webui_engine_screen import FakePopen, app_and_routes, post_headers  # noqa: F401 - fixture
 from test_webui_engine_screen import root as engine_root  # noqa: F401 - fixture
+from test_webui_git import repos, sh  # noqa: F401 - fixture
 from webui_support import PORT, REPO, TOKEN, headers, with_client
 
 MANIFEST = load_manifest(locate_manifest(str(REPO / "ai" / "governance")))
@@ -578,6 +580,187 @@ def test_h10_trailer_lines(server, chat_root, line, accepted):  # noqa: F811
     status, body = with_client(app, go)
     assert status == 200, body
     assert line.strip() in log(root)
+
+
+# --- H11 to H13 (FR-04): git ---
+
+LITERAL_NAMES = [":!x", ":(glob)**", "*.md", ":(literal)a", "a name with spaces.txt"]
+
+
+def _hook(work: Path, text: str) -> None:
+    hook = work / ".git" / "hooks" / "pre-commit"
+    hook.write_text("#!/bin/sh\n" + text)
+    hook.chmod(0o755)
+
+
+@pytest.mark.parametrize("name", LITERAL_NAMES)
+def test_h11_a_path_names_only_that_file(repos, name):  # noqa: F811
+    work, _ = repos
+    for other in ("a", "x.md", "sub/y.md"):
+        write(work, other, "v1\n")
+    sh(work, "add", "-A")
+    sh(work, "commit", "-q", "-m", "seed")
+    for other in ("a", "x.md", "sub/y.md"):
+        write(work, other, "v2\n")
+    write(work, name, "first\n")
+
+    _hook(work, "exit 1\n")
+    with pytest.raises(git_service.GitError):  # add, then rm --cached
+        git_service.commit(work, [name], "chore: refused")
+    assert {f["path"]: f["status"] for f in git_service.changes(work)} == {
+        "a": "M", "x.md": "M", "sub/y.md": "M", name: "??"}
+    (work / ".git" / "hooks" / "pre-commit").unlink()
+
+    commit = git_service.commit(work, [name], "chore: one file")
+    assert sh(work, "-c", "core.quotePath=false", "show", "-z", "--name-only", "--format=", commit).strip("\0\n") == name
+    write(work, name, "second\n")
+    text = git_service.diff(work, name)
+    assert "+second" in text and "v2" not in text and text.count("diff --git") == 1
+    stat = git_service.diff_stat(work, [name])
+    assert "1 file changed" in stat and stat.count("|") == 1
+    assert {f["path"] for f in git_service.changes(work)} == {"a", "x.md", "sub/y.md", name}
+
+
+@pytest.mark.parametrize("inherited", [False, True])
+def test_h11_a_hook_sees_no_pathspec_variable(repos, monkeypatch, inherited):  # noqa: F811
+    work, _ = repos
+    for name in git_service.PATHSPEC_VARS:
+        monkeypatch.delenv(name, raising=False)
+    if inherited:  # the operator's shell has one: it must not reach the commands either
+        monkeypatch.setenv("GIT_LITERAL_PATHSPECS", "1")
+    write(work, "x.md")
+    write(work, "y.txt")
+    _hook(work, 'env | grep PATHSPECS > hook-env.log\ngit diff --cached --name-only -- "*.md" > hook-files.log\nexit 0\n')
+    git_service.commit(work, ["x.md", "y.txt"], "chore: two files")
+    assert (work / "hook-env.log").read_text() == ""
+    assert (work / "hook-files.log").read_text().split() == ["x.md"]
+
+
+SSH_CASES = {"none": (None, None, git_service.SSH_COMMAND), "command": ("GIT_SSH_COMMAND", "ssh -v", "ssh -v"),
+             "program": ("GIT_SSH", "/usr/bin/plink", None), "config": (None, "ssh -i key", None)}
+
+
+@pytest.mark.parametrize("case", list(SSH_CASES))
+def test_h12_batch_mode_for_network_commands(repos, monkeypatch, case):  # noqa: F811
+    work, _ = repos
+    variable, value, expected = SSH_CASES[case]
+    for name in ("GIT_SSH_COMMAND", "GIT_SSH"):
+        monkeypatch.delenv(name, raising=False)
+    if variable:
+        monkeypatch.setenv(variable, value)
+    elif value:
+        sh(work, "config", "core.sshCommand", value)
+    real, seen = subprocess.run, []
+
+    def spy(cmd, *a, **kw):
+        if cmd[0] == "git":
+            seen.append((cmd[3], kw["env"].get("GIT_SSH_COMMAND")))
+        return real(cmd, *a, **kw)
+
+    monkeypatch.setattr(subprocess, "run", spy)
+    write(work, "n.txt")
+    git_service.status(work)
+    git_service.commit(work, ["n.txt"], "chore: n")
+    git_service.fetch(work)
+    git_service.push(work)
+    git_service.pull_rebase(work)
+    network = [(c, v) for c, v in seen if c in ("fetch", "push", "pull")]
+    assert network == [("fetch", expected), ("push", expected), ("pull", expected)]
+    own = value if variable == "GIT_SSH_COMMAND" else None
+    assert {v for c, v in seen if c not in ("fetch", "push", "pull")} == {own}
+
+
+def test_h13_show(server, repos, monkeypatch):  # noqa: F811
+    work, _ = repos
+    write(work, "a.txt", "one\n")
+    sh(work, "add", "-A")
+    sh(work, "commit", "-q", "-m", "feat: a\n\nThe body.\nLine two.\n\nCo-Authored-By: x")
+    listed = sh(work, "rev-parse", "HEAD").strip()
+    sh(work, "checkout", "-q", "-b", "side", "HEAD~1")
+    write(work, "b.txt", "two\n")
+    sh(work, "add", "-A")
+    sh(work, "commit", "-q", "-m", "feat: b")
+    sh(work, "checkout", "-q", "main")
+    sh(work, "merge", "-q", "--no-ff", "-m", "merge side", "side")
+    merge = sh(work, "rev-parse", "HEAD").strip()
+    write(work, "big.txt", "0123456789\n" * 30000)
+    sh(work, "add", "-A")
+    sh(work, "commit", "-q", "-m", "chore: big")
+    big = sh(work, "rev-parse", "HEAD").strip()
+    sh(work, "commit", "-q", "--allow-empty", "-m", "chore: unlisted")
+    unlisted = sh(work, "rev-parse", "HEAD").strip()
+    sh(work, "reset", "-q", "--hard", "HEAD~1")
+    (work / "ai" / "state").mkdir(parents=True, exist_ok=True)
+    app = server.create_app(work, TOKEN, PORT)
+    real, calls = subprocess.run, []
+
+    def spy(cmd, *a, **kw):
+        calls.append(list(cmd))
+        return real(cmd, *a, **kw)
+
+    monkeypatch.setattr(subprocess, "run", spy)
+
+    async def go(client):
+        out = {}
+        for name in (listed, merge, big, unlisted, listed[:7], "--help", "HEAD", ""):
+            calls.clear()
+            r = await client.get("/api/git/show", params={"hash": name}, headers=headers())
+            used = bool(name) and any(name in part for cmd in calls for part in cmd if name != "HEAD")
+            out[name] = (r.status, await r.json(), used, sum("HEAD" in cmd and "show" in cmd for cmd in calls))
+        return out
+
+    got = with_client(app, go)
+    status, body, _, _ = got[listed]
+    assert status == 200 and set(body) == {"hash", "subject", "body", "author", "date", "diff", "truncated"}
+    assert body["subject"] == "feat: a" and body["body"] == "The body.\nLine two.\n\nCo-Authored-By: x"
+    assert body["diff"].startswith("diff --git a/a.txt b/a.txt") and "+one" in body["diff"]
+    assert body["truncated"] is False and body["hash"] == listed and body["author"] and body["date"]
+    assert got[merge][0] == 200 and got[merge][1]["diff"] == "A merge commit without changes of its own."
+    assert got[big][1]["truncated"] is True and len(got[big][1]["diff"]) <= git_service.MAX_DIFF
+    assert got[big][1]["diff"].endswith("+0123456789")
+    for name in (unlisted, listed[:7], "--help", "HEAD", ""):
+        assert got[name][0] == 404 and got[name][2] is False and got[name][3] == 0, name
+
+
+GIT_PAGE = {"/api/git/": {"repository": True, "branch": "main", "remote": {}, "rebase": {"active": False, "conflicts": []},
+                          "groups": [{"uuid": None, "title": "Other", "files": [{"path": "n.txt", "status": "M"}]}]},
+            "/api/git/log": {"commits": [{"hash": "a" * 40, "short": "aaaaaaa", "subject": "feat: a", "not_pushed": True},
+                                         {"hash": "b" * 40, "short": "bbbbbbb", "subject": "feat: b"}]},
+            "/api/git/diff": {"path": "n.txt", "diff": "+file line"},
+            "/api/git/show?hash=a": {"hash": "a" * 40, "subject": "feat: a", "body": "The body.", "author": "W", "date": "d",
+                                     "diff": "diff --git\n+commit line", "truncated": True},
+            "/api/git/show?hash=b": {"error": "gone"}}
+
+
+@needs_node
+def test_h13_history_in_the_diff_panel(tmp_path):
+    got = page(tmp_path, "git", GIT_PAGE, r"""
+const row = part => all().find(n => n.tagName === 'TR' && n.textContent.includes(part));
+const panel = () => all().find(n => n.className === 'diff').parentElement.textContent;
+out.first = panel();
+const r = row('feat: a');
+out.row = [r.tabIndex, r.dataset.tip];
+r.listeners.click[0](); await tick();
+out.commit = panel(); out.selected = [row('feat: a').className, row('n.txt').className];
+await emit('state', { areas: ['git'] });
+out.kept = panel();
+row('n.txt').listeners.click[0](); await tick();
+out.file = panel(); out.reselected = [row('feat: a').className, row('n.txt').className];
+row('feat: a').listeners.keydown[0]({ key: 'x' }); await tick();
+out.other = panel();
+row('feat: a').listeners.keydown[0]({ key: 'Enter' }); await tick();
+out.keyboard = panel();
+row('feat: b').listeners.click[0](); await tick();
+out.failed = panel();
+""")
+    assert got["first"] == got["file"] == got["other"] == "Diff · n.txt+file line"
+    assert got["row"] == [0, "git.history-commit"]
+    assert got["commit"] == got["kept"] == got["keyboard"]
+    for part in ("Commit · aaaaaaa", "feat: a", "The body.", "+commit line", "only its start is shown"):
+        assert part in got["commit"], part
+    assert "file line" not in got["commit"]
+    assert got["selected"] == ["click sel", "click"] and got["reselected"] == ["click", "click sel"]
+    assert "Commit: gone" in got["failed"]
 
 
 # --- H20 (FR-07): the engine logger between tests ---

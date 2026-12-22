@@ -507,7 +507,7 @@ def test_fr08_push_rejected_and_rebase_entries(repos):
     git_service.commit(work, ["README.md"], "docs: readme")
     git_service.fetch(work)
     entries = [e for e in status_service.rc1_entries(work) if e["kind"] == "git"]
-    assert len(entries) == 1 and entries[0]["text"].startswith("Push rejected: origin/main has 1 commits")
+    assert len(entries) == 1 and entries[0]["text"].startswith("Branch diverged: origin/main has 1 commits")
     git_service.pull_rebase(work)
     entries = [e for e in status_service.rc1_entries(work) if e["kind"] == "git"]
     assert entries == [{"kind": "git", "text": "Rebase stopped: conflict in README.md"}]

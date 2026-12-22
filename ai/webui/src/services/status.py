@@ -30,7 +30,7 @@ LANGUAGE=C, so 'not a git repository' is git's English text in any locale.
 change-4ada53af (FR-08): rc1_entries() adds, before the uncommitted and
 unpushed entries, {kind: stopped, text: 'Engine run stopped: <task>'} when
 the engine state is stopped, and {kind: git, text: 'Rebase stopped: ...'}
-for a stopped rebase, else {kind: git, text: 'Push rejected: ...'} when the
+for a stopped rebase, else {kind: git, text: 'Branch diverged: ...'} (change-a0ffeb1d FR-04) when the
 branch and its upstream have diverged (both ahead and behind after the last
 fetch), the state in which a push is rejected. They are computed on each
 call (git state is read with services/git.py), like the session entries.
@@ -239,7 +239,7 @@ def rc1_entries(project_root: str | Path) -> list[dict[str, Any]]:
         else:
             remote = git_service.ahead_behind(project_root)
             if remote["upstream"] and remote["ahead"] and remote["behind"]:
-                out.append({"kind": "git", "text": f"Push rejected: {remote['upstream']} has {remote['behind']} "
+                out.append({"kind": "git", "text": f"Branch diverged: {remote['upstream']} has {remote['behind']} "
                                                    f"commits this branch does not have; pull (rebase), then push"})
     except git_service.GitError:
         pass

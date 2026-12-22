@@ -12,6 +12,8 @@ Under /api/git/, behind the security middleware:
                         {stat}: 'git diff --stat' of the selected paths, the
                         text the 'Draft message with planner' request sends
     GET  /log           {commits}: services/git.log(50)
+    GET  /show?hash=    services/git.show: message and diff of a commit that
+                        /log lists, else 404 (change-a0ffeb1d FR-04)
     POST /commit        {paths, message}: commits exactly these paths, without
                         a trailer (a message typed in the Git screen); {hash}
     POST /fetch         {ok}
@@ -105,6 +107,13 @@ def register(app: web.Application, ctx) -> None:
             return _error(str(e), 409)
         return web.json_response({"commits": commits})
 
+    async def get_show(request: web.Request) -> web.Response:
+        try:
+            found = await asyncio.to_thread(git_service.show, root, request.query.get("hash", ""), LOG_COUNT)
+        except git_service.GitError as e:
+            return _error(str(e), 409)
+        return web.json_response(found) if found else _error("the commit is not in the history shown", 404)
+
     async def body_of(request: web.Request) -> dict | None:
         try:
             body = await request.json()
@@ -155,6 +164,7 @@ def register(app: web.Application, ctx) -> None:
     app.router.add_get("/diff", get_diff)
     app.router.add_get("/diff-stat", get_diff_stat)
     app.router.add_get("/log", get_log)
+    app.router.add_get("/show", get_show)
     app.router.add_post("/commit", commit)
     app.router.add_post("/fetch", fetch)
     app.router.add_post("/push", push)

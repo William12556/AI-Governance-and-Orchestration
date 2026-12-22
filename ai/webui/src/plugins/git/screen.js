@@ -15,7 +15,9 @@
   rebase); a rejected push shows git's text and 'Pull (rebase), then push';
   a stopped rebase lists the conflicting files with 'Continue rebase, then
   push' and 'Abort rebase' (Abort confirmed with window.confirm). History
-  with the chips approval, from remote and not pushed.
+  with the chips approval, from remote and not pushed; selecting a commit
+  shows its message and diff in the diff card until a file is selected again
+  (change-a0ffeb1d FR-04).
 
   Prototype-only controls are not built (design §7.13).
   Actions run through runBusy; text is set with textContent only; no inline
@@ -63,7 +65,7 @@ export function draftText(paths, stat) {
 export async function render(api) {
   const root = api.element;
   const ui = {
-    data: null, commits: [], chosen: new Set(), sel: null, diff: '', message: '',
+    data: null, commits: [], commit: null, chosen: new Set(), sel: null, diff: '', message: '',
     pushError: '', notice: '', error: '', drawn: null,
   };
 
@@ -74,6 +76,14 @@ export async function render(api) {
   async function loadDiff() {
     if (!ui.sel) { ui.diff = ''; return; }
     try { ui.diff = (await api.get(`/api/git/diff?path=${encodeURIComponent(ui.sel)}`)).diff; } catch (e) { ui.diff = `Diff: ${e.message}`; }
+  }
+
+  /* change-a0ffeb1d (FR-04): ui.commit is the commit shown in the diff card; null: the selected file's diff */
+  async function pickCommit(c) {
+    try { ui.commit = await api.get(`/api/git/show?hash=${encodeURIComponent(c.hash)}`); } catch (e) {
+      ui.commit = { hash: c.hash, subject: c.subject, body: '', diff: `Commit: ${e.message}` };
+    }
+    redraw();
   }
 
   async function refresh() {
@@ -88,6 +98,7 @@ export async function render(api) {
     const paths = new Set(files().map(f => f.path));
     for (const p of [...ui.chosen]) if (!paths.has(p)) ui.chosen.delete(p);
     if (!ui.sel || !paths.has(ui.sel)) ui.sel = files().length ? files()[0].path : null;
+    if (ui.commit && !ui.commits.some(c => c.hash === ui.commit.hash)) ui.commit = null;
     await loadDiff();
     redraw();
   }
@@ -95,7 +106,7 @@ export async function render(api) {
   function redraw() {
     if (api.active && !api.active()) return;
     if (interacting()) { afterInteraction(redraw); return; }
-    const key = JSON.stringify([ui.data, ui.commits, [...ui.chosen], ui.sel, ui.diff, ui.pushError, ui.notice, ui.error]);
+    const key = JSON.stringify([ui.data, ui.commits, [...ui.chosen], ui.sel, ui.diff, ui.commit, ui.pushError, ui.notice, ui.error]);
     if (key === ui.drawn) return;
     ui.drawn = key;
     draw();
@@ -128,7 +139,7 @@ export async function render(api) {
       head.append(td0, td1);
       body.append(head);
       for (const f of g.files) {
-        const tr = el('tr', `click ${f.path === ui.sel ? 'sel' : ''}`.trim());
+        const tr = el('tr', `click ${f.path === ui.sel && !ui.commit ? 'sel' : ''}`.trim());
         const c = el('td', 'git-check');
         c.append(checkbox(ui.chosen.has(f.path), 'Include in commit', on => {
           if (on) ui.chosen.add(f.path); else ui.chosen.delete(f.path);
@@ -140,7 +151,7 @@ export async function render(api) {
         p.append(el('code', '', f.orig ? `${f.orig} → ${f.path}` : f.path));
         tr.append(c, st, p);
         tr.tabIndex = 0;
-        const pick = async () => { ui.sel = f.path; await loadDiff(); redraw(); };
+        const pick = async () => { ui.sel = f.path; ui.commit = null; await loadDiff(); redraw(); };
         tr.addEventListener('click', pick);
         tr.addEventListener('keydown', ev => { if (ev.key === 'Enter') pick(); });
         body.append(tr);
@@ -194,11 +205,18 @@ export async function render(api) {
 
   function diffCard() {
     const card = el('div', 'card');
-    card.append(el('div', 'lbl', ui.sel ? `Diff · ${ui.sel}` : 'Diff'));
+    const c = ui.commit;
+    const diff = c ? c.diff : ui.diff;
+    if (c) {
+      card.append(el('div', 'lbl', `Commit · ${c.hash.slice(0, 7)}`), el('div', 'git-subject', c.subject));
+      if (c.body) card.append(el('div', 'git-body small', c.body));
+      if (c.author) card.append(el('div', 'muted small', `${c.author} · ${c.date}`));
+      if (c.truncated) card.append(el('div', 'alert warn small', 'The diff is too large; only its start is shown.'));
+    } else card.append(el('div', 'lbl', ui.sel ? `Diff · ${ui.sel}` : 'Diff'));
     const box = el('div', 'diff');
-    if (!ui.diff) box.append(el('span', 'hdr', 'No changes.'));
-    for (const line of (ui.diff || '').split('\n')) {
-      if (!ui.diff) break;
+    if (!diff) box.append(el('span', 'hdr', 'No changes.'));
+    for (const line of (diff || '').split('\n')) {
+      if (!diff) break;
       const cls = line.startsWith('+') && !line.startsWith('+++') ? 'add'
         : line.startsWith('-') && !line.startsWith('---') ? 'del' : 'hdr';
       box.append(el('div', cls, line));
@@ -286,7 +304,11 @@ export async function render(api) {
       body.append(tr);
     }
     for (const c of ui.commits.slice(0, HISTORY_ROWS)) {
-      const tr = el('tr');
+      const tr = el('tr', `click ${ui.commit && ui.commit.hash === c.hash ? 'sel' : ''}`.trim());
+      tr.dataset.tip = 'git.history-commit';
+      tr.tabIndex = 0;
+      tr.addEventListener('click', () => pickCommit(c));
+      tr.addEventListener('keydown', ev => { if (ev.key === 'Enter') pickCommit(c); });
       const h = el('td');
       h.append(el('code', '', c.short));
       const chips = el('td');

@@ -172,6 +172,7 @@ controls:
   git.push: "Pushes the branch's commits to its upstream."
   git.pull-rebase-then-push: "Rebases on the upstream after a rejected push, then pushes."
   git.continue-rebase-then-push: "Continues the stopped rebase after you resolved the conflicts, then pushes."
+  git.history-commit: "Shows this commit's message and diff in the diff panel."
   git.abort-rebase: "Abandons the stopped rebase and restores the branch."
   # settings (change-3da86f31 FR-07)
   settings.discard: "Drops the draft and shows the values of ai/config.yaml again."

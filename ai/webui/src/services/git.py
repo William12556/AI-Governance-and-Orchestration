@@ -7,9 +7,13 @@ argument list run from the repository's top-level folder, with stdin closed,
 GIT_TERMINAL_PROMPT=0 and GIT_EDITOR=true in its environment and a timeout
 (TIMEOUT; NETWORK_TIMEOUT for fetch, push and pull), so a credential prompt
 or an editor fails the command instead of hanging it. LC_ALL=C keeps git's
-messages in English for the checks below. GIT_LITERAL_PATHSPECS=1 makes git
-take every path as a literal name, so a path such as ':!x' or '*.md' names
-only that file (change-f7120c1b FR-01). No branch, reset, checkout or clean
+messages in English for the checks below. Every path argument is passed as
+':(literal)<path>' behind '--' (literal()), so a path such as ':!x' or
+'*.md' names only that file (change-f7120c1b FR-01). No GIT_*_PATHSPECS
+variable is in the environment, so a hook's own patterns work
+(change-a0ffeb1d FR-04). For fetch, push and pull GIT_SSH_COMMAND='ssh -o
+BatchMode=yes' makes an ssh question fail at once, unless the operator chose
+an ssh command (change-a0ffeb1d FR-04). No branch, reset, checkout or clean
 command is run (FR-12-06).
 
     branch()            the current branch name, or None (detached HEAD)
@@ -33,6 +37,10 @@ command is run (FR-12-06).
     log(n=50)           the last n commits of HEAD and its upstream, with
                         approval (subject starts 'approve: '), not_pushed (in
                         @{u}..HEAD) and remote (in HEAD..@{u}, after a fetch)
+    show(hash, n=50)    {hash, subject, body, author, date, diff, truncated}
+                        of a commit that log(n) lists, else None (change-
+                        a0ffeb1d FR-04); a merge has the diff against its
+                        parents that git shows for it, or a note
     fetch(), ahead_behind(), push(), pull_rebase(), rebase_state(),
     rebase_continue(), rebase_abort()
 
@@ -59,10 +67,10 @@ from services import writer
 TIMEOUT = 60.0
 NETWORK_TIMEOUT = 120.0
 MAX_DIFF = 200 * 1024
-# change-f7120c1b (FR-01): GIT_LITERAL_PATHSPECS=1, so a commit, add, rm --cached
-# and diff act only on the named files; no command of the service uses a pattern.
-GIT_ENV = {"GIT_TERMINAL_PROMPT": "0", "GIT_EDITOR": "true", "LC_ALL": "C", "LANGUAGE": "C",
-           "GIT_LITERAL_PATHSPECS": "1"}
+GIT_ENV = {"GIT_TERMINAL_PROMPT": "0", "GIT_EDITOR": "true", "LC_ALL": "C", "LANGUAGE": "C"}
+# change-a0ffeb1d (FR-04): not passed on; they would change what literal() and a hook's patterns mean
+PATHSPEC_VARS = ("GIT_LITERAL_PATHSPECS", "GIT_GLOB_PATHSPECS", "GIT_NOGLOB_PATHSPECS", "GIT_ICASE_PATHSPECS")
+SSH_COMMAND = "ssh -o BatchMode=yes"
 _UUID_IN = re.compile(r"-([0-9a-f]{8})-")
 
 
@@ -70,19 +78,41 @@ class GitError(Exception):
     """A git command failed or a request was refused; the message is shown as it is."""
 
 
-def run(cwd: str | Path, *args: str, timeout: float = TIMEOUT) -> subprocess.CompletedProcess:
+def literal(*paths: str) -> list[str]:
+    """'--' and every path as a literal pathspec (change-a0ffeb1d, FR-04)."""
+    return ["--", *(f":(literal){p}" for p in paths)]
+
+
+def run(cwd: str | Path, *args: str, timeout: float = TIMEOUT,
+        extra: dict[str, str] | None = None) -> subprocess.CompletedProcess:
     """
-    Run one git command (a fixed argument list) in cwd with GIT_ENV; GitError
-    when git cannot run or does not finish within timeout seconds.
+    Run one git command (a fixed argument list) in cwd with GIT_ENV and extra;
+    GitError when git cannot run or does not finish within timeout seconds.
     """
+    inherited = {k: v for k, v in os.environ.items() if k not in PATHSPEC_VARS}
     try:
         return subprocess.run(["git", "-c", "core.quotePath=false", *args], cwd=str(cwd),
                               stdin=subprocess.DEVNULL, capture_output=True, text=True,
-                              errors="replace", timeout=timeout, env={**os.environ, **GIT_ENV})
+                              errors="replace", timeout=timeout, env={**inherited, **GIT_ENV, **(extra or {})})
     except subprocess.TimeoutExpired as e:
         raise GitError(f"git {args[0]} did not finish within {int(timeout)} s") from e
     except OSError as e:
         raise GitError("git could not be run") from e
+
+
+def _network(cwd: str | Path, *args: str) -> subprocess.CompletedProcess:
+    """
+    run() for fetch, push and pull: NETWORK_TIMEOUT, and SSH_COMMAND when the
+    operator set neither GIT_SSH_COMMAND nor GIT_SSH nor core.sshCommand
+    (change-a0ffeb1d, FR-04).
+    """
+    chosen = os.environ.get("GIT_SSH_COMMAND") or os.environ.get("GIT_SSH")
+    if not chosen:
+        try:
+            chosen = run(cwd, "config", "--get", "core.sshCommand").stdout.strip()
+        except GitError:  # the command below meets the same failure and reports it
+            chosen = ""
+    return run(cwd, *args, timeout=NETWORK_TIMEOUT, extra=None if chosen else {"GIT_SSH_COMMAND": SSH_COMMAND})
 
 
 def first_error(proc: subprocess.CompletedProcess) -> str:
@@ -213,7 +243,7 @@ def diff(project_root: str | Path, path: str) -> str:
             return f"{f['path']}: new binary file of {len(data)} bytes."
         lines = data.decode("utf-8", "replace").splitlines()
         return "\n".join([f"new file {f['path']}"] + ["+" + line for line in lines])
-    args = ["diff", "-M", "HEAD", "--", f["path"]] + ([f["orig"]] if f.get("orig") else [])
+    args = ["diff", "-M", "HEAD", *literal(f["path"], *([f["orig"]] if f.get("orig") else []))]
     return _capped(_checked(top, *args), f"the diff of {f['path']}")
 
 
@@ -225,7 +255,7 @@ def diff_stat(project_root: str | Path, paths: Any) -> str:
     tracked += [f["orig"] for f in entries if f.get("orig")]
     lines: list[str] = []
     if tracked and _has_head(top):
-        lines.append(_checked(top, "diff", "--stat", "-M", "HEAD", "--", *tracked).rstrip("\n"))
+        lines.append(_checked(top, "diff", "--stat", "-M", "HEAD", *literal(*tracked)).rstrip("\n"))
     lines += [f" {f['path']} (new, untracked)" for f in entries if f["status"] == "??"]
     return "\n".join(line for line in lines if line)
 
@@ -245,14 +275,14 @@ def commit_locked(project_root: str | Path, paths: Any, message: Any, trailer: s
     added = [f["path"] for f in entries if f["status"] == "??"]
     spec = [f["path"] for f in entries] + [f["orig"] for f in entries if f.get("orig")]
     if added:
-        _checked(top, "add", "--", *added)
+        _checked(top, "add", *literal(*added))
     args = ["commit", "--quiet", "-m", message.strip()]
     if trailer:
         args += ["-m", trailer]
-    proc = run(top, *args, "--", *spec)
+    proc = run(top, *args, *literal(*spec))
     if proc.returncode != 0:
         if added:
-            run(top, "rm", "--cached", "--quiet", "--", *added)
+            run(top, "rm", "--cached", "--quiet", *literal(*added))
         raise GitError(first_error(proc))
     return _checked(top, "rev-parse", "HEAD").strip()
 
@@ -300,16 +330,42 @@ def log(project_root: str | Path, n: int = 50) -> list[dict[str, Any]]:
     return rows
 
 
+def show(project_root: str | Path, commit_hash: str, n: int = 50) -> dict[str, Any] | None:
+    """
+    change-a0ffeb1d (FR-04): message and diff of one commit of log(n), or None
+    when log(n) does not list commit_hash; the value then reaches no git
+    command. The diff has diff()'s options and size limit; truncated: it is
+    larger and only its start is given.
+    """
+    if not any(row["hash"] == commit_hash for row in log(project_root, n)):
+        return None
+    top = toplevel(project_root)
+    subject, author, date, parents, body = _checked(
+        top, "show", "--no-patch", "--format=%s%x1f%an%x1f%cI%x1f%P%x1f%b", commit_hash, "--").split("\x1f", 4)
+    text = _checked(top, "show", "--format=", "-M", commit_hash, "--").strip("\n")
+    data = text.encode("utf-8", "replace")
+    truncated = len(data) > MAX_DIFF
+    if truncated:
+        text = data[:MAX_DIFF].rpartition(b"\n")[0].decode("utf-8", "replace")
+    elif not text:
+        text = ("A merge commit without changes of its own." if len(parents.split()) > 1
+                else "This commit changes no file.")
+    return {"hash": commit_hash, "subject": subject, "body": body.strip("\n"), "author": author, "date": date,
+            "diff": text, "truncated": truncated}
+
+
 def fetch(project_root: str | Path) -> None:
     """git fetch (NETWORK_TIMEOUT)."""
-    _checked(project_root, "fetch", "--quiet", timeout=NETWORK_TIMEOUT)
+    proc = _network(project_root, "fetch", "--quiet")
+    if proc.returncode != 0:
+        raise GitError(first_error(proc))
 
 
 def push(project_root: str | Path) -> dict[str, Any]:
     """git push; {ok: true}, or {rejected: true, message} when the remote has moved."""
     if upstream(project_root) is None:
         raise GitError("the branch has no upstream; push it once from a terminal")
-    proc = run(project_root, "push", "--porcelain", timeout=NETWORK_TIMEOUT)
+    proc = _network(project_root, "push", "--porcelain")
     if proc.returncode == 0:
         return {"ok": True}
     text = f"{proc.stdout}\n{proc.stderr}"
@@ -336,7 +392,7 @@ def rebase_state(project_root: str | Path) -> dict[str, Any]:
 def pull_rebase(project_root: str | Path) -> dict[str, Any]:
     """git pull --rebase; {ok: true}, or {ok: false, message, rebase} when it stopped."""
     with writer.LOCK:
-        proc = run(project_root, "pull", "--rebase", "--quiet", timeout=NETWORK_TIMEOUT)
+        proc = _network(project_root, "pull", "--rebase", "--quiet")
     if proc.returncode == 0:
         return {"ok": True}
     state = rebase_state(project_root)
