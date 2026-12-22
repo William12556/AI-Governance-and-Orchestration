@@ -81,7 +81,7 @@ def register(app: web.Application, ctx) -> None:
         runner = tests_service.runner(ctx)
         before = await asyncio.to_thread(logs_service.stamps, root)
         try:
-            runner.start(None, body.get("target"), None, [], only="collect")
+            await runner.start_locked(None, body.get("target"), None, [], only="collect")  # change-9dac8a16 (FR-07)
         except tests_service.TestRunError as e:
             return _error(e.message, e.status, e.field)
         assert runner.task is not None

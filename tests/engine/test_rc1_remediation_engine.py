@@ -7,7 +7,9 @@ No network, no model; the process of a run is this process or a dummy pid.
 
 from __future__ import annotations
 
+import json
 import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -278,3 +280,35 @@ def test_r6_a_project_reached_through_a_link(history, tmp_path_factory):
     alias.symlink_to(root)
     assert tasks(alias) == ["two", "one"]
     assert plainfiles.plain_folder(alias, "ai/state") == (alias / "ai" / "state", None)
+
+
+# --- R14 (FR-07; audit-a0ffeb1d O-02): stop_engine asks live_run ---
+
+@pytest.fixture
+def server_module():
+    folder = str(Path(__file__).resolve().parents[2] / "ai" / "engine" / "mcp")
+    if folder not in sys.path:
+        sys.path.insert(0, folder)
+    return pytest.importorskip("server")
+
+
+@pytest.mark.parametrize("ended, launched_pid, live", [
+    ("2026-12-22T10:05:00", "own", False),   # the run has ended; its process still exists
+    (None, "own", True),
+    ("2026-12-22T10:05:00", "other", True),  # a new run was launched and has not written its record
+    (None, None, True),                      # started in a terminal
+    ("2026-12-22T10:05:00", None, False)])
+def test_r14_stop_engine(project, server_module, monkeypatch, ended, launched_pid, live):
+    state = project / "ai" / "state"
+    alive = {"own": os.getpid(), "other": os.getppid()}
+    (project / "ai" / "config.yaml").write_text("loop: {}\n")
+    (project / "ai" / "engine" / "src").mkdir(parents=True)
+    (project / "ai" / "engine" / "src" / "orchestrator.py").write_text("")
+    monkeypatch.setattr(server_module, "_pid_alive", lambda pid, root=None: pid in alive.values())
+    (state / "run.json").write_text(json.dumps({"pid": alive["own"], "started": "2026-12-22T10:00:00",
+                                                "ended": ended, "rc": None}))
+    if launched_pid:
+        (state / "mcp-run.json").write_text(json.dumps({"pid": alive[launched_pid]}))
+    answer = json.loads(server_module.stop_engine(str(project)))
+    assert answer == ({"requested": True} if live else {"error": "no engine run is live"})
+    assert (state / "STOP").exists() is live

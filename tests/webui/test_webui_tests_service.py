@@ -251,9 +251,9 @@ def test_v5_refusals(root, monkeypatch):
 
 
 def test_v5_engine_state_running_refuses(root, monkeypatch):
-    """The real engine_running reads engine_control.engine_state (stubbed)."""
+    """The real engine_running reads engine_control.live_run (stubbed; change-9dac8a16, FR-07)."""
     monkeypatch.undo()
-    monkeypatch.setattr(tests_service.engine_control, "engine_state", lambda _d: {"status": "running"})
+    monkeypatch.setattr(tests_service.engine_control, "live_run", lambda _d: 4242)
     write_config(root, {})
     with pytest.raises(TestRunError, match="engine run"):
         tests_service.Runner(root, Events()).start(None, "local", "full suite", [])

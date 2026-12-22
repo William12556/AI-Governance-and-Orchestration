@@ -250,7 +250,8 @@ def reset_engine(project_dir: str) -> str:
 @mcp.tool()
 def stop_engine(project_dir: str) -> str:
     """
-    Request a stop of the live engine run (change-4ada53af, FR-02).
+    Request a stop of the live engine run (change-4ada53af, FR-02), as
+    engine_control.live_run finds it (change-9dac8a16, FR-07).
 
     Writes STOP in the state directory with requester 'engine-mcp'; the run
     ends at its next check point with exit code 4 and STOPPED.md.
@@ -265,11 +266,7 @@ def stop_engine(project_dir: str) -> str:
         root, _, _, state_dir = _validate_project(project_dir)
     except ValueError as exc:
         return json.dumps({"error": str(exc)})
-    record = _read_run_record(state_dir)
-    launched_live = isinstance(record.get("pid"), int) and _pid_alive(record["pid"], str(root))
-    running = engine_control.engine_state(
-        state_dir, pid_alive=lambda pid: _pid_alive(pid, str(root)))["status"] == "running"
-    if not (launched_live or running):
+    if engine_control.live_run(state_dir, pid_alive=lambda pid: _pid_alive(pid, str(root))) is None:
         return json.dumps({"error": "no engine run is live"})
     engine_control.request_stop(state_dir, "engine-mcp")
     return json.dumps({"requested": True})

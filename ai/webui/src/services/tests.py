@@ -26,7 +26,7 @@ as tests.output {run, lines} at most every PUBLISH_INTERVAL s; the last
 event also carries ended: true and the status.
 
 Only one test run at a time per GUI process, and none while the engine
-runs (engine_control.engine_state). cancel() sends SIGTERM to the process
+runs (engine_control.live_run). cancel() sends SIGTERM to the process
 group, SIGKILL after KILL_GRACE s; the status is cancelled.
 
 The record <state_dir>/tests/<run-id>.json (run-id 't-' plus 8 hex) is
@@ -55,6 +55,11 @@ first record is written before the run is active; when that fails, the
 runner stays free and the start answers 500 with the reason. The runner
 keeps the last OUTPUT_KEEP lines only; counts follow every line. A targets
 entry may name a test inside a file: '<path>::<name>'.
+
+change-9dac8a16 (FR-07; audit-a0ffeb1d O-02, O-05): a launched engine run
+counts from its launch record on (engine_running). The routes start a run
+with start_locked(), which holds writer.LOCK from the check of the engine
+until the run is active, as an engine start does, so never both start.
 """
 
 from __future__ import annotations
@@ -71,6 +76,7 @@ import secrets
 import shlex
 import signal
 import sys
+import threading
 import time
 import unicodedata
 import weakref
@@ -89,6 +95,7 @@ STEPS = ("prepare", "run", "collect")
 DEFAULT_TIMEOUT = 3600
 PUBLISH_INTERVAL = 0.2
 KILL_GRACE = 5.0
+LOCK_POLL = 0.1  # change-9dac8a16 (FR-07): how often a waiting start looks whether its request is gone
 OUTPUT_KEEP = 2000
 READ_CHUNK = 65536  # change-6a770fc6 FR-01
 MAX_LINE = 8192
@@ -492,14 +499,22 @@ def steps(project_root: str | Path, manifest: Any, uuid: str | None,
 # --- the runner (FR-02) ---
 
 def engine_running(project_root: str | Path) -> bool:
-    """True while an engine run is in progress (read-only engine status)."""
-    return engine_control.engine_state(paths.state_dir(project_root)).get("status") == "running"
+    """
+    True while an engine run is live, a launched one before its first
+    run.json too (engine_control.live_run; change-9dac8a16, FR-07). The
+    status 'running' is one of live_run's two cases; it is asked first, as
+    engine_control.start does.
+    """
+    state_dir = paths.state_dir(project_root)
+    return (engine_control.engine_state(state_dir).get("status") == "running"
+            or engine_control.live_run(state_dir) is not None)
 
 
 class Runner:
     """
     The one test run of a GUI process (change-c33c9452 FR-02). start()
-    validates and starts a run as a task; cancel() ends it.
+    validates and starts a run as a task, start_locked() does so under
+    writer.LOCK (change-9dac8a16, FR-07); cancel() ends it.
     """
 
     def __init__(self, project_root: str | Path, publish: Callable[[str, Any], None]) -> None:
@@ -509,10 +524,17 @@ class Runner:
         self.output: collections.deque[str] = collections.deque(maxlen=OUTPUT_KEEP)  # change-a0ffeb1d (FR-05)
         self.counts: dict[str, int] | None = None
         self.task: asyncio.Task | None = None
+        self._starting: asyncio.Future | None = None  # change-9dac8a16 (FR-07): of start_locked
         self._proc: asyncio.subprocess.Process | None = None
         self._cancelled = False
         self._pending: list[str] = []
         self._last_publish = 0.0
+
+    @property
+    def busy(self) -> bool:
+        """True while a run is active; safe in any thread (change-9dac8a16, FR-07)."""
+        record = self.record
+        return record is not None and record.get("ended") is None
 
     @property
     def active(self) -> dict[str, Any] | None:
@@ -527,7 +549,7 @@ class Runner:
 
     def check(self, target_name: Any, level: Any = None, *, step: str | None = None) -> dict[str, Any]:
         """The target, or TestRunError: a run is active, the engine runs, unknown target or level."""
-        if self.active is not None:
+        if self.busy:
             raise TestRunError("a test run is in progress")
         if engine_running(self.project_root):
             raise TestRunError("an engine run is in progress; test runs wait until it ends")
@@ -546,6 +568,47 @@ class Runner:
         Validate and start a run; returns the record (status running).
         only='collect' runs the target's collect command alone (Logs, FR-05).
         """
+        started = self._activate(uuid, target_name, level, target_list, only)
+        self.task = asyncio.create_task(self._run(*started))
+        return dict(started[0])
+
+    async def start_locked(self, uuid: str | None, target_name: Any, level: Any, target_list: Any,
+                           *, only: str | None = None) -> dict[str, Any]:
+        """
+        change-9dac8a16 (FR-07): start() with writer.LOCK held from the check
+        of the engine until the run is active. The lock is taken in a worker
+        thread, so the event loop goes on while it is held elsewhere. When the
+        caller is cancelled while it waits, no run starts and the lock is not
+        kept; a run that is active already goes on.
+        """
+        from services import writer  # imported on use: writer imports the chat package
+        abandoned = threading.Event()
+
+        def activate() -> tuple | None:
+            while not writer.LOCK.acquire(timeout=LOCK_POLL):
+                if abandoned.is_set():
+                    return None
+            try:
+                return None if abandoned.is_set() else self._activate(uuid, target_name, level, target_list, only)
+            finally:
+                writer.LOCK.release()
+
+        def begin(job: asyncio.Future) -> None:
+            if not job.cancelled() and job.exception() is None and job.result() is not None:
+                self.task = asyncio.create_task(self._run(*job.result()))
+
+        job = self._starting = asyncio.ensure_future(asyncio.to_thread(activate))
+        job.add_done_callback(begin)  # before the caller goes on, and also when it was cancelled
+        try:
+            started = await asyncio.shield(job)
+        except asyncio.CancelledError:
+            abandoned.set()
+            raise
+        return dict(started[0])
+
+    def _activate(self, uuid: Any, target_name: Any, level: Any, target_list: Any,
+                  only: str | None) -> tuple[dict[str, Any], list[str], float]:
+        """The part of a start that needs no event loop: the arguments of _run; the run is active then."""
         target = self.check(target_name, level, step=only)
         checked = validate_targets(self.project_root, target_list)
         py = python(self.project_root)
@@ -562,10 +625,10 @@ class Runner:
             _write_record(self.project_root, record)
         except OSError as e:
             raise TestRunError(f"the record of the test run cannot be written: {e.strerror or e}", 500) from e
-        self.record, self._pending, self._cancelled, self.counts = record, [], False, None
+        self.task, self._pending, self._cancelled, self.counts = None, [], False, None
         self.output = collections.deque(maxlen=OUTPUT_KEEP)
-        self.task = asyncio.create_task(self._run(record, steps, target["timeout_seconds"]))
-        return dict(record)
+        self.record = record
+        return record, steps, target["timeout_seconds"]
 
     async def run(self, uuid: str | None, target_name: Any, level: Any, target_list: Any,
                   *, only: str | None = None) -> dict[str, Any]:
@@ -576,9 +639,13 @@ class Runner:
 
     async def cancel(self) -> dict[str, Any] | None:
         """End the active run's process group (SIGTERM, SIGKILL after KILL_GRACE s); None when idle."""
-        if self.active is None or self.task is None:
+        if not self.busy:
             return None
         self._cancelled = True
+        if self.task is None and self._starting is not None:  # change-9dac8a16 (FR-07): active, its task not made yet
+            await asyncio.wait([self._starting])
+        if self.task is None:
+            return None
         await self._terminate()
         return await self.task
 
@@ -740,7 +807,7 @@ _runners: "weakref.WeakKeyDictionary[Any, Runner]" = weakref.WeakKeyDictionary()
 def run_in_progress(project_root: str | Path) -> bool:
     """change-a0ffeb1d (FR-02): True while this GUI process has an active test run in the project."""
     root = Path(project_root).resolve()
-    return any(r.active is not None and r.project_root.resolve() == root for r in list(_runners.values()))
+    return any(r.busy and r.project_root.resolve() == root for r in list(_runners.values()))
 
 
 def runner(ctx: Any) -> Runner:

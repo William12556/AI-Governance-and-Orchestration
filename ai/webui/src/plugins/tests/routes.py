@@ -115,7 +115,8 @@ def register(app: web.Application, ctx) -> None:
         if uuid is not None and (not isinstance(uuid, str) or not _UUID.match(uuid)):
             return _error("uuid: not a work item id", 400, "uuid")
         try:
-            record = runner().start(uuid, body.get("target"), body.get("level"), body.get("targets"))
+            # change-9dac8a16 (FR-07): under writer.LOCK, which an engine start holds too
+            record = await runner().start_locked(uuid, body.get("target"), body.get("level"), body.get("targets"))
         except tests_service.TestRunError as e:
             return _error(e.message, e.status, e.field)
         return web.json_response({"run": record})

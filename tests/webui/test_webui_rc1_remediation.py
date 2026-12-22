@@ -717,3 +717,172 @@ def test_r12_reads_of_another_page_are_refused(served):  # noqa: F811
         assert register.read_bytes() != before
 
     with_client(app, go)
+
+
+# --- R13 (FR-07; audit-a0ffeb1d O-02, O-05): test runs and engine runs exclude each other ---
+
+RUN = {"uuid": None, "target": "t", "level": "targeted", "targets": []}
+STARTS = [("/api/tests/run", RUN), ("/api/logs/collect", {"target": "t"})]
+BUSY = "an engine run is in progress; test runs wait until it ends"
+
+
+@pytest.fixture
+def both(engine_app, app_and_routes, monkeypatch):  # noqa: F811
+    """(root, app): the engine screen's project with a test target that sleeps; pid 424242 of the stub lives."""
+    root, app = engine_app
+    config = yaml.safe_load((root / "ai" / "config.yaml").read_text()) or {}
+    sleep = "{python} -c 'import time; time.sleep(30)'"
+    config["webui"] = {"python": sys.executable, "test_targets": [
+        {"name": "t", "run": sleep, "collect": "{python} -V", "levels": ["targeted"]}]}
+    (root / "ai" / "config.yaml").write_text(yaml.safe_dump(config))
+    real = engine_control.pid_alive
+    alive = lambda pid: pid == FakePopen(["orchestrator.py"]).pid or real(pid)  # noqa: E731
+    monkeypatch.setattr(engine_control.live_run, "__defaults__", (alive,))
+    monkeypatch.setattr(engine_control.engine_state, "__defaults__", (alive,))
+    return root, app
+
+
+async def send(client, path: str, body: dict) -> tuple[int, dict]:
+    r = await client.post(path, json=body, headers=post_headers())
+    return r.status, await r.json()
+
+
+def launched(root: Path) -> None:
+    write(root, "ai/state/mcp-run.json", json.dumps({"pid": 424242, "mode": "loop", "task": "t"}))
+
+
+@pytest.mark.parametrize("path, body", STARTS)
+def test_r13_a_launched_run_counts_before_its_first_record(both, path, body):
+    root, app = both
+    launched(root)
+    assert not (root / "ai" / "state" / "run.json").exists()
+
+    async def go(client):
+        refused = await send(client, path, body)
+        shown = await (await client.get("/api/tests/", headers=headers())).json()
+        # the same process, whose run has ended by its record, no longer counts
+        write(root, "ai/state/run.json", json.dumps({"pid": 424242, "started": None, "ended": "x", "rc": 0}))
+        return refused, shown["engine_running"], (await send(client, path, body))[0]
+
+    assert with_client(app, go) == ((409, {"error": BUSY}), True, 200)
+
+
+@pytest.mark.parametrize("path, body", STARTS)
+def test_r13_refused_after_waiting_for_the_lock(both, path, body):
+    root, app = both
+    held, go_on = threading.Event(), threading.Event()
+
+    def other() -> None:
+        with writer.LOCK:
+            held.set()
+            go_on.wait(20)
+            launched(root)
+
+    thread = threading.Thread(target=other)
+    thread.start()
+    assert held.wait(5)
+
+    async def go(client):
+        request = asyncio.create_task(send(client, path, body))
+        slowest = 0.0
+        for _ in range(10):  # the event loop answers meanwhile
+            before = time.monotonic()
+            assert (await client.get("/api/shell", headers=headers())).status == 200
+            slowest = max(slowest, time.monotonic() - before)
+            await asyncio.sleep(0.02)
+        assert not request.done()
+        go_on.set()
+        return await request, slowest
+
+    try:
+        answer, slowest = with_client(app, go)
+    finally:
+        go_on.set()
+        thread.join()
+    assert answer == (409, {"error": BUSY}) and slowest < 2
+    assert not writer.LOCK.locked() and not (root / "ai" / "state" / "tests").exists()
+
+
+def test_r13_never_both(both, monkeypatch):
+    """An engine start sent during the check of a test run: exactly one of the two starts."""
+    root, app = both
+    real = tests_service.engine_running
+    delays = [0.003 * n for n in range(20)]
+    delays = delays[1::2] + delays[::2]
+
+    def slow(project_root):
+        out = real(project_root)
+        time.sleep(0.04)  # the moment between the check and the active run
+        return out
+
+    monkeypatch.setattr(tests_service, "engine_running", slow)
+    seen = set()
+
+    async def go(client):
+        for delay in delays:
+            test = asyncio.create_task(send(client, "/api/tests/run", RUN))
+            await asyncio.sleep(delay)
+            engine = asyncio.create_task(send(client, "/api/engine/start", {"uuid": fx.B}))
+            answers = (await test)[0], (await engine)[0]
+            assert sorted(answers) == [200, 409], (delay, answers)
+            seen.add(answers)
+            assert tests_service.run_in_progress(root) is (answers[0] == 200)
+            await client.post("/api/tests/cancel", json={}, headers=post_headers())
+            for name in ("mcp-run.json", "run.json"):
+                (root / "ai" / "state" / name).unlink(missing_ok=True)
+
+    with_client(app, go)
+    assert (200, 409) in seen
+
+
+def test_r13_a_cancelled_request_leaves_the_lock_free(both):
+    root, _ = both
+
+    async def go():
+        runner = tests_service.Runner(root, lambda t, d: None)
+        with writer.LOCK:
+            waiting = asyncio.create_task(runner.start_locked(None, "t", "targeted", []))
+            await asyncio.sleep(0.3)
+            waiting.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await waiting
+            assert await runner.cancel() is None
+        await asyncio.sleep(0.4)
+        assert writer.LOCK.acquire(timeout=1)
+        writer.LOCK.release()
+        assert runner.record is None and runner.task is None
+        # cancelled when the run is active already: it goes on, and cancel() ends it
+        real = runner._activate
+
+        def activate(*args):
+            out = real(*args)
+            loop.call_soon_threadsafe(late.cancel)
+            time.sleep(0.1)
+            return out
+
+        runner._activate, loop = activate, asyncio.get_running_loop()
+        late = asyncio.create_task(runner.start_locked(None, "t", "targeted", []))
+        with pytest.raises(asyncio.CancelledError):
+            await late
+        assert runner.busy and not runner._starting.done()
+        return await runner.cancel(), runner.busy
+
+    record, busy = asyncio.run(go())
+    assert record["status"] == "cancelled" and busy is False
+    assert not writer.LOCK.locked()
+
+
+def test_r13_start_as_before(both):
+    root, _ = both
+
+    async def go():
+        runner = tests_service.Runner(root, lambda t, d: None)
+        record = runner.start(None, "t", "targeted", [])
+        with pytest.raises(tests_service.TestRunError, match="a test run is in progress"):
+            await runner.start_locked(None, "t", "targeted", [])
+        while runner._proc is None:
+            await asyncio.sleep(0.01)
+        await runner.cancel()
+        return record
+
+    assert asyncio.run(go())["status"] == "running"
