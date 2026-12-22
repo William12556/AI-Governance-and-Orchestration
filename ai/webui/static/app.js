@@ -33,6 +33,9 @@
   null or {text, alert, label}: the mark of its navigation button. All modules
   are asked at the start, and BADGE_DELAY ms after a state or activity event or
   the end of a test run; one round runs at a time and shares its answers.
+  change-3a3db5d6 (FR-05): typed() tells the chat that the operator has typed
+  text into a text field of the active screen (search fields left out), so a
+  new proposal does not replace that screen.
   No external library, no inline script or style (Content-Security-Policy).
   Copyright (c) 2026 William Watson. MIT License.
 */
@@ -289,9 +292,30 @@ const observer = new MutationObserver(() => {
 });
 observer.observe($('main'), { childList: true, subtree: true });
 
+/* ---------- typed text of the active screen (change-3a3db5d6 FR-05) ---------- */
+const TEXT_INPUTS = ['', 'text', 'number', 'password', 'email', 'url', 'tel'];
+const isText = node => node.tagName === 'TEXTAREA' || (node.tagName === 'INPUT' && TEXT_INPUTS.includes(node.type));
+const typedFields = new Map();  // field -> its text after the last input event
+
+$('main').addEventListener('input', e => {
+  if (!isText(e.target)) return;
+  if (e.target.value === '') typedFields.delete(e.target); else typedFields.set(e.target, e.target.value);
+});
+
+/* True while a field holds typed text. A redraw may have replaced the field: then a field with its text counts. */
+function typed() {
+  const now = [...$('main').querySelectorAll('input, textarea')].filter(isText);
+  for (const [field, text] of typedFields) {
+    if (field.isConnected ? field.value !== '' : now.some(n => n.value === text)) return true;
+    typedFields.delete(field);
+  }
+  return false;
+}
+
 async function select(id, params) {
   const screen = screens.find(s => s.id === id);
   if (!screen) return;
+  typedFields.clear();  // change-3a3db5d6 (FR-05)
   const mine = ++generation;
   active = id;
   handlers = new Map();
@@ -385,6 +409,7 @@ async function start() {
   // change-e534ddb0; change-b6ea5352: show opens a hidden chat region, the result opens item sessions;
   // change-6e97d1c0 (FR-06 amendment 1): open lets a review card's document links open Documents
   chat = initChat({ element: $('chatBody'), region: $('chat'), get, post, on: onShell, show: showChat,
+                    typed,  // change-3a3db5d6 (FR-05)
                     open: (id, params) => select(id, params) });
   let shell;
   try {

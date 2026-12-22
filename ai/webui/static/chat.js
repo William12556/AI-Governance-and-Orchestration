@@ -154,6 +154,11 @@
   change-3a3db5d6 (FR-01): a summary event of the Project session is drawn as
   a card 'Project summary' with its time and Copy; it is no message, so it
   has no Edit or Delete and belongs to no reply group.
+  change-3a3db5d6 (FR-05): when a reply of the session on screen ends, the
+  first document proposal that is pending and was not in the view before the
+  reply opens in Documents (a revision: its target document). While the
+  operator has typed text on the screen (api.typed) or interacts, the panel
+  stays and a line below the card points to its 'Show in Documents' button.
   Copyright (c) 2026 William Watson. MIT License.
 */
 
@@ -298,6 +303,9 @@ export function initChat(api) {
     testSeq: new Map(),  // change-a4efecdd (FR-05): uuid -> number of the latest activity request
     testSeqLast: 0,
     testLines: new Map(),  // change-250201d5 (FR-01): uuid -> 'Tests: …' of the acceptance review cards
+    replying: false,    // change-3a3db5d6 (FR-05): a reply of the session on screen runs or has just ended
+    known: null,        // change-3a3db5d6 (FR-05): ids of the pending document proposals before the reply
+    hints: new Set(),   // change-3a3db5d6 (FR-05): new proposals that did not open
   };
 
   /* --- skeleton --- */
@@ -641,7 +649,47 @@ export function initChat(api) {
   }
 
   function showView(v) {
-    if (v && v.session && v.session.id === state.current) { state.view = v; requestDraw(); }
+    if (v && v.session && v.session.id === state.current) { state.view = v; noteProposals(v); requestDraw(); }
+  }
+
+  /* --- a new document proposal opens in Documents (change-3a3db5d6, FR-05) --- */
+  const isDocument = p => (p.kind || 'document') === 'document';
+
+  /* Compare the pending document proposals of a loaded view with those before the reply */
+  function noteProposals(v) {
+    const docs = (v.events || []).filter(e => e.type === 'proposal').map(e => e.proposal || {})
+      .filter(p => p.id && isDocument(p) && (p.state || 'pending') === 'pending');
+    const before = state.known;
+    if (v.reply) {
+      state.replying = true;
+      if (before) return;  // a proposal stored during the reply is new when it ends
+    }
+    const ended = state.replying && !v.reply;
+    if (ended) state.replying = false;
+    state.known = new Set(docs.map(p => p.id));
+    const fresh = ended && before ? docs.find(p => !before.has(p.id)) : null;
+    if (fresh) showDocument(fresh, false);
+  }
+
+  /* Documents with the proposal, or with the target of a revision; asked: the operator pressed the button */
+  async function showDocument(p, asked) {
+    if (!open) return;
+    const id = state.current;
+    const held = () => !asked && (interacting() || Boolean(api.typed && api.typed()));
+    let params = { proposal: p.id };
+    if (!held() && p.op === 'group') {
+      try {
+        const found = ((await get('/api/proposals?state=pending')).proposals || []).find(x => x.id === p.id);
+        if (found && found.path) params = { path: found.path };
+      } catch { /* Documents names what it cannot show */ }
+      if (id !== state.current) return;
+    }
+    if (held()) state.hints.add(p.id);
+    else {
+      state.hints.delete(p.id);
+      open('docs', params);
+    }
+    requestDraw();
   }
 
   /* change-94f50b11 (FR-04): after a card action, its card stays in view */
@@ -880,6 +928,11 @@ export function initChat(api) {
     const err = el('div', 'err small', note.error || '');
     if (note.error) card.append(err);
     if (st === 'pending' && !running) card.append(proposalActions(p, card, err));
+    if (st === 'pending' && isDocument(p) && open) {  // change-3a3db5d6 (FR-05)
+      const show = el('div', 'mact');
+      show.append(button('Show in Documents', 'b sm', () => showDocument(p, true)));
+      card.append(show);
+    }
     return card;
   }
 
@@ -1089,7 +1142,14 @@ export function initChat(api) {
     // change-fba779c0 (FR-07): reply groups of the shown events
     const shown = [];     // {e, node}
     for (const e of events) {
-      if (e.type === 'proposal') { nodes.push(proposalCard(e, running || archived)); continue; }  // change-22173e83, change-dc05ba17
+      if (e.type === 'proposal') {   // change-22173e83, change-dc05ba17
+        nodes.push(proposalCard(e, running || archived));
+        const p = e.proposal || {};  // change-3a3db5d6 (FR-05)
+        if (state.hints.has(p.id) && (p.state || 'pending') === 'pending') {
+          nodes.push(el('div', 'small muted prophint', 'New proposal: use Show in Documents.'));
+        }
+        continue;
+      }
       if (e.type === 'review') { nodes.push(reviewCard(e, running || archived)); continue; }  // change-6e97d1c0, change-dc05ba17
       if (e.type === 'summary') { nodes.push(summaryCard(e)); continue; }  // change-3a3db5d6 (FR-01)
       if (e.type === 'error') {
@@ -1184,6 +1244,7 @@ export function initChat(api) {
     if (data.session === state.current) {
       if (state.pending && state.pending.frame) cancelAnimationFrame(state.pending.frame);
       state.pending = null;
+      state.replying = true;  // change-3a3db5d6 (FR-05): also when no view was loaded while it ran
       loadSession();
       settings.configChanged();  // change-fede76db (FR-01): the open session's context use
     }
@@ -1195,7 +1256,7 @@ export function initChat(api) {
   function drawKey() {
     return JSON.stringify({ view: state.view, models: state.models, profiles: state.profiles,
       cardNotes: [...state.cardNotes], reviewNotes: [...state.reviewNotes],
-      testLines: [...state.testLines] });  // change-250201d5 (FR-01)
+      testLines: [...state.testLines], hints: [...state.hints] });  // change-250201d5 (FR-01)
   }
 
   /* change-94f50b11 (FR-02): render only changed data, and not while the operator interacts */
@@ -1250,6 +1311,7 @@ export function initChat(api) {
       const v = await get(`/api/chat/sessions/${encodeURIComponent(id)}`);
       if (id !== state.current) return null;
       state.view = v;
+      noteProposals(v);  // change-3a3db5d6 (FR-05)
     } catch (err) {
       // change-3da86f31 (FR-05): the session shown was rendered to the trace; as after Delete permanently
       if (id === state.current && id !== 'project' && state.view && state.view.session.id === id
@@ -1297,6 +1359,8 @@ export function initChat(api) {
     state.focus = focus || null;
     composerErr.textContent = '';
     state.modelError = null;  // change-9796bd57 (FR-10)
+    state.replying = false;  // change-3a3db5d6 (FR-05): the first view of a session opens nothing
+    state.known = null;
     state.testLines = new Map();  // change-250201d5 (FR-01): the lines of this session's loads
     renderList();
     return loadSession().then(err => { settings.refresh(); return err; });  // change-a4efecdd (FR-05)

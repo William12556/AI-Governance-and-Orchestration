@@ -6,6 +6,7 @@ attributes, class list, selectors, bubbling events and a MutationObserver.
 fetch() answers from GETS (longest matching path); an unknown path is an error.
 
 FR-04  the badges of the navigation
+FR-05  a new document proposal opens in Documents
 """
 
 from __future__ import annotations
@@ -199,7 +200,7 @@ def shell_gets(**more) -> dict:
     return {"/api/shell": {"model": {"name": "software-engineering", "version": "1"}, "project": "demo", "address": "127.0.0.1",
                            "screens": more.pop("screens", [])},
             "/api/chat/sessions": {"sessions": [PROJECT]},
-            "/api/chat/sessions/project": {"session": PROJECT, "events": [], "warnings": [], "running": None},
+            "/api/chat/sessions/project": {"session": PROJECT, "events": [], "warnings": [], "reply": None},
             "/api/chat/models": {"providers": [], "planner": None, "notice": "none"},
             "/api/chat/profiles": {"profiles": [], "default": "Default"},
             "/api/items/": {"items": []}, **more}
@@ -305,3 +306,131 @@ out.slow = count() - out.quiet; out.most = most;
 """, {"one": RENDER + badge, "two": RENDER + badge})
     assert out["start"] == 1 and out["five"] == out["quiet"] == 2  # one round for five events, one request per path
     assert out["most"] == 1 and 2 <= out["slow"] <= 4
+
+
+# --- G9, G10 (FR-05): a new document proposal opens in Documents ---
+
+WORK = RENDER.replace("api.element.append(", "api.element.append(Object.assign(document.createElement('input'), { id: 'message', type: 'text' }), "
+                      "Object.assign(document.createElement('textarea'), { id: 'editor' }), "
+                      "Object.assign(document.createElement('input'), { id: 'find', type: 'search' }), ")
+DOCS = RENDER.replace("{ api.element", "{ (globalThis.docsOpened ||= []).push(api.params ?? null); api.element")
+REPLY_JS = r"""
+const view = GETS['/api/chat/sessions/project'];
+const prop = (id, extra = {}) => ({ id: `e-${id}`, type: 'proposal', proposal: { id, kind: 'document', op: 'create', doc: 'issue', uuid: null, state: 'pending', fields: {}, groups: {}, ...extra } });
+const revision = id => { GETS['/api/proposals'] = { proposals: [{ id, path: `ws/${id}.md` }] }; return prop(id, { op: 'group', uuid: 'aaaaaaa1', groups: { behavior: {} } }); };
+globalThis.docsOpened = [];
+const opened = () => docsOpened.splice(0);
+const screen = () => $('nav').querySelectorAll('button').find(b => b.classList.contains('active')).dataset.id;
+const back = async () => { $('nav').querySelectorAll('button')[0].click(); await tick(); };
+/* a reply of session that ends with events added; the view is loaded while it runs, as after a send */
+async function reply(...events) {
+  view.reply = 'r-1'; emit('state', { areas: ['chat'] }); await tick(420);
+  view.events.push(...events); emit('state', { areas: ['chat'] }); await tick(420);  // stored during the reply
+  view.reply = null; emit('chat.message', { session: 'project', reply: 'r-1' }); await tick(40);
+}
+const type = (id, value) => { $(id).value = value; $(id).dispatch('input'); };
+const hint = () => $('chatBody').querySelectorAll('.prophint').map(n => n.textContent);
+const composer = $('chatBody').querySelector('textarea');
+"""
+
+
+def replies(tmp_path: Path, script: str, events: list | None = None) -> dict:
+    gets = shell_gets(**{"/api/proposals": {"proposals": []}})
+    gets["/api/chat/sessions/project"]["events"] = events or []
+    return shell(tmp_path, gets, REPLY_JS + script, {"work": WORK, "docs": DOCS})
+
+
+PENDING = {"id": "e-0", "type": "proposal", "proposal": {"id": "p-0", "kind": "document", "op": "create", "doc": "issue",
+                                                       "uuid": None, "state": "pending", "fields": {}, "groups": {}}}
+
+
+def test_g9_what_a_reply_opens(tmp_path):
+    out = replies(tmp_path, r"""
+out.load = opened();
+composer.focus(); composer.value = 'half a sentence'; composer.setSelectionRange(4, 4);
+await reply(prop('p-1')); out.created = [opened(), screen()]; await back();
+await reply(revision('p-2')); out.revised = opened(); await back();
+await reply(prop('p-3'), prop('p-4')); out.two = opened(); await back();
+await reply(prop('p-5', { kind: 'commit', paths: ['a'], message: 'docs: x' }), prop('p-6', { kind: 'task', item: 'i' })); out.other = opened();
+await reply(); out.none = opened();
+emit('chat.message', { session: 'new-00000001', reply: 'r-9' }); await tick(40); out.foreign = opened();
+view.events.push(prop('p-7')); emit('state', { areas: ['chat'] }); await tick(420); out.without = opened();  // no reply ran
+view.events.find(e => e.id === 'e-p-1').proposal.state = 'rejected';
+await reply(prop('p-8', { origin: 'planner' })); out.afterReject = opened();
+out.composer = [document.activeElement === composer, composer.value, composer.selectionStart];
+""", [PENDING])
+    assert out["load"] == [] and out["created"] == [[{"proposal": "p-1"}], "docs"]
+    assert out["revised"] == [{"path": "ws/p-2.md"}] and out["two"] == [{"proposal": "p-3"}]
+    assert out["other"] == out["none"] == out["foreign"] == out["without"] == []
+    assert out["afterReject"] == [{"proposal": "p-8"}]
+    assert out["composer"] == [True, "half a sentence", 4]
+
+
+def test_g9_accept_reject_and_edit_open_nothing(tmp_path):
+    out = replies(tmp_path, r"""
+answer.post = (path, body) => {
+  if (path.endsWith('/accept')) { view.events[0].proposal.state = 'accepted'; return { view, path: 'x.md' }; }
+  view.reply = 'r-2'; return { reply: 'r-2' };
+};
+buttonIn('chatBody', 'Accept').click(); await tick(60);
+out.accept = [opened(), view.events[0].proposal.state];
+""", [PENDING])
+    assert out == {"accept": [[], "accepted"]}
+
+
+def test_g9_a_reply_that_ends_before_the_first_view_of_it(tmp_path):
+    out = replies(tmp_path, r"""
+view.events.push(prop('p-1')); emit('chat.message', { session: 'project', reply: 'r-1' }); await tick(40);
+out.fast = opened();
+emit('state', { areas: ['chat'] }); await tick(420); out.again = opened();
+""")
+    assert out == {"fast": [{"proposal": "p-1"}], "again": []}
+
+
+def test_g10_typed_text_keeps_the_screen(tmp_path):
+    out = replies(tmp_path, r"""
+const run = async id => { await reply(prop(id)); const got = [opened(), screen(), hint()]; return got; };
+type('message', 'fix: x'); out.message = await run('p-1');
+type('message', ''); type('editor', 'expected: y'); out.editor = await run('p-2');
+out.both = $('chatBody').querySelectorAll('.prophint').length;
+type('editor', ''); out.emptied = await run('p-3'); await back();
+type('find', 'search text'); out.search = await run('p-4'); await back();
+type('message', 'fix: x'); await back(); out.reopened = await run('p-5'); await back();
+type('message', 'fix: x'); await reply(prop('p-6')); out.held = [opened(), screen()];
+const card = $('chatBody').querySelectorAll('[data-proposal="p-6"]')[0];
+card.querySelectorAll('button').find(b => b.textContent === 'Show in Documents').click(); await tick(20);
+out.button = [opened(), screen(), hint().length]; await back();
+view.events.find(e => e.id === 'e-p-1').proposal.state = 'accepted'; emit('state', { areas: ['chat'] }); await tick(420);
+out.decided = hint().length;
+""")
+    line = "New proposal: use Show in Documents."
+    assert out["message"] == [[], "work", [line]] and out["editor"] == [[], "work", [line, line]] and out["both"] == 2
+    assert out["emptied"][:2] == [[{"proposal": "p-3"}], "docs"]
+    assert out["search"][:2] == [[{"proposal": "p-4"}], "docs"]
+    assert out["reopened"][:2] == [[{"proposal": "p-5"}], "docs"]
+    assert out["held"] == [[], "work"]
+    assert out["button"] == [[{"proposal": "p-6"}], "docs", 2]  # the lines of p-1 and p-2 stay
+    assert out["decided"] == 1
+
+
+def test_g10_a_redraw_of_the_field_and_a_pressed_pointer(tmp_path):
+    out = replies(tmp_path, r"""
+type('message', 'fix: x');
+const again = document.createElement('input'); again.type = 'text'; again.value = 'fix: x';
+$('message').replaceWith(again);  // the screen drew itself again with the text
+await reply(prop('p-1')); out.redrawn = opened();
+again.value = '';  // emptied by the screen, as after a commit
+await reply(prop('p-2')); out.emptied = opened(); await back();
+$('editor').dispatch('pointerdown'); await reply(prop('p-3')); out.pressed = opened();
+""")
+    assert out == {"redrawn": [], "emptied": [{"proposal": "p-2"}], "pressed": []}
+
+
+def test_g10_a_revision_while_the_operator_starts_typing(tmp_path):
+    out = replies(tmp_path, r"""
+const event = revision('p-1');
+GETS['/api/proposals'] = async () => { await tick(100); return { proposals: [{ id: 'p-1', path: 'ws/p-1.md' }] }; };
+await reply(event); type('message', 'a'); await tick(150);
+out.late = [opened(), hint().length];
+""")
+    assert out == {"late": [[], 1]}
