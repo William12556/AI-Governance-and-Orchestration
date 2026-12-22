@@ -17,6 +17,7 @@ from pathlib import Path
 
 import pytest
 
+import test_webui_c2_remediation as c2
 from test_webui_c2_remediation import BUSY_JS, DOM_JS
 from test_webui_hardening_services import PAGE_JS
 import fixture_project as fx
@@ -508,3 +509,88 @@ def test_p6_logs_keeps_10000_lines_and_adds_to_the_list(tmp_path):
     assert out["filterAdded"] == [1002, "2002 earlier lines not shown", "line 11000", "line 11 again"]
     assert out["noMatchTail"] == out["filterAdded"][:1] + ["2003 earlier lines not shown"] + out["filterAdded"][2:]
     assert out["reset"][0] == 1 and out["reset"][1] == "new file" and out["resetInfo"] == "1 lines"
+
+
+# --- P7, P8 (FR-05): chat.js ---
+
+CHAT_JS = c2.HARNESS_JS.split("if (CFG.mode === 'cards') {")[0]
+
+
+def chat(tmp_path: Path, monkeypatch, script: str, **cfg) -> dict:
+    """`out` after script ran with chat.js: hook(path) answers a GET when it returns something."""
+    head = CHAT_JS.replace("  requests.push(path);", "  requests.push(path);\n  const own = hook(path); if (own !== undefined) return own;")
+    head = head.replace("const requests = [];", "const requests = []; let hook = () => undefined; const handlers = {};")
+    head = head.replace("on() {}", "on(t, f) { (handlers[t] ||= []).push(f); }")
+    monkeypatch.setattr(c2, "HARNESS_JS", head + script + "\nconsole.log(JSON.stringify(out));\nprocess.exit(0);\n")
+    return c2.run_chat(tmp_path, {"lines": {}, **cfg})
+
+
+@needs_node
+def test_p7_an_older_activity_answer_does_not_replace_a_newer_line(tmp_path, monkeypatch):
+    out = chat(tmp_path, monkeypatch, r"""
+const waiting = [];
+hook = path => (path.startsWith('/api/items/activity') ? new Promise(r => waiting.push(r)) : undefined);
+const line = () => (cards()['r-1'].find(t => t.startsWith('Tests:')) || null);
+for (let i = 0; i < 2; i += 1) { for (const f of handlers.state) f({ areas: ['chat'] }); await tick(400); }
+out.requests = waiting.length;
+waiting[1]({ test_line: 'Tests: NEW' }); await tick(); out.newer = line();
+waiting[0]({ test_line: 'Tests: OLD' }); await tick(); out.older = line();
+""", events={"project": [c2._review("r-1", UUID, engine=True)]}, lines={UUID: "Tests: FIRST"})
+    assert out["requests"] == 2 and out["newer"] == out["older"] == "Tests: NEW"
+
+
+OPEN_JS = r"""
+const TEXT = 'session item-deadbeef: not found';
+hook = path => (path === '/api/chat/sessions/item-deadbeef' ? Promise.reject(new Error(TEXT)) : undefined);
+out.calls = [];
+for (const focus of [undefined, { send: 'hello' }]) {
+  posts.length = 0;
+  let error = null, result = null;
+  try { result = await chat.openItem('item-deadbeef', focus); } catch (e) { error = e.message; }
+  await tick();
+  out.calls.push({ error, result, posts: posts.length, shown: element.textContent.includes(`could not be loaded: ${TEXT}`) });
+}
+"""
+
+
+@needs_node
+def test_p7_open_session_with_an_unknown_id(tmp_path, monkeypatch):
+    out = chat(tmp_path, monkeypatch, OPEN_JS)
+    for call in out["calls"]:
+        assert call == {"error": "session item-deadbeef: not found", "result": None, "posts": 0, "shown": True}
+
+    # a listed session that cannot be loaded now: opened as before, the message is sent
+    entry = {"id": "item-deadbeef", "title": "Listed"}
+    out = chat(tmp_path, monkeypatch, OPEN_JS, sessions=[entry])
+    assert [(c["error"], c["result"], c["posts"], c["shown"]) for c in out["calls"]] == [
+        (None, entry, 0, True), (None, entry, 1, True)]
+
+
+def proposal(pid: str, kind: str, fields: dict, uuid: str | None = None, doc: str | None = None) -> dict:
+    return {"type": "proposal", "id": f"e-{pid}", "proposal": {
+        "id": pid, "kind": kind, "op": "create", "doc": doc or kind, "uuid": uuid, "fields": fields, "groups": {},
+        "summary": "Summary", "state": "pending"}}
+
+
+@needs_node
+def test_p8_cards_name_kind_and_target(tmp_path, monkeypatch):
+    path = "ai/workspace/audit/audit-a.md"
+    events = [proposal("p-1", "task", {"item": "Check the logs", "status": "Planned"}),
+              proposal("p-2", "dispositions", {"report": path}),
+              proposal("p-3", "audit-index", {"target": UUID}, UUID),
+              proposal("p-4", "audit-index", {"target": "project", "model": "omlx/big"}),
+              proposal("p-5", "document", {"title": "T"}, doc="issue"),
+              proposal("p-6", "document", {"title": "T"}, UUID, doc="change")]
+    out = chat(tmp_path, monkeypatch, r"""
+out.cards = {};
+for (const n of walk(element)) if (n.dataset && n.dataset.proposal) {
+  out.cards[n.dataset.proposal] = [n.children[0].children[0].textContent, n.children[1].textContent];
+}
+""", events={"project": events})
+    assert out["cards"] == {
+        "p-1": ["Task register entry: Check the logs", "p-1"],
+        "p-2": [f"Audit dispositions: {path}", "p-2"],
+        "p-3": [f"Audit index: {UUID} · auditor: default (reviewer model)", "p-3"],
+        "p-4": ["Audit index: project · auditor: omlx/big", "p-4"],
+        "p-5": ["Proposal: create issue", "new work item · p-5"],
+        "p-6": ["Proposal: create change", f"Work item {UUID} · p-6"]}

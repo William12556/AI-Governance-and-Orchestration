@@ -146,6 +146,11 @@
   change-3da86f31 (FR-05): when a state event shows that the session on
   screen no longer exists (rendered to the trace on the Settings screen),
   the Project session is opened, as after Delete permanently.
+  change-a4efecdd: FR-01 the settings drawer lies in the message area
+  (.carea), above the composer. FR-05: activity answers are numbered per work
+  item; openItem rejects for an existing session id that is neither listed
+  nor loadable; the cards of the proposals that are no document name their
+  kind and target (proposalTitle).
   Copyright (c) 2026 William Watson. MIT License.
 */
 
@@ -287,6 +292,8 @@ export function initChat(api) {
     modelError: null,   // change-9796bd57 (FR-10): session id of a shown 'Model: ' error of the picker
     archived: false,    // change-d94195f2 (FR-05): the Sessions pane lists the archived sessions
     listSeq: 0,         // change-d94195f2 (FR-05): only the latest list request is drawn
+    testSeq: new Map(),  // change-a4efecdd (FR-05): uuid -> number of the latest activity request
+    testSeqLast: 0,
     testLines: new Map(),  // change-250201d5 (FR-01): uuid -> 'Tests: …' of the acceptance review cards
   };
 
@@ -823,6 +830,17 @@ export function initChat(api) {
     return card;
   }
 
+  /* change-a4efecdd (FR-05): the head of the proposals that are no document: their kind and target */
+  function proposalTitle(p) {
+    const f = p.fields || {};
+    if (p.kind === 'task') return `Task register entry: ${f.item || ''}`;
+    if (p.kind === 'dispositions') return `Audit dispositions: ${f.report || ''}`;
+    if (p.kind === 'audit-index') {
+      return `Audit index: ${f.target || ''} · auditor: ${f.model || 'default (reviewer model)'}`;
+    }
+    return null;
+  }
+
   function proposalCard(e, running) {
     const p = e.proposal || {};
     if (p.kind === 'commit') return commitCard(e, running);  // change-4ada53af (FR-05)
@@ -831,12 +849,13 @@ export function initChat(api) {
     const card = el('div', `msg prop ${st}`);
     if (p.id) card.dataset.proposal = p.id;  // change-94f50b11 (FR-04): focus and keep in view
     const head = el('div', 'prophead');
-    head.append(el('strong', '', `Proposal: ${p.op === 'group' ? 'revise' : 'create'} ${p.doc || ''}`),
+    const title = proposalTitle(p);
+    head.append(el('strong', '', title || `Proposal: ${p.op === 'group' ? 'revise' : 'create'} ${p.doc || ''}`),
       el('span', `chip pstate ${st}`, st));
     const groups = p.groups || {};
     const groupName = p.op === 'group' ? Object.keys(groups)[0] : null;
     const meta = el('div', 'small muted');
-    meta.textContent = `${p.uuid ? `Work item ${p.uuid}` : 'new work item'}${groupName ? ` · group ${groupName}` : ''} · ${p.id || ''}`;
+    meta.textContent = title ? p.id || '' : `${p.uuid ? `Work item ${p.uuid}` : 'new work item'}${groupName ? ` · group ${groupName}` : ''} · ${p.id || ''}`;
     card.append(head, meta);
     if (p.summary) card.append(el('div', 'mtext', p.summary));
     const content = {};
@@ -1211,26 +1230,28 @@ export function initChat(api) {
     state.sent = false;
   }
 
+  /* change-a4efecdd (FR-05): resolves to the error when the session could not be loaded, else to null */
   async function loadSession() {
     const id = state.current;
     try {
       const v = await get(`/api/chat/sessions/${encodeURIComponent(id)}`);
-      if (id !== state.current) return;
+      if (id !== state.current) return null;
       state.view = v;
     } catch (err) {
       // change-3da86f31 (FR-05): the session shown was rendered to the trace; as after Delete permanently
       if (id === state.current && id !== 'project' && state.view && state.view.session.id === id
           && err.message === `session ${id}: not found`) {
         openSession('project');
-        return;
+        return null;
       }
       state.drawn = null;  // change-94f50b11 (FR-02): the next view is drawn
       msgs.replaceChildren(el('p', 'err', `Session ${id} could not be loaded: ${err.message}`));
-      return;
+      return err;
     }
     requestDraw();  // change-94f50b11 (FR-02)
     refreshContext();
     loadTestLines(id, state.view.events);  // change-250201d5 (FR-01)
+    return null;
   }
 
   /* change-250201d5 (FR-01): the latest test run of the item of each review of a stage without
@@ -1242,11 +1263,13 @@ export function initChat(api) {
       if (r.engine && typeof r.uuid === 'string' && UUID_RE.test(r.uuid)) uuids.add(r.uuid);
     }
     for (const uuid of uuids) {
+      const seq = ++state.testSeqLast;  // change-a4efecdd (FR-05): an older answer does not replace a newer line
+      state.testSeq.set(uuid, seq);
       get(`/api/items/activity?uuid=${encodeURIComponent(uuid)}`)
         .then(body => (body && typeof body.test_line === 'string' ? body.test_line : 'Tests: not available (no test line)'),
           err => `Tests: not available (${err.message})`)
         .then(line => {
-          if (id !== state.current) return;
+          if (id !== state.current || seq !== state.testSeq.get(uuid)) return;
           state.testLines.set(uuid, line);
           requestDraw();
         });
@@ -1263,7 +1286,7 @@ export function initChat(api) {
     state.modelError = null;  // change-9796bd57 (FR-10)
     state.testLines = new Map();  // change-250201d5 (FR-01): the lines of this session's loads
     renderList();
-    loadSession().then(() => settings.refresh());
+    return loadSession().then(err => { settings.refresh(); return err; });  // change-a4efecdd (FR-05)
   }
 
   /* change-b6ea5352 (FR-08): the Planner session control of Work items;
@@ -1286,18 +1309,17 @@ export function initChat(api) {
   }
 
   /* change-250201d5 (FR-03): an existing session by its id; focus {send} sends text in it.
-     Resolves to the session's list entry ({id, title, ...}), or {id} when it is not listed. */
+     Resolves to the session's list entry ({id, title, ...}), or {id} when it is not listed.
+     change-a4efecdd (FR-05): rejects with the server's text, which the chat region shows too, for an
+     id that is neither listed nor loadable; nothing is sent then. */
   async function openExisting(id, focus, send) {
     if (show) show();
     await loadList();
-    const entry = state.sessions.find(s => s.id === id) || { id };
-    if (send) {
-      openSession(id);
-      await sendText(id, send);
-      return entry;
-    }
-    openSession(id, focus);
-    return entry;
+    const entry = state.sessions.find(s => s.id === id);
+    const failed = await openSession(id, send ? null : focus);
+    if (failed && !entry) throw failed;
+    if (send) await sendText(id, send);
+    return entry || { id };
   }
 
   /* change-9d647a8e (FR-08): the New session path for api.openSession('new', {send}) */
