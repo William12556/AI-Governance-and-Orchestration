@@ -308,3 +308,62 @@ def test_a6_marked_block_that_is_not_last_is_not_read(root):  # noqa: F811
     assert view_of(root, ENGINE_REL)["open"] == []
     put(root, ENGINE_REL, text + "\nMore text.\n")
     assert view_of(root, ENGINE_REL)["open"] == ["F-1", "F-2"]
+
+
+# --- A7 (FR-03): no entry of an engine report disappears silently ---
+
+FIELDS = ("- **Type:** security\n- **Location:** line 3\n- **Description:** The key is in the source.\n"
+          "- **Severity:** high\n")
+
+
+def listed(text: str) -> list[tuple]:
+    return [(f["id"], f["severity"], f["location"], f["text"]) for f in audits.engine_findings(text)]
+
+
+@pytest.mark.parametrize("block", [FIELDS + "- No findings.\n", "- No findings.\n" + FIELDS])
+def test_a7_fields_with_a_no_findings_line(block):
+    assert listed(f"---\n## src/a.py :: load  [iteration 1]\n{block}") == [
+        ("F-1", "high", "src/a.py :: load, line 3", "The key is in the source.")]
+
+
+@pytest.mark.parametrize("block", ["", "The key is in the source; severity high.\n"])
+def test_a7_block_without_fields_and_no_findings(block):
+    assert listed(f"---\n## src/a.py :: load  [iteration 1]\n{block}") == [
+        ("F-1", "unknown", "src/a.py :: load", "This report entry has no readable finding; see the report.")]
+
+
+@pytest.mark.parametrize("heading", ["## src/a.py  [iteration 1]", "## src/a.py::load", "### Summary", "---", ""])
+def test_a7_fields_outside_a_block(heading):
+    got = audits.engine_findings(f"# Audit report\n{heading}\n- **Severity:** high\n- **Description:** A key.\n")
+    assert [(f["id"], f["severity"], f["location"], f["text"]) for f in got] == [
+        ("F-1", "high", "(no location)", "A key.")]
+
+
+@pytest.mark.parametrize("change", [lambda s: s.replace("**", ""), str.lower, str.upper,
+                                    lambda s: s.replace(":**", "**:")], ids=["plain", "lower", "upper", "colon"])
+def test_a7_field_format(change):
+    (got,) = audits.engine_findings("## src/a.py :: load\n" + change(FIELDS) + "- No findings.\n")
+    assert got["severity"] == "high" and got["location"].lower() == "src/a.py :: load, line 3"
+    assert got["text"].lower() == "the key is in the source." and got["type"].lower() == "security"
+
+
+def test_a7_numbering_in_file_order_and_plain_no_findings_skipped():
+    text = ("## a.py :: one  [iteration 1]\n- No findings.\n---\n## b.py :: two  [iteration 2]\n" + FIELDS
+            + "---\n## c.py\n- Severity: low\n---\n## d.py :: four  [iteration 4]\nnothing readable\n")
+    assert [(i, s, loc) for i, s, loc, _ in listed(text)] == [
+        ("F-1", "high", "b.py :: two, line 3"), ("F-2", "low", "(no location)"), ("F-3", "unknown", "d.py :: four")]
+
+
+def test_a7_hidden_finding_keeps_the_audit_open(root):  # noqa: F811
+    put(root, ENGINE_REL, ENGINE_REPORT.replace("- **Severity:** medium\n", "- **Severity:** high\n- No findings.\n"))
+    audits.dispose(root, ENGINE_REL, "F-2", "none", "x")
+    assert view_of(root, ENGINE_REL)["counts"]["high"] == 1
+    with pytest.raises(audits.AuditError) as e:
+        audits.close(root, ENGINE_REL)
+    assert e.value.status == 409 and "F-1" in e.value.message
+
+
+def test_a7_recorded_block_is_no_finding(root):  # noqa: F811
+    audits.dispose(root, ENGINE_REL, "F-1", "none", "- Severity: high")
+    audits.dispose(root, ENGINE_REL, "F-2", "none", "Severity: high")
+    assert [f["id"] for f in view_of(root, ENGINE_REL)["findings"]] == ["F-1", "F-2"]

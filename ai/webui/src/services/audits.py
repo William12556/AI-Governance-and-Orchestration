@@ -6,8 +6,9 @@ FR-11).
 FR-06: list() reads the reports of ai/workspace/audit/ and its closed/
 folder: engine reports audit-<id>-report(-n).md, whose findings are the
 '## <path> :: <name>  [iteration N]' blocks of the governance model's audit
-worker recipe (Type, Location, Description and Severity lines; a block with
-'No findings.' is not a finding), numbered F-1, F-2 ... in file order; and
+worker recipe (Type, Location, Description and Severity lines), numbered
+F-1, F-2 ... in file order (change-6a18c2a1 FR-03: only a block with a
+'- No findings' line and no field line is skipped; see engine_findings); and
 T08 audit documents, whose findings are the YAML record's findings block
 (ids as written, else F-n in the order critical, high, medium, low, info).
 Each report has an id, its project-relative path, class (engine reports
@@ -67,7 +68,9 @@ MAX_INDEX_ITEMS = 200
 ENGINE_REPORT = re.compile(r"^audit-(?P<id>[0-9a-f]{8})-report(?P<n>-\d+)?\.md$")
 INDEX_NAME = re.compile(r"-index(-\d+)?\.md$")
 HEADING = re.compile(r"^##\s+(?P<path>.+?)\s+::\s+(?P<name>.+?)(?:\s+\[iteration\s+(?P<it>\d+)\])?\s*$")
-FIELD = re.compile(r"^-\s+\*\*(?P<key>Type|Location|Description|Severity|Origin):\*\*\s*(?P<value>.*)$")
+# change-6a18c2a1 (FR-03): with or without the bold markers, in any letter case
+FIELD = re.compile(r"^-\s+(?:\*\*)?(?P<key>Type|Location|Description|Severity|Origin)(?:\s*\*\*)?\s*:"
+                   r"\s*(?:\*\*)?\s*(?P<value>.*)$", re.IGNORECASE)
 FINDING_ID = re.compile(r"^[A-Za-z]{1,3}-\d{1,4}$")
 UUID8 = re.compile(r"[0-9a-f]{8}")
 ISSUE_TEXT = "Raise an issue for this audit finding:"
@@ -75,6 +78,8 @@ TASK_TEXT = "Word this audit finding as a task register entry with propose_task_
 ASK_TEXT = "Suggest dispositions for these findings with propose_dispositions:"
 UNMARKED = ("The report text holds a dispositions block that was not recorded by the GUI; "
             "it is ignored.")  # change-6a18c2a1 (FR-02)
+NO_LOCATION = "(no location)"                                            # change-6a18c2a1 (FR-03)
+UNREADABLE = "This report entry has no readable finding; see the report."  # change-6a18c2a1 (FR-03)
 INDEX_TEXT = ("Propose an audit index for {target} with propose_audit_index: one item per significant file, "
               "class or function, in audit order.")
 
@@ -180,38 +185,50 @@ def read_dispositions(text: str, t08: bool) -> dict[str, dict]:
 
 
 def engine_findings(text: str) -> list[dict]:
-    """FR-06: the findings of an engine audit report, F-1, F-2 ... in file order."""
+    """
+    FR-06: the findings of an engine audit report, F-1, F-2 ... in file order.
+
+    change-6a18c2a1 (FR-03): no entry of the report disappears silently. A
+    block is skipped only when it has a '- No findings' line and no field
+    line; a block with neither is listed with severity unknown and the text
+    UNREADABLE. Field lines outside a block (after a heading of another
+    format, for example) are a finding with location NO_LOCATION. The block
+    the GUI recorded (FR-02) is not part of the report's entries.
+    """
+    lines = text.splitlines()
+    span = _dispositions_span(lines, False)
     blocks: list[dict] = []
     current: dict | None = None
-    for line in text.splitlines():
+    for line in lines[:span[0]] if span else lines:
         heading = HEADING.match(line)
         if heading:
-            current = {"path": heading["path"].strip(), "name": heading["name"].strip(),
-                       "iteration": heading["it"], "fields": {}, "none": False}
+            current = {"location": f"{heading['path'].strip()} :: {heading['name'].strip()}",
+                       "fields": {}, "none": False}
             blocks.append(current)
             continue
         if line.startswith("#") or line.strip() == "---":
             current = None
             continue
-        if current is None:
-            continue
         stripped = line.strip()
-        if stripped.startswith("- No findings"):
-            current["none"] = True
-            continue
         field = FIELD.match(stripped)
         if field:
+            if current is None:
+                current = {"location": NO_LOCATION, "fields": {}, "none": False}
+                blocks.append(current)
             current["fields"][field["key"].lower()] = field["value"].strip()
+        elif current is not None and stripped.startswith("- No findings"):
+            current["none"] = True
     out = []
     for block in blocks:
-        if block["none"] or not block["fields"]:
-            continue
         f = block["fields"]
-        location = f"{block['path']} :: {block['name']}"
+        if block["none"] and not f:
+            continue
+        location = block["location"]
         if f.get("location"):
             location += f", {f['location']}"
         out.append({"id": f"F-{len(out) + 1}", "severity": (f.get("severity") or "").lower() or "unknown",
-                    "location": location, "type": f.get("type") or "", "text": f.get("description") or "",
+                    "location": location, "type": f.get("type") or "",
+                    "text": f.get("description") or ("" if f else UNREADABLE),
                     "origin": f.get("origin") or "unknown"})
     return out
 
