@@ -18,7 +18,9 @@ context:
     in the web GUI's services, engine control and the orchestrator, and the
     twelve test failures on macOS.
   integration: >
-    Base: the current head of this session's branch, after change-3da86f31.
+    Base: the current head of this session's branch, after change-3da86f31,
+    with origin/main merged in once more (git fetch origin; git merge
+    --no-edit origin/main) for the extended FR-06 of this prompt.
     No other session changes code. Read first: CLAUDE.md; dev/README.md §7.0,
     §7.1; the findings sections of the audits named in issue-a0ffeb1d (dev/
     audit/; the remediation text of each finding applies unless a precision
@@ -36,7 +38,7 @@ context:
     - "Front end: no inline style, inline script or innerHTML; text through textContent."
     - "Docstrings and comments name change-a0ffeb1d and the FR id."
     - "Low findings and observations outside this scope: report §6.0, one line each; do not fix them."
-    - "Git (CLAUDE.md §4.0): stay on this session's branch; record the starting commit of this prompt; commit and push after each FR; no merge, pull request, force-push or history rewrite."
+    - "Git (CLAUDE.md §4.0): stay on this session's branch; record the starting commit of this prompt; commit and push after each FR; the only merge is that of origin/main at the start; no pull request, force-push or history rewrite."
     - "Baseline: the full suite before the first edit."
 
 specification:
@@ -69,6 +71,7 @@ specification:
       - "FR-06 writer.py: _apply_locked becomes the public apply_locked; if a test uses the old name, keep it as an alias."
       - "FR-06 dispositions: the sessions opened for a proposal are recorded with the proposal in the session file before the write; a second Accept reuses them. Before any session is opened, the checks that would refuse the write are run once under writer.LOCK. audits.close moves the report back when the move of the index fails, and reports the failure."
       - "FR-06 finding ids: every id the report view lists is accepted: 1 to 64 characters, no whitespace or control character, looked up in the report instead of matched by a pattern. The YAML of the dispositions block stays valid for each of them."
+      - "FR-06 hidden findings (planner review of change-6a18c2a1, 2026-12-22; report-6a18c2a1 §6.0 items 1 to 3), audits.engine_findings: (a) when a block repeats a field key, a new finding starts under the same heading and iteration, so two findings below one heading are both listed; (b) a block is skipped only when its one non-empty line is '- No findings' with or without a full stop, in any letter case; with any other text beside it and no readable field it is listed with severity unknown and the UNREADABLE text. (c) Severities other than the five known ones are counted and shown in the reports list ('n unknown'), so such a report never shows 'none'. (d) A report that is not valid UTF-8 is listed, read with replacement characters and with the warning 'The report is not valid UTF-8; dispositions cannot be recorded.'; dispose and close are refused with 409. The numbering F-n stays in file order; the cases of A7 stay valid."
     technical:
       language: "Python; JavaScript (ES modules); YAML"
       version: "Python 3.11+"
@@ -124,13 +127,14 @@ testing:
     - { scenario: "H18 (FR-06): two sessions started for one row; a row deferred meanwhile; a row dropped meanwhile", expected: "first link kept; not linked; warning in each case; the work item is created" }
     - { scenario: "H19 (FR-06): dispositions: the write refused after the sessions were opened, then Accept again; Close with a failing index move; ids 'F4-01', 'SEC-001-a', 65 characters, one with a space", expected: "one session per finding; both files in place and the error; first two accepted, the others refused" }
     - { scenario: "H20 (FR-07): the log tests after a test that sets propagate False on the logger 'engine'", expected: "pass" }
+    - { scenario: "H21 (FR-06): one heading with high then low; three findings under one heading, the second without a severity; '- No findings.' beside star bullets, beside prose, and as '- No findings except ...'; plain '- No findings.'; a report with unknown severities only; a report with an invalid byte", expected: "both listed; three listed, the second unknown; each listed as unknown; skipped; counted as unknown; listed with the warning, dispose and close 409" }
   edge_cases:
     - "A platform without O_NOFOLLOW falls back to lstat and the comparison of the descriptor."
     - "Commit-first for a document that was committed meanwhile: the proposal is refused with the new set."
   validation:
     - "Baseline before any edit: python3 -m pytest tests/core tests/engine tests/webui -q; both checkers; record counts and skips."
-    - "After: the same; no failures; H1 to H20 pass; both checkers 0 errors. Run the suite once more in the order tests/webui tests/engine tests/core."
-    - "Mutations (not committed), each in its own copy, full offline suite: (N1) the lexical comparison of the root removed: H1 fails. (N2) the descriptor check removed: H2 fails. (N3) guides opened without the link check: H3 fails. (N4) the launch record ignored for STOP: H4 fails. (N5) the ended run ignored: H5 fails. (N6) the path comparison of commit-first removed: H8 fails. (N7) the decision recorded at the end: H9 fails. (N8) paths passed without ':(literal)': H11 fails. (N9) the flush timer removed: H14 fails. (N10) splitlines restored in the follower: H17 fails. (N11) link_locked without the status check: H18 fails. (N12) the logger fixture removed: H20 fails. Record results."
+    - "After: the same; no failures; H1 to H21 pass; both checkers 0 errors. Run the suite once more in the order tests/webui tests/engine tests/core."
+    - "Mutations (not committed), each in its own copy, full offline suite: (N1) the lexical comparison of the root removed: H1 fails. (N2) the descriptor check removed: H2 fails. (N3) guides opened without the link check: H3 fails. (N4) the launch record ignored for STOP: H4 fails. (N5) the ended run ignored: H5 fails. (N6) the path comparison of commit-first removed: H8 fails. (N7) the decision recorded at the end: H9 fails. (N8) paths passed without ':(literal)': H11 fails. (N9) the flush timer removed: H14 fails. (N10) splitlines restored in the follower: H17 fails. (N11) link_locked without the status check: H18 fails. (N12) the logger fixture removed: H20 fails. (N13) the last value of a repeated field wins again: H21 fails. (N14) a No findings line skips a block with other text: H21 fails. Record results."
     - "Smoke (headless Chromium, stub providers and stub orchestrator, as earlier batches): (S1) Git: a history row by mouse and keyboard, then a file; (S2) Engine: the note and the confirmation with a left-over audit index, Reset, no note; (S3) Tests: a node id as target, output of a slow test appears at once; (S4) commit-first with a wrong path set is refused on the card. Record results in report §3.0."
 
 deliverable:
@@ -149,19 +153,20 @@ deliverable:
     - { path: "ai/engine/src/orchestrator.py", content: "modified (FR-02 stale check, FR-08)" }
     - { path: "tests/webui/conftest.py, tests/engine/conftest.py, tests/core/conftest.py", content: "modified or new (FR-07)" }
     - { path: "tests/webui/test_webui_layout_remediation.py, test_webui_git.py", content: "modified (the exceptions named in constraints)" }
-    - { path: "tests/webui/test_webui_hardening_services.py, tests/engine/test_hardening_engine.py", content: "new (H1 to H20)" }
+    - { path: "tests/webui/test_webui_hardening_services.py, tests/engine/test_hardening_engine.py", content: "new (H1 to H21)" }
+    - { path: "ai/webui/src/plugins/audits/screen.js", content: "modified (FR-06 (c), the counts, only if they are built there)" }
     - path: "dev/reports/report-a0ffeb1d-webui-hardening-services.md"
       content: >
         New report in the README.md layout. Sections: 1.0 Summary, with a
         table of every finding of issue-a0ffeb1d and its state; 2.0 Files
         changed; 3.0 Test results (baseline and final, the polluted-logger
-        runs, H1 to H20, N1 to N12, smoke S1 to S4); 4.0 Governance checks;
+        runs, H1 to H21, N1 to N14, smoke S1 to S4); 4.0 Governance checks;
         5.0 Deviations and judgement calls; 6.0 Observations; 7.0 Session
         branch, starting commit of this prompt and all commit hashes.
         Version History row 1.0.
 
 success_criteria:
-  - "FR-01 to FR-08 met; H1 to H20 pass; N1 to N12 each fail their tests; smoke S1 to S4 pass"
+  - "FR-01 to FR-08 met; H1 to H21 pass; N1 to N14 each fail their tests; smoke S1 to S4 pass"
   - "Full suite: no failures in both orders; both checkers 0 errors on dev/"
   - "The commits of this prompt touch only the files in deliverable.files and the prompt move"
   - "Commits pushed to the session branch, not merged into main"

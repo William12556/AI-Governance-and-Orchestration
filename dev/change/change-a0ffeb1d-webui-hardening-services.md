@@ -63,8 +63,8 @@ rational:
       finding: "audit-c33c9452 F-05 to F-08, O-01; audit-4ada53af F-08"
       text: "The offset of a log read accepts ASCII digits only. Test output appears within the publish interval also in quiet periods. A failed first record does not block the runner. The runner's output is bounded. A pytest node id is a valid target. Log line numbers are the same in the live log and in the stored run."
     - id: "FR-06"
-      finding: "audit-af917615 F-03, F-05, F-09, O-07, D-07"
-      text: "A register row is linked only when it is free and may be started, and the operator is told when it was not linked. A repeated Accept of dispositions opens no second session; Close moves both files or none. Every finding id of a report can receive a disposition."
+      finding: "audit-af917615 F-03, F-05, F-09, O-07, D-07; planner review of change-6a18c2a1 and report-6a18c2a1 §6.0 items 1 to 3 (security-relevant)"
+      text: "A register row is linked only when it is free and may be started, and the operator is told when it was not linked. A repeated Accept of dispositions opens no second session; Close moves both files or none. Every finding id of a report can receive a disposition. Every finding of an engine audit report is listed, also when one heading carries several findings or a No findings line stands beside other text; a report that cannot be decoded is listed and cannot be closed."
     - id: "FR-07"
       finding: "macOS suite 2026-12-20; dev/README.md §7.0 item 2"
       text: "Tests restore the engine logger, so that the log tests do not depend on what ran before them; test_d2_run_git_env does not depend on the platform's printenv."
@@ -100,7 +100,7 @@ dependencies:
 testing_requirements:
   test_approach: "Unit tests per finding, mutations, the suite with a polluted logger, headless smoke."
   test_cases:
-    - "See prompt-a0ffeb1d testing.unit_tests H1 to H20"
+    - "See prompt-a0ffeb1d testing.unit_tests H1 to H21"
   regression_scope: ["tests/engine", "tests/webui", "tests/core"]
   validation_criteria:
     - "Full suite passes on Linux and on the operator's Mac; both checkers 0 errors; mutations killed"
@@ -125,6 +125,9 @@ version_history:
   - version: "1.1"
     date: "2026-12-22"
     changes: ["Approved by the operator"]
+  - version: "1.2"
+    date: "2026-12-22"
+    changes: ["FR-06 extended: findings hidden in an engine audit report (planner review of change-6a18c2a1)"]
 
 metadata:
   copyright: "Copyright (c) 2026 William Watson. MIT License."
