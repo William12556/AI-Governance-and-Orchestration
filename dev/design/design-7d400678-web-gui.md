@@ -3,7 +3,7 @@
 Created: 2026 November 30
 
 **UUID:** `7d400678`
-**Status:** Approved 2026-11-30 (v1.0); amended 2026-12-03 (v1.1 to v1.3) and 2026-12-04 (v1.4 to v1.6) and 2026-12-07 (v1.7 and v1.8) and 2026-12-08 (v1.9) and 2026-12-11 (v1.10 and v1.11) and 2026-12-12 (v1.12 and v1.13) and 2026-12-16 (v1.14 and v1.15) and 2026-12-17 (v1.16 to v1.21) and 2026-12-18 (v1.22); 2026-12-19 (v1.23 to v1.25, approved by the operator); 2026-12-20 (v1.26, operator decisions); 2026-12-22 (v1.27 to v1.29, operator decisions).
+**Status:** Approved 2026-11-30 (v1.0); amended 2026-12-03 (v1.1 to v1.3) and 2026-12-04 (v1.4 to v1.6) and 2026-12-07 (v1.7 and v1.8) and 2026-12-08 (v1.9) and 2026-12-11 (v1.10 and v1.11) and 2026-12-12 (v1.12 and v1.13) and 2026-12-16 (v1.14 and v1.15) and 2026-12-17 (v1.16 to v1.21) and 2026-12-18 (v1.22); 2026-12-19 (v1.23 to v1.25, approved by the operator); 2026-12-20 (v1.26, operator decisions); 2026-12-22 (v1.27 to v1.30, operator decisions).
 **Requirements:** `dev/requirements/requirements-7d400678-web-gui.md` v1.1 (v1.0 approved 2026-11-30)
 **Prototype:** `dev/mockups/webui-prototype.html`
 
@@ -116,7 +116,7 @@ browser ──HTTP/SSE──> GUI server (one process, asyncio)
 | Area | Endpoint | Purpose |
 |---|---|---|
 | Shell | `GET /api/shell` | Project, governance model and version, address, screen registry, help catalogue |
-| Status | `GET /api/dashboard` | Cards, Waiting for you, pipeline counts, notices, activity (FR-08) |
+| Status | `GET /api/dashboard/`, `GET /api/dashboard/activity`, `GET /api/chat/bound`, `POST /api/chat/summary` | Cards, Waiting for you, pipeline counts, notices; recent GUI actions; load state of the bound models; project summary (FR-08; v1.30) |
 | Work items | `GET /api/items`, `GET /api/items/{uuid}` | Stage report, next action, session info, details (FR-06) |
 | Documents | `GET /api/docs`, `GET /api/docs/view?path=<document>`, `POST /api/docs/{uuid}/{kind}` | List, read in structured form (v1.5: by the path of a listed document, so closed documents and several documents of one kind are unambiguous; no other path is read), direct edit (FR-05-05) |
 | Proposals | `POST /api/proposals/{id}/accept`, `…/reject`, `…/edit` | Decide on a proposal (FR-04) |
@@ -188,6 +188,11 @@ Each service is a Python module in `ai/webui/src/services/`, used by one or more
   - The details panel lists each stage of the item's path with its evidence document and state, and the item's documents; related documents, audit reports, engine runs and document actions come with increments 2 to 4.
   - An item is closed when all its documents are in `closed/` folders.
 - Amendment v1.10 (operator decisions 2026-12-11, increment 3 change 1): a stage with evidence also needs approval when an open document of it has the status that approval completes (`approval_status.from`), as after a status reset. The next action names the first stage that needs approval before any other missing entry, and "complete the <stage> document" when the stage's document exists. Each work item carries the engine result (`status`, `rc`) when the current run names it.
+- Amendment v1.30 (operator decision 2026-12-22, change-3a3db5d6; FR-01-07, FR-06-04, FR-06-05, FR-08):
+  - Waiting for you also lists the pending proposals that are no document (commit message, task entry, dispositions, audit index) and the open audit reports that need dispositions or closure.
+  - The recent GUI actions are recorded in memory by one middleware with one table from POST route to text; the texts hold ids, paths, names and counts, never free text. The list starts empty with each start of the GUI.
+  - Related documents of a work item are the files below `ai/workspace/` whose name holds its UUID or that its documents name; they are shown as text, read-only.
+  - A document proposal of the open session opens in Documents when the reply ends, unless the operator has typed text in the active screen.
 
 ### 7.2 Documents and Templates
 
@@ -315,6 +320,8 @@ Each request to the model is assembled as:
 2. A context block built without a model call: governance model and version, `ai/context.md`, the work item's stage report and next action (for a work-item session), and the open document if any.
 3. The session's messages. When the estimated size reaches the context window limit, the oldest messages are replaced by one summary line each (role, time, first sentence); proposals and decisions are never dropped.
 
+Project summary (v1.30, FR-08-06): the summary is a session event, not a message. Its text goes to the model only at the start of the next operator message, as decisions do, so the order of roles stays valid (change-3a3db5d6).
+
 Context block additions (v1.10): for a work-item session, the engine result when the current run names the item and the stages that need approval; when the run shipped and a stage without evidence needs approval, the state folder's `work-summary.txt` and `awaiting-approval.md` (at most 8,000 characters each). The `approve.py` commands in the stage report's missing entries are replaced by a pointer to Review and approve. The review request is marked `origin: review`; it reaches the model as an operator message and cannot be edited or deleted.
 
 Context window and request (v1.14): the window of the session's model is the provider's live value (oMLX `settings.max_context_window`, the Models API's `max_context_length`), else `context.model_context_windows`, else `context.context_window`, else 32,768; the Model tab names the source. Consecutive operator messages are merged into one in the request (contents joined by a blank line), so chat templates that require alternating roles accept a session with failed replies; the session file is unchanged (change-0ba10345). An operator message that follows a tool result directly (a reply that failed after its tool round) is preceded in the request by one assistant message stating that no reply was given, because some chat templates check alternation without tool calls and results (change-16b7d8f8). When messages are summarised, the summary ends before an operator message, so the request continues with an operator message (change-c618f79d).
@@ -365,7 +372,7 @@ The GUI validates a proposal against the template metadata before showing it; an
 | Path | Format | Git |
 |---|---|---|
 | `ai/chat/profiles.yaml` | `profiles: [{name, prompt, sampling: {…}}]` | Committed |
-| `ai/chat/sessions/<id>.jsonl` | One JSON event per line: `message`, `error`, `delete`, `settings`, `proposal`, `decision`, `review`, `assessment`, `approval`, `supersede`, `card` | Ignored |
+| `ai/chat/sessions/<id>.jsonl` | One JSON event per line: `message`, `error`, `delete`, `settings`, `proposal`, `decision`, `review`, `assessment`, `approval`, `supersede`, `summary`, `card` | Ignored |
 | `ai/chat/sessions/index.json` | Session id, kind (`project`, `item`, `new`), work item, title, profile, model, last use | Ignored |
 
 - Sessions are append-only: a decision on a proposal is a new event, so a crash never corrupts earlier content (NFR-05).
@@ -481,6 +488,7 @@ help: {screen: "…", buttons: {…}}
 
 - The loader reads every plugin folder at startup, registers its routes under `/api/<id>/` and lists it in the screen registry (FR-01-02, NFR-03). The core services (§7.0) are passed to `register` as `ctx`.
 - All screens of the requirements are core plugins in `ai/webui/src/plugins/`.
+- `badge(api)` returns null or `{text, alert, label}`, shown in the screen's navigation button. The shell asks all screens in one round, in which equal requests share one answer (v1.30, FR-01-02, FR-08-02).
 - Project or third-party plugins are not loaded in the first increments. A project-owned plugin folder (outside the framework-owned `ai/webui/`) is decided when there is a concrete plugin (DP-04).
 
 [Return to Table of Contents](#table-of-contents)
@@ -693,6 +701,7 @@ Internal documents only:
 | 1.27 | 2026-12-22 | §5.2 routes aligned with the code (audit-c33c9452 D-02; audit-4ada53af D-13, D-20) and the Settings routes; §7.9 marker of recorded dispositions and write scope of audit runs (change-6a18c2a1); §7.11 Settings screen, framework version from the manifest; §9.1 trace rendering: names and content (operator decision 2026-12-22), DP-01 resolved; §9.2 `framework_path`; §14.1 hardening as two work items, one session with audits afterwards (operator decision 2026-12-22) |
 | 1.28 | 2026-12-22 | §7.11 unchanged roles, planner and framework path do not stop a save (change-a4efecdd FR-09; operator decision 2026-12-22) |
 | 1.29 | 2026-12-22 | §6.0 Origin rule for GET; §7.9 complete listing of findings, protected audit folder; §9.1 keys replaced and links refused in trace rendering (change-9dac8a16; approved by the operator 2026-12-22) |
+| 1.30 | 2026-12-22 | §5.2, §7.1 project summary, recent GUI actions, load state, complete Waiting for you, related documents, opening of proposals; §8.2, §9.1 `summary` event; §11.0 `badge(api)` (change-3a3db5d6; operator decision 2026-12-22) |
 
 ---
 
