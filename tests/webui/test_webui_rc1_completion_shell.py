@@ -322,7 +322,7 @@ REPLY_JS = r"""
 const view = GETS['/api/chat/sessions/project'];
 const prop = (id, extra = {}) => ({ id: `e-${id}`, type: 'proposal', proposal: { id, kind: 'document', op: 'create', doc: 'issue', uuid: null, state: 'pending', fields: {}, groups: {}, ...extra } });
 const revision = id => { GETS['/api/proposals'] = { proposals: [{ id, path: `ws/${id}.md` }] }; return prop(id, { op: 'group', uuid: 'aaaaaaa1', groups: { behavior: {} } }); };
-globalThis.docsOpened = [];
+globalThis.docsOpened ||= [];  // what the page load opened stays in it
 const opened = () => docsOpened.splice(0);
 const screen = () => $('nav').querySelectorAll('button').find(b => b.classList.contains('active')).dataset.id;
 const back = async () => { $('nav').querySelectorAll('button')[0].click(); await tick(); };
@@ -368,6 +368,23 @@ out.composer = [document.activeElement === composer, composer.value, composer.se
     assert out["other"] == out["none"] == out["foreign"] == out["without"] == []
     assert out["afterReject"] == [{"proposal": "p-8"}]
     assert out["composer"] == [True, "half a sentence", 4]
+
+
+def test_g9_another_session_and_its_first_view_open_nothing(tmp_path):
+    other = {**PROJECT, "id": "new-00000001", "title": "Other session"}
+    gets = shell_gets(**{"/api/proposals": {"proposals": []}, "/api/chat/sessions": {"sessions": [PROJECT, other]}})
+    gets["/api/chat/sessions/project"]["events"] = [PENDING]
+    gets["/api/chat/sessions/new-00000001"] = {"session": other, "events": [PENDING], "warnings": [], "reply": None}
+    out = shell(tmp_path, gets, REPLY_JS + r"""
+out.load = opened();
+const away = GETS['/api/chat/sessions/new-00000001'];
+away.events.push(prop('p-90'));
+emit('chat.message', { session: 'new-00000001', reply: 'r-9' }); await tick(60); out.ended = opened();
+view.reply = 'r-1'; emit('state', { areas: ['chat'] }); await tick(420);  // a reply runs in the project session
+$('chatBody').querySelectorAll('button').find(b => b.textContent.includes('Other session')).click(); await tick(60);
+out.switched = [opened(), $('chatBody').querySelectorAll('[data-proposal="p-90"]').length];
+""", {"work": WORK, "docs": DOCS})
+    assert out == {"load": [], "ended": [], "switched": [[], 1]}
 
 
 def test_g9_accept_reject_and_edit_open_nothing(tmp_path):
