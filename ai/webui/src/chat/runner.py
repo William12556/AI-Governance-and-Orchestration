@@ -982,7 +982,9 @@ class ChatService:
         """
         POST /api/settings/ {revision, values} (change-3da86f31, FR-03): the
         whole draft, validated together and written once, or nothing.
-        Returns the new view with saved (False when nothing differed).
+        Returns the new view with saved (False when nothing differed) and
+        notes (change-a4efecdd, FR-09): the problems of unchanged roles, of
+        the planner and of the framework path.
         Raises SettingsError: 400 for another shape or invalid values, 409
         for a file that changed since revision (changed), a refused layout
         or a role change while an engine run is in progress.
@@ -1009,9 +1011,10 @@ class ChatService:
         errors = await asyncio.to_thread(settings_service.validate, manifest, values, locked, draft, listing)
         if errors:
             raise settings_service.SettingsError(400, errors)
+        notes = await asyncio.to_thread(settings_service.notes, manifest, values, locked, draft, listing)
         changes = settings_service.changes(values, draft, now["defaults"], locked)
         if not changes:
-            return {**now, "saved": False}
+            return {**now, "saved": False, "notes": notes}
         # the engine's roles are fixed during a run; other settings apply to the next one
         check = self._refuse_running if any(c["kind"] == "role" for c in changes) else None
         try:
@@ -1026,7 +1029,8 @@ class ChatService:
                            for x in e.errors], e.changed) from None
         self.providers.invalidate()
         self._windows.clear()
-        return {**await asyncio.to_thread(settings_service.view, self.project_root, manifest), "saved": True}
+        view = await asyncio.to_thread(settings_service.view, self.project_root, manifest)
+        return {**view, "saved": True, "notes": notes}
 
     async def load_model(self, key: Any, action: str) -> dict[str, Any]:
         """

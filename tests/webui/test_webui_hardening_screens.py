@@ -18,6 +18,7 @@ from pathlib import Path
 import pytest
 
 import test_webui_c2_remediation as c2
+import test_webui_settings as ws
 from test_webui_c2_remediation import BUSY_JS, DOM_JS
 from test_webui_hardening_services import PAGE_JS
 import fixture_project as fx
@@ -627,3 +628,94 @@ def test_p9_activity_lists_only_the_items_own_runs_and_reports(tmp_path, monkeyp
     assert [r["id"] for r in found["runs"]] == ["0"]
     assert {Path(a["path"]).name for a in found["audits"] if "report" in a["path"]} == {
         f"audit-{UUID}-report.md", f"audit-{UUID}-report-2.md"}
+
+
+# --- P13 (FR-09): unchanged roles, planner and framework path do not stop a save ---
+
+KEYLESS = "  keyless:\n    kind: openai_compatible\n    base_url: \"http://127.0.0.1:9/v1\"\n    api_key_env: P13_UNSET_KEY\n"
+PLANNER_LINE = '  planner: { provider: local, model: "org/m-3" }\n'
+# case: (the config of the unchanged value, its field, a changed value with the same problem, words of the note)
+OUTSIDE = {
+    "worker on an anthropic provider": (("local, model: \"m-1\"", "far, model: \"claude\""), "roles.worker", "far/other", "worker: provider far"),
+    "reviewer whose key cannot be read": (("local, model: \"m-2\"", "keyless, model: \"m-2\""), "roles.reviewer", "keyless/m-1",
+                                          "reviewer: provider keyless"),
+    "planner whose provider does not answer": (("local, model: \"org/m-3\"", "down, model: \"m\""), "planner", "down/other",
+                                               "planner: provider down did not answer"),
+    "no planner": ((PLANNER_LINE, ""), "planner", "far/x", None),
+    "missing framework clone": ((PLANNER_LINE, PLANNER_LINE + "  framework_path: /nowhere/fw\n"), "framework_path", "/nowhere/other",
+                                "framework path: no framework clone"),
+}
+
+
+@pytest.fixture
+def settings_app(server, tmp_path, monkeypatch):
+    """A function: (application, project root) for a configuration text; provider 'down' does not answer."""
+    monkeypatch.delenv("P13_UNSET_KEY", raising=False)
+
+    def make(text: str):
+        root = ws.project_at(Path(fx.build(tmp_path / "proj", MANIFEST)), text)
+        app = server.create_app(root, TOKEN, PORT)
+        svc = app[server.CHAT_KEY]
+        real = svc.models
+
+        async def models(*args, **kwargs):
+            listing = await real(*args, **kwargs)
+            for p in listing["providers"]:
+                if p["name"] == "local":
+                    p.update(error=None, models=["m-1", "m-2", "org/m-3", "m-4"])
+            return listing
+        monkeypatch.setattr(svc, "models", models)
+        return app, root
+    return make
+
+
+@pytest.mark.parametrize("case", OUTSIDE)
+def test_p13_unchanged_values_give_a_note_and_changed_ones_an_error(settings_app, case):
+    (old, new), field, changed, words = OUTSIDE[case]
+    down = "  down:\n    kind: openai_compatible\n    base_url: \"http://127.0.0.1:9/v1\"\n    api_key: \"x\"\n"
+    text = ws.CONFIG.replace(old, new).replace("roles:\n", KEYLESS + down + "roles:\n", 1)
+    app, root = settings_app(text)
+    config = root / "ai" / "config.yaml"
+    before = ws.settings.view(root, MANIFEST)["values"]
+    _, saved, again, content, values, refused = ws.calls(
+        app, "/api/settings/", ws.save(port=9000), ws.save(), lambda: config.read_text(encoding="utf-8"),
+        lambda: ws.settings.view(root, MANIFEST)["values"], ws.save(port=9001, **{field.replace(".", "__"): changed}))
+    assert saved[0] == 200 and saved[1]["saved"] is True, saved
+    assert values == {**before, "port": 9000}
+    for answer in (saved[1], again[1]):
+        assert [n["field"] for n in answer["notes"]] == ([field] if words else [])
+        assert all(n["message"].startswith(words) for n in answer["notes"]), answer["notes"]
+    assert content.replace("  port: 9000\n", "") == text
+    assert refused[0] == 400 and [e["field"] for e in refused[1]["errors"]] == [field], refused
+    assert "notes" not in refused[1] and config.read_text(encoding="utf-8") == content
+
+
+def test_p13_every_other_rule_holds_for_unchanged_values(settings_app):
+    app, root = settings_app(ws.CONFIG.replace("pytest {targets}", "pytest"))
+    without_role = re.sub(r"(?m)^  reviewer: .*\n", "", ws.CONFIG)
+    _, gate, _, _, role = ws.calls(
+        app, "/api/settings/", ws.save(port=9000),
+        lambda: (root / "ai" / "config.yaml").write_text(without_role, encoding="utf-8"), "/api/settings/", ws.save(port=9000))
+    assert gate[0] == 400 and [e["field"] for e in gate[1]["errors"]] == ["gates.pytest"]
+    # a role that is not set at all stays an error
+    assert role[0] == 400 and role[1]["errors"] == [{"field": "roles.reviewer", "message": "reviewer: no model is selected"}]
+
+
+@needs_node
+def test_p13_the_screen_shows_the_notes(tmp_path):
+    got = ws.screen(tmp_path, r"""
+const NOTES = [{ field: 'roles.worker', message: 'worker: provider far: x' }, { field: 'framework_path', message: 'framework path: y' }];
+const ok = revision => body => ({ status: 200, body: { ...clone(served), revision, values: body.values, saved: true, notes: NOTES } });
+const change = async (port, revision) => { await click('tab-webui'); type('port', port); answer = ok(revision); await save(); };
+await change('9000', 'r2'); out.saved = alerts();
+served = { ...clone(served), revision: 'r2' }; served.values.port = 9000;
+await state(['config']); out.sameFile = alerts();
+await click('tab-loop'); out.otherTab = alerts().length;
+type('loop-max-iterations', '7'); out.edited = alerts();
+await click('discard'); await change('9001', 'r3'); out.savedAgain = alerts().length;
+served = { ...clone(served), revision: 'r4' }; await state(['config']); out.loaded = alerts();
+await change('9002', 'r5'); api = makeApi(); await render(api); await tick(); out.opened = alerts();
+""")
+    shown = ["Saved. Please check:Roles: worker: provider far: xWeb GUI: framework path: y"]
+    assert got["saved"] == got["sameFile"] == shown and got["otherTab"] == got["savedAgain"] == 1
+    assert got["edited"] == [] and not any("Please check" in a for a in got["loaded"] + got["opened"])

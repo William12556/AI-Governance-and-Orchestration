@@ -216,6 +216,7 @@ This screen shows and edits the project's settings in `ai/config.yaml`. It was d
 
 - The tabs Roles, Gates, Loop, Access, Testing and Web GUI edit one draft. It is kept when you change the tab or the screen, not when you reload the page.
 - **Save** checks all values together and writes the file once, or lists every error with its tab and writes nothing. **Discard** drops the draft.
+- A role, the planner or the framework path that you did not change does not stop **Save** when its provider, model or folder is not available; the reason then appears under "Saved. Please check:".
 - Save changes only the lines of the changed values; comments and all other lines stay as they are.
 - When the file changes outside the screen, the new values appear and your own changes are kept. Nothing is saved until you select **Save**.
 

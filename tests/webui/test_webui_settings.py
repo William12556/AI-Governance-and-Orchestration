@@ -245,7 +245,9 @@ def test_t8_framework_path(tmp_path, monkeypatch):
 def test_t9_roles(tmp_path):
     root = project_at(tmp_path)
     without = {"providers": [entry("local", ["m-2", "org/m-3"])]}
-    assert errors_of(root, without) == [("roles.worker", "worker: model m-1 is not offered by local")]
+    assert errors_of(root, without) == []  # unchanged: a note (change-a4efecdd FR-09)
+    assert errors_of(root, without, roles__reviewer="local/m-1") == [
+        ("roles.reviewer", "reviewer: model m-1 is not offered by local")]
     silent = {"providers": [entry("local", ["org/m-3"], error="ConnectError: refused")]}
     assert errors_of(root, silent) == []
     assert errors_of(root, silent, roles__worker="local/m-4") == [

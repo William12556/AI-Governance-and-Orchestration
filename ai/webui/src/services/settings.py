@@ -23,6 +23,9 @@ message}; the rules of readable paths, log patterns and test targets are
 those of services/logs.py and services/tests.py. changes() gives the
 changes of services/config_writer.py for the values that differ.
 ChatService.save_settings (chat/runner.py) writes them (FR-03).
+change-a4efecdd (FR-09): the roles, the planner and framework_path are
+checked only when the draft changes them, except that a role must be set;
+notes() names the problems of the unchanged ones, which do not stop a save.
 
 No write, no model call, no network; framework_path is only looked at.
 
@@ -57,6 +60,7 @@ LOOP_DEFAULTS = {
     "phase_duration_minutes": "no limit",
 }
 BINDINGS = (*(f"roles.{role}" for role in ROLES), "planner")
+EXTERNAL = (*BINDINGS, "framework_path")  # change-a4efecdd (FR-09)
 NOT_SAVED = "Settings not saved"
 
 
@@ -72,6 +76,11 @@ class SettingsError(Exception):
 
 def _error(field: str, message: str) -> dict[str, str]:
     return {"field": field, "message": message}
+
+
+def _label(field: str) -> str:
+    """A field of EXTERNAL as the messages name it: 'worker', 'framework path'."""
+    return field.rpartition(".")[2].replace("_", " ")
 
 
 def get(values: dict[str, Any], field: str) -> Any:
@@ -261,7 +270,7 @@ def _whole_problem(value: Any, low: int, high: int | None) -> str | None:
     return f"must be a whole number between {low} and {high}"
 
 
-def _binding_problem(value: Any, changed: bool, listing: dict[str, Any]) -> str | None:
+def _binding_problem(value: Any, listing: dict[str, Any]) -> str | None:
     """The rule of a role or the planner: a usable listed model (binding.find_model)."""
     if value is None:
         return "no model is selected"
@@ -274,7 +283,7 @@ def _binding_problem(value: Any, changed: bool, listing: dict[str, Any]) -> str 
     if not entry["usable"]:
         return f"provider {parts[0]}: {entry['reason']}"
     if entry["error"]:
-        return f"provider {parts[0]} did not answer: {entry['error']}" if changed else None
+        return f"provider {parts[0]} did not answer: {entry['error']}"
     if binding.find_model(listing, value) is None:
         return f"model {parts[1]} is not offered by {parts[0]}"
     return None
@@ -362,13 +371,39 @@ def _target_errors(targets: Any) -> list[dict[str, str]]:
     return out
 
 
+def _external_problem(manifest: Any, field: str, value: Any, listing: dict[str, Any]) -> str | None:
+    """The problem of a field of EXTERNAL, whose value names something outside the file (change-a4efecdd FR-09)."""
+    if field in BINDINGS:
+        return _binding_problem(value, listing)
+    return framework_problem(value, manifest.name)
+
+
+def notes(manifest: Any, values: dict[str, Any], locked: dict[str, str], draft: dict[str, Any],
+          listing: dict[str, Any]) -> list[dict[str, str]]:
+    """
+    change-a4efecdd (FR-09): the problems, as {field, message}, of the roles,
+    the planner and framework_path that the draft leaves as they are. They do
+    not stop the save. An unset planner gives no note.
+    """
+    out = []
+    for field in EXTERNAL:
+        value = get(draft, field)
+        if field in locked or value is None or value != get(values, field):  # an unset role: validate()
+            continue
+        problem = _external_problem(manifest, field, value, listing)
+        if problem is not None:
+            out.append(_error(field, f"{_label(field)}: {problem}"))
+    return out
+
+
 def validate(manifest: Any, values: dict[str, Any], locked: dict[str, str], draft: dict[str, Any],
              listing: dict[str, Any]) -> list[dict[str, str]]:
     """
     Every error of a draft with the shape of values, as {field, message}
     (FR-02); [] when it can be saved. listing is Providers.models(). A
     locked field must keep its value and is not checked further. The rule
-    for characters concerns the changed texts only.
+    for characters concerns the changed texts only, and so do those of the
+    fields of EXTERNAL (change-a4efecdd FR-09; see notes()).
     """
     out: list[dict[str, str]] = []
 
@@ -376,9 +411,14 @@ def validate(manifest: Any, values: dict[str, Any], locked: dict[str, str], draf
         if field not in locked and problem is not None:
             out.append(_error(field, f"{label}: {problem}"))
 
+    def external(field: str) -> None:
+        value = get(draft, field)
+        # an unset role stays an error, changed or not: the engine cannot start without it
+        if value != get(values, field) or (value is None and field != "planner"):
+            check(field, _label(field), _external_problem(manifest, field, value, listing))
+
     for field in BINDINGS:
-        check(field, field.rpartition(".")[2],
-              _binding_problem(get(draft, field), get(draft, field) != get(values, field), listing))
+        external(field)
     for name, value in draft["gates"].items():
         check(f"gates.{name}", f"gates.{name}", _gate_problem(value))
     for name, value in draft["loop"].items():
@@ -390,7 +430,7 @@ def validate(manifest: Any, values: dict[str, Any], locked: dict[str, str], draf
     if "test_targets" not in locked:
         out += _target_errors(draft["test_targets"])
     check("port", "port", _whole_problem(draft["port"], PORT_MIN, PORT_MAX))
-    check("framework_path", "framework path", framework_problem(draft["framework_path"], manifest.name))
+    external("framework_path")
     for field in fields(values):
         if get(draft, field) == get(values, field):
             continue

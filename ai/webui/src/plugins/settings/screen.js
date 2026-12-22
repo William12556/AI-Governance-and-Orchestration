@@ -12,6 +12,8 @@
     held.base    the values the draft started from
     held.draft   the edited values, in the shape of view.values
     held.errors  [{field, message}] of the last refused save, until the next edit
+    held.notes   [{field, message}] of the last save, until the next edit, a load of a changed
+                 file or the next opening of the screen (change-a4efecdd FR-09)
 
   When the file changes (a state event of the area config, a 409 with
   changed), the view is loaded again and the draft rebased: a field equal to
@@ -41,7 +43,7 @@ const KEPT = 'ai/config.yaml changed outside this screen; your changes are kept.
 const COPIED_MS = 1500;
 const TIPS = 'settings';
 
-const held = { view: null, base: null, draft: null, tab: 'providers', errors: [], notice: '', newPath: '', seq: 0 };
+const held = { view: null, base: null, draft: null, tab: 'providers', errors: [], notes: [], notice: '', newPath: '', seq: 0 };
 
 /* ---------- values ---------- */
 const clone = value => JSON.parse(JSON.stringify(value));
@@ -89,6 +91,7 @@ const dirty = () => !!held.draft && !same(held.draft, held.base);
 /* view becomes the current one; base: what the draft is compared with (the values sent, after a save) */
 function take(view, base) {
   const changed = held.view && held.view.revision !== view.revision;
+  if (changed) held.notes = [];  // the load that follows the save itself brings the same revision
   held.view = view;
   if (view.error) return;
   held.draft = held.draft ? rebase(base || held.base, held.draft, view.values, view.locked) : clone(view.values);
@@ -155,6 +158,7 @@ export function numberOf(text) {
 export function listOf(text) { return text.split(',').map(x => x.trim()).filter(Boolean); }
 
 export async function render(api) {
+  held.notes = [];
   const st = { models: null, modelsError: '', shell: null, files: null, filesError: '', refused: [], done: '',
     release: null, loadError: '', stale: false, dataSeq: 0 };
   const screen = el('div', 'settings-screen');
@@ -177,6 +181,18 @@ export async function render(api) {
   let discard = null;
   let save = null;
 
+  /* The entries {field, message}, each with the tab of its field */
+  function listBox(className, title, entries) {
+    const box = el('div', className, title);
+    const list = el('ul');
+    for (const e of entries) {
+      const tab = TAB_OF[split(e.field || '')[0]];
+      list.append(el('li', null, tab ? `${tab}: ${e.message}` : e.message));
+    }
+    box.append(list);
+    return box;
+  }
+
   /* ---------- the parts that follow each edit without a redraw of the fields ---------- */
   function drawState() {
     const changed = dirty();
@@ -188,21 +204,14 @@ export async function render(api) {
     if (st.loadError) boxes.push(el('div', 'alert error', st.loadError));
     if (held.view && held.view.error) boxes.push(el('div', 'alert error', held.view.error));
     if (held.notice) boxes.push(el('div', 'alert warn', held.notice));
-    if (held.errors.length) {
-      const box = el('div', 'alert error', 'Not saved:');
-      const list = el('ul');
-      for (const e of held.errors) {
-        const tab = TAB_OF[split(e.field || '')[0]];
-        list.append(el('li', null, tab ? `${tab}: ${e.message}` : e.message));
-      }
-      box.append(list);
-      boxes.push(box);
-    }
+    if (held.errors.length) boxes.push(listBox('alert error', 'Not saved:', held.errors));
+    if (held.notes.length) boxes.push(listBox('alert warn', 'Saved. Please check:', held.notes));
     messages.replaceChildren(...boxes);
   }
 
   function edited() {
     held.errors = [];
+    held.notes = [];
     drawState();
   }
 
@@ -294,6 +303,7 @@ export async function render(api) {
       held.errors = [];
       held.notice = '';
       take(answer, sent);
+      held.notes = answer.notes || [];
     } else {
       held.errors = Array.isArray(answer.errors) ? answer.errors : [{ field: '', message: answer.error || 'no answer' }];
       if (answer.changed) await load(true);
