@@ -32,6 +32,10 @@ below the same root stays allowed. read() repeats the check for the file it
 opens and opens the resolved path. A log pattern or readable path that
 contains a backslash is listed in errors and not used; paths are split on
 '/' only (FR-04).
+
+change-3da86f31 (FR-02): readable_problem() and admitting_root() are the
+rules of one readable path and of one log pattern, shared with the draft of
+the Settings screen (services/settings.py).
 """
 
 from __future__ import annotations
@@ -73,6 +77,24 @@ def _relative_problem(value: Any) -> str | None:
     return None
 
 
+def readable_problem(value: Any) -> str | None:
+    """Why value is not a valid webui.readable_paths entry, else None (change-3da86f31 FR-02)."""
+    problem = _relative_problem(value)
+    if problem is not None:
+        return problem
+    segs = _segments(value)
+    if not segs:
+        return "must name a folder or file inside the project"
+    if segs[0] == "ai":
+        return "lies in ai/, which is readable anyway"
+    return None
+
+
+def readable_root(value: str) -> str:
+    """A valid readable path as 'a/b' without a trailing slash (change-3da86f31 FR-02)."""
+    return "/".join(_segments(value))
+
+
 def readable_roots(webui: dict[str, Any]) -> tuple[list[str], list[str]]:
     """(valid webui.readable_paths as 'a/b' without a trailing slash, errors) (change-c33c9452 FR-04)."""
     value = webui.get("readable_paths")
@@ -83,16 +105,11 @@ def readable_roots(webui: dict[str, Any]) -> tuple[list[str], list[str]]:
     roots: list[str] = []
     errors: list[str] = []
     for entry in value:
-        problem = _relative_problem(entry)
-        segs = _segments(entry) if problem is None else []
-        if problem is None and not segs:
-            problem = "must name a folder or file inside the project"
-        if problem is None and segs[0] == "ai":
-            problem = "lies in ai/, which is readable anyway"
+        problem = readable_problem(entry)
         if problem is not None:
             errors.append(f"webui.readable_paths: {entry}: {problem}")
             continue
-        roots.append("/".join(segs))
+        roots.append(readable_root(entry))
     return roots, errors
 
 
@@ -108,6 +125,21 @@ def fixed_part(pattern: str) -> str:
 
 def _below(rel: str, root: str) -> bool:
     return bool(rel) and (rel == root or rel.startswith(root + "/"))
+
+
+def admitting_root(pattern: Any, roots: list[str]) -> tuple[str | None, str | None]:
+    """
+    (the root that admits a log pattern: 'ai' or one of roots, None) or
+    (None, why the pattern is not used) (change-3da86f31 FR-02).
+    """
+    problem = _relative_problem(pattern)
+    if problem is not None:
+        return None, problem
+    fixed = fixed_part(pattern)
+    admitter = next((r for r in ["ai", *roots] if _below(fixed, r)), None)
+    if admitter is None:
+        return None, "must lie below ai/ or below one of webui.readable_paths"
+    return admitter, None
 
 
 def _inside(real_root: Path, path: Path) -> bool:
@@ -195,13 +227,7 @@ def _scan(project_root: str | Path) -> tuple[list[dict[str, Any]], list[str], di
         errors.append("webui.log_patterns: must be a list")
         patterns = []
     for pattern in patterns or []:
-        problem = _relative_problem(pattern)
-        admitter = None
-        if problem is None:
-            fixed = fixed_part(pattern)
-            admitter = next((r for r in ["ai", *roots] if _below(fixed, r)), None)
-            if admitter is None:
-                problem = "must lie below ai/ or below one of webui.readable_paths"
+        admitter, problem = admitting_root(pattern, roots)
         if problem is not None:
             errors.append(f"webui.log_patterns: {pattern}: {problem}")
             continue

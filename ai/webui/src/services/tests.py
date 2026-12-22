@@ -131,8 +131,11 @@ def python(project_root: str | Path) -> str:
     return sys.executable
 
 
-def _check_target(entry: Any) -> tuple[dict[str, Any] | None, list[tuple[str, str]]]:
-    """(the normalised target or None, [(field, reason)]) for one configured entry (FR-01)."""
+def check_target(entry: Any) -> tuple[dict[str, Any] | None, list[tuple[str, str]]]:
+    """
+    (the normalised target or None, [(field, reason)]) for one configured
+    entry (FR-01); public for services/settings.py (change-3da86f31 FR-02).
+    """
     if not isinstance(entry, dict):
         return None, [("entry", "must be a mapping")]
     problems: list[tuple[str, str]] = []
@@ -185,7 +188,7 @@ def targets(project_root: str | Path) -> dict[str, Any]:
     found: list[dict[str, Any]] = []
     errors: list[str] = []
     for index, entry in enumerate(configured):
-        target, problems = _check_target(entry)
+        target, problems = check_target(entry)
         label = (entry.get("name") if isinstance(entry, dict) and isinstance(entry.get("name"), str)
                  and entry.get("name").strip() else str(index))
         if target is not None and any(t["name"] == target["name"] for t in found):
