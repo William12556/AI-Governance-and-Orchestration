@@ -37,6 +37,7 @@ Created: 2026 December 22
   - **F-02 (low, security-relevant):** the engine's "not ready" messages contain the full `base_url` with its credential; they reach the log, `BLOCKED.md` and the Engine screen.
   - **F-03 (low, security-relevant):** a finding that stands only on a `#` line, or under a repeated key of a T08 record, is still not listed.
 - **Release gate, findings part (dev/README.md §7.0 item 2): not met.** No medium finding is open over all active audits; the three security-relevant low findings above are (§11.0).
+- **Operator decision of 2026-12-22, after this audit:** F-01 to F-03 are accepted for RC1 and are not remediated (§11.1).
 
 [Return to Table of Contents](#table-of-contents)
 
@@ -350,7 +351,7 @@ recommendations:
   - "F-01: open_plain for both records, plain_folder for the state folder, known fields only in the answer"
   - "F-02: _log_url in the three readiness messages"
   - "F-03: list a heading without text and without subheading as unknown; refuse repeated keys in a T08 block"
-  - "Operator decision on F-01 to F-03: a further round or recorded acceptance (dev/README.md §7.0 item 2, §7.1 rule 3)"
+  - "Operator decision 2026-12-22: F-01 to F-03 accepted for RC1, no further round; record them in dev/task.md (§11.1)"
 
 traceability:
   design_refs:
@@ -371,6 +372,9 @@ version_history:
   - version: "1.0"
     date: "2026-12-22"
     changes: ["Initial verification audit of change-9dac8a16"]
+  - version: "1.1"
+    date: "2026-12-22"
+    changes: ["Operator decision recorded: F-01 to F-03 accepted for RC1"]
 
 metadata:
   copyright: "Copyright (c) 2026 William Watson. MIT License."
@@ -397,7 +401,7 @@ metadata:
 | Suite on macOS | Outstanding (operator) |
 | Both checkers | 0 errors |
 
-**Operator decision needed.** dev/README.md §7.1 rule 3 allows one remediation round per batch, and this was that round. Two ways remain:
+**Decision that was put to the operator.** dev/README.md §7.1 rule 3 allows one remediation round per batch, and this was that round. Two ways remain:
 
 1. **Recommended:** permit one small further change for F-01 to F-03. The corrections are local: two reads and one folder check, three messages, two listing rules. Its verification can be limited to these points. F-04 and O-01 fit into it.
 2. Record F-01 to F-03 as accepted, and lower the promises of change FR-01, FR-03 and FR-04, guide-webui.md §10.0 and §17.0 and report §6.0 item 3 to what the code does.
@@ -405,6 +409,22 @@ metadata:
 F-02 is the most likely to occur in use: it needs only a credential in `base_url` and a wrong model name.
 
 **Afterwards:** the suite on macOS and the combined RC1 live check (dev/README.md §7.1 rule 5).
+
+### 11.1 Operator Decision
+
+- **Decision (2026-12-22):** the operator accepts F-01, F-02 and F-03. No further remediation round takes place. The findings and their severity are unchanged; the defects remain in the code.
+- **Change:** change-9dac8a16 can close after the live check. P02.11: findings that remain after the remediation round are recorded in the task register and do not hold the change open.
+- **Release gate:** this is an exception by the operator. P02.11 asks that security-relevant low findings are remediated before the next release, and dev/README.md §7.0 item 2 names no acceptance. With the exception, no other finding of the active audits stands against the release.
+- **Until they are corrected:** no credential belongs in `base_url` (F-02), and an engine audit report is read in full before Close (F-03).
+
+**For the planner; not changed by this audit:**
+
+| Document | Entry |
+|---|---|
+| `dev/task.md` | F-01 to F-03 as accepted for RC1, F-04 and O-01 as deferred |
+| report-9dac8a16 §6.0 items 3 and 4 | A linked state folder shows the content of its `BLOCKED.md` and launch record; the GUI reads the launch record without the link rule too |
+| change-9dac8a16 FR-01, FR-03, FR-04 | The limits of §3.0 of this audit |
+| guide-webui.md §10.0, §17.0 | §10.0: a finding only on a `#` line is not listed. §17.0: the state records are read through links. The guide is a deliverable of change-3a3db5d6 |
 
 [Return to Table of Contents](#table-of-contents)
 
@@ -415,6 +435,7 @@ F-02 is the most likely to occur in use: it needs only a credential in `base_url
 | Version | Date | Description |
 |---|---|---|
 | 1.0 | 2026-12-22 | Initial verification audit of change-9dac8a16 |
+| 1.1 | 2026-12-22 | §1.0, §10.0, §11.1: operator decision, F-01 to F-03 accepted for RC1; findings unchanged |
 
 ---
 
