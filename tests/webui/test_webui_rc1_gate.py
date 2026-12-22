@@ -1,7 +1,7 @@
 """
 Findings of audit-9dac8a16 against the RC1 gate, web GUI part (change-ee853b77
-FR-01 to FR-04, FR-06; prompt-ee853b77 H2 to H6, H8, H9 and the screen part of
-H1). H1, H7 and the engine-mcp part are in tests/engine/test_rc1_gate_engine.py.
+FR-01 to FR-04; prompt-ee853b77 H2 to H6, H8 and the screen part of H1).
+H1, H7 and the engine-mcp part are in tests/engine/test_rc1_gate_engine.py.
 
 No network, no model, no engine process; the keys are dummies.
 """
@@ -12,15 +12,18 @@ import argparse
 import asyncio
 import json
 import os
+import threading
 from pathlib import Path
 
 import pytest
 import yaml
 
+import atomic
 import docs
 import engine_control
 import fixture_project as fx
 import providers
+import stages
 from chat import context, reviews
 from chat_support import StubProvider, factory_for
 from proposal_support import MANIFEST
@@ -292,8 +295,58 @@ def test_h5_linked_state_folder(both, tmp_path_factory, kind, linked):  # noqa: 
         assert engine["task_ref"] is None and engine["task_file"] is None
     view = json.loads(answers[0][1])
     assert view["record"] == {} and view["budget"] == {"present": True, "status": "unknown", "initial_pct": None}
+    assert json.loads(answers[1][1])["budget"] == view["budget"]
     if kind in ("blocked", "stopped"):
         assert view["engine"][f"{kind}_detail"] == engine_control.NOT_READ
+
+
+def test_h5_a_run_that_starts_and_ends_during_the_read(both):  # noqa: F811
+    """Edge case of prompt-ee853b77: files that come, change and go while the status is read give no error."""
+    root, _ = both
+    state = state_files(root / "ai" / "state", "live")
+    texts = {p.name: p.read_text() for p in state.iterdir()}
+    done = threading.Event()
+
+    def run() -> None:
+        while not done.is_set():
+            for name, text in texts.items():
+                atomic.write_atomic(state / name, text)
+            for name in texts:
+                (state / name).unlink()
+
+    writer = threading.Thread(target=run)
+    writer.start()
+    try:
+        for _ in range(300):
+            found = engine_control.engine_state(state, project_root=root)
+            assert found["status"] in ("idle", "running", "ended", "unknown")
+            assert engine_control.read_launch_record(state, project_root=root).get("run_id") in (None, MARK)
+            assert engine_control.read_budget(state, project_root=root)["initial_pct"] in (None, 77.5)
+            assert all(v in (None, texts[n], "") for n, v in context._evidence(
+                root, MANIFEST, {"engine": {"status": "ship"}, "approvals": ["accept"]}).items())
+    finally:
+        done.set()
+        writer.join()
+
+
+@pytest.mark.parametrize("linked", [False, True])
+def test_h5_no_item_belongs_to_a_run_that_is_not_read(server, both, tmp_path_factory, linked):  # noqa: F811
+    """The task of the run ties it to an item, in the list and for a review; a linked folder gives no task."""
+    root, app = both
+    state = state_files(root / "ai" / "state", "shipped")
+    if linked:
+        outside = tmp_path_factory.mktemp("outside") / "moved"
+        state.rename(outside)
+        state.symlink_to(outside)
+    svc = app[server.CHAT_KEY]
+    _, approvals = svc._approvals_of(MANIFEST, stages.scan(str(root), MANIFEST), fx.B)
+
+    async def go(client):
+        return await (await client.get("/api/items/", headers=headers())).json()
+
+    item = next(i for i in with_client(app, go)["items"] if i["uuid"] == fx.B)
+    assert item["engine"] == (None if linked else {"status": "ship", "rc": 7})
+    assert ("accept" in item["approvals"], "accept" in approvals) == (not linked, not linked)
 
 
 @pytest.mark.parametrize("linked", ["ai/state", "ai"])
