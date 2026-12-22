@@ -70,7 +70,7 @@ import yaml
 
 # Project root derived from working directory, consistent with _archive_audit_artifacts() precedent.
 PROJECT_ROOT: str = os.getcwd()
-from typing import Any, Callable
+from typing import Any, Callable, Iterable
 
 sys.path.insert(0, os.path.dirname(__file__))
 # change-3ea20c48: shared modules moved to ai/core/src/
@@ -131,13 +131,16 @@ _SUBPROCESS_TIMEOUT_SECONDS = 30
 
 
 def _validate_write_scope(tool_name: str, arguments: dict, project_root: str,
-                          write_scope: "S.WriteScope | None" = None) -> str | None:
+                          write_scope: "S.WriteScope | None" = None,
+                          protected: "Iterable[str]" = ()) -> str | None:
     """
     F4 / change-bdc6820f: pre-dispatch write check (scope.check). Returns None
     when allowed or not a write tool, otherwise the error message for the
     worker. Without write_scope only project-root containment applies.
+    change-a0ffeb1d (FR-08): protected holds resolved paths no write may
+    touch (scope.signal_files), as run_phase passes them.
     """
-    violation = S.check(tool_name, arguments, project_root, write_scope)
+    violation = S.check(tool_name, arguments, project_root, write_scope, frozenset(protected))
     return violation.message if violation else None
 
 
