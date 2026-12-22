@@ -1088,22 +1088,17 @@ def test_h19_close_names_what_could_not_be_moved_back(audit_root, monkeypatch): 
         audits_service.close(root, ENGINE_REL)
 
 
-IDS = {"F4-01": True, "SEC-001-a": True, "x" * 64: True, "1.0": True, "yes": True, "`#{}:&é'\"": True,
-       "x" * 65: False, "SEC 1": False}
+# change-9dac8a16 (FR-01): every listed id, with a blank and with more than 64 characters too
+IDS = ["F4-01", "SEC-001-a", "x" * 64, "1.0", "yes", "`#{}:&é'\"", "x" * 65, "SEC 1"]
 
 
-@pytest.mark.parametrize("fid", list(IDS))
+@pytest.mark.parametrize("fid", IDS)
 def test_h19_finding_ids(audit_root, fid):  # noqa: F811
     root = audit_root
     text = (root / T08_REL).read_text().replace('id: "H-01"', "id: " + json.dumps(fid))
     write(root, T08_REL, text)
     listed = audits_service.report(root, T08_REL)["findings"]
     assert listed[0]["id"] == fid
-    if not IDS[fid]:
-        with pytest.raises(audits_service.AuditError) as e:
-            audits_service.dispose(root, T08_REL, fid, "none", "x")
-        assert e.value.status == 400
-        return
     _, problems = proposals.validate_dispositions(root, {"report": T08_REL, "items": [
         {"finding": fid, "action": "none", "reason": "x"}]})
     assert problems == []
@@ -1113,7 +1108,7 @@ def test_h19_finding_ids(audit_root, fid):  # noqa: F811
     assert [f["disposition"]["id"] for f in view["findings"]] == [fid, "F-2"] and view["open"] == []
     with pytest.raises(audits_service.AuditError) as e:
         audits_service.dispose(root, T08_REL, fid + "x" if len(fid) < 64 else "y", "none", "x")
-    assert e.value.status == 404
+    assert e.value.status == (400 if " " in fid else 404)  # 400: test_t10_dispose_refusals
 
 
 # --- H21 (FR-06): hidden findings of an engine report ---

@@ -32,6 +32,12 @@ the report view then has the text UNMARKED in warnings.
 close() moves the report and its index
 to closed/ (git mv when tracked) once every finding has a disposition.
 
+change-9dac8a16 (FR-01; audit-a0ffeb1d F-01, F-04, audit-6a18c2a1 O-02,
+O-03): no text of an engine report and no entry of a T08 findings block is
+left out without notice: text in no known format is listed with severity
+unknown, and so is a report without any readable entry. Two findings never
+have one id (_with_ids), and every listed id can get a disposition.
+
 FR-07: check_index() validates a proposed audit index; write_start_files()
 writes <state_dir>/audit-index.md and the audit task file, which the caller
 passes to engine_control.start(audit=True).
@@ -46,6 +52,7 @@ Copyright (c) 2026 William Watson. MIT License.
 from __future__ import annotations
 
 import datetime
+import json
 import os
 import re
 import shutil
@@ -73,7 +80,7 @@ HEADING = re.compile(r"^##\s+(?P<path>.+?)\s+::\s+(?P<name>.+?)(?:\s+\[iteration
 FIELD = re.compile(r"^-\s+(?:\*\*)?(?P<key>Type|Location|Description|Severity|Origin)(?:\s*\*\*)?\s*:"
                    r"\s*(?:\*\*)?\s*(?P<value>.*)$", re.IGNORECASE)
 NO_FINDINGS = re.compile(r"^-\s+No findings\.?$", re.IGNORECASE)  # change-a0ffeb1d (FR-06)
-MAX_ID_CHARS = 64  # change-a0ffeb1d (FR-06): of a finding id
+AUDIT_REF = re.compile(r"^\s*(?P<report>\S.*?\.md)\s+(?P<finding>\S.*)$", re.DOTALL)  # change-9dac8a16 (FR-01)
 UUID8 = re.compile(r"[0-9a-f]{8}")
 ISSUE_TEXT = "Raise an issue for this audit finding:"
 TASK_TEXT = "Word this audit finding as a task register entry with propose_task_entry, audit_ref {ref}:"
@@ -83,6 +90,7 @@ UNMARKED = ("The report text holds a dispositions block that was not recorded by
 NOT_UTF8 = "The report is not valid UTF-8; dispositions cannot be recorded."  # change-a0ffeb1d (FR-06)
 NO_LOCATION = "(no location)"                                            # change-6a18c2a1 (FR-03)
 UNREADABLE = "This report entry has no readable finding; see the report."  # change-6a18c2a1 (FR-03)
+NO_ENTRY = "The report holds no readable entry; see the report."  # change-9dac8a16 (FR-01)
 INDEX_TEXT = ("Propose an audit index for {target} with propose_audit_index: one item per significant file, "
               "class or function, in audit order.")
 
@@ -187,6 +195,50 @@ def read_dispositions(text: str, t08: bool) -> dict[str, dict]:
     return out
 
 
+def _sections(lines: list[str]) -> list[dict]:
+    """
+    change-9dac8a16 (FR-01): the sections of an engine report: the non-empty
+    lines between two dividers (a line that starts with '#', or '---'), each
+    {location, block, lines}. location: the '#' line before the section
+    without its '#' characters (block: '<path> :: <name>'), else NO_LOCATION.
+    """
+    sections = [{"location": NO_LOCATION, "block": False, "lines": []}]
+    for line in lines:
+        if line.startswith("#"):
+            heading = HEADING.match(line)
+            location = (f"{heading['path'].strip()} :: {heading['name'].strip()}" if heading
+                        else line.lstrip("#").strip() or NO_LOCATION)
+            sections.append({"location": location, "block": heading is not None, "lines": []})
+        elif line.strip() == "---":
+            sections.append({"location": NO_LOCATION, "block": False, "lines": []})
+        elif line.strip():
+            sections[-1]["lines"].append(line.strip())
+    return sections
+
+
+def _section_findings(section: dict) -> list[dict]:
+    """
+    change-9dac8a16 (FR-01): the findings {location, fields, text} of a
+    section with field lines. A field that the finding has already starts the
+    next one. text: the section's other lines, each with the finding it
+    follows (before the first field: with the first finding); plain
+    '- No findings' lines are left out.
+    """
+    location = section["location"] if section["block"] else NO_LOCATION
+    found: list[dict] = []
+    before: list[str] = []
+    for line in section["lines"]:
+        field = FIELD.match(line)
+        if field:
+            key = field["key"].lower()
+            if not found or key in found[-1]["fields"]:
+                found.append({"location": location, "fields": {}, "text": [] if found else before})
+            found[-1]["fields"][key] = field["value"].strip()
+        elif not NO_FINDINGS.match(line):
+            (found[-1]["text"] if found else before).append(line)
+    return found
+
+
 def engine_findings(text: str) -> list[dict]:
     """
     FR-06: the findings of an engine audit report, F-1, F-2 ... in file order.
@@ -199,66 +251,124 @@ def engine_findings(text: str) -> list[dict]:
     finding under the same heading. Field lines outside a block (after a heading of another
     format, for example) are a finding with location NO_LOCATION. The block
     the GUI recorded (FR-02) is not part of the report's entries.
+    change-9dac8a16 (FR-01): text without a field line that is not below a
+    block's heading is listed like an unreadable block, with its heading as
+    location; other text beside field lines follows the description; a
+    report without a finding and without a skipped block is one finding with
+    the text NO_ENTRY.
     """
     lines = text.splitlines()
     span = _dispositions_span(lines, False)
-    blocks: list[dict] = []
-    current: dict | None = None
-    for line in lines[:span[0]] if span else lines:
-        heading = HEADING.match(line)
-        if heading:
-            current = {"location": f"{heading['path'].strip()} :: {heading['name'].strip()}",
-                       "fields": {}, "text": []}
-            blocks.append(current)
+    out: list[dict] = []
+    no_findings = False
+
+    def add(location: str, description: str, fields: dict[str, str]) -> None:
+        out.append({"id": f"F-{len(out) + 1}", "severity": (fields.get("severity") or "").lower() or "unknown",
+                    "location": location, "type": fields.get("type") or "", "text": description,
+                    "origin": fields.get("origin") or "unknown"})
+
+    for section in _sections(lines[:span[0]] if span else lines):
+        found = _section_findings(section)
+        for f in found:
+            location, fields = f["location"], f["fields"]
+            if fields.get("location"):
+                location += f", {fields['location']}"
+            add(location, "\n".join(filter(None, [fields.get("description"), *f["text"]])), fields)
+        if found:
             continue
-        if line.startswith("#") or line.strip() == "---":
-            current = None
-            continue
-        stripped = line.strip()
-        field = FIELD.match(stripped)
-        if field:
-            key = field["key"].lower()
-            if current is None or key in current["fields"]:
-                current = {"location": current["location"] if current else NO_LOCATION, "fields": {}, "text": []}
-                blocks.append(current)
-            current["fields"][key] = field["value"].strip()
-        elif current is not None and stripped:
-            current["text"].append(stripped)
-    out = []
-    for block in blocks:
-        f = block["fields"]
-        if not f and len(block["text"]) == 1 and NO_FINDINGS.match(block["text"][0]):
-            continue
-        location = block["location"]
-        if f.get("location"):
-            location += f", {f['location']}"
-        out.append({"id": f"F-{len(out) + 1}", "severity": (f.get("severity") or "").lower() or "unknown",
-                    "location": location, "type": f.get("type") or "",
-                    "text": f.get("description") or ("" if f else UNREADABLE),
-                    "origin": f.get("origin") or "unknown"})
+        if section["block"] and len(section["lines"]) == 1 and NO_FINDINGS.match(section["lines"][0]):
+            no_findings = True
+        elif section["block"] or section["lines"]:
+            add(section["location"], UNREADABLE, {})
+    if not out and not no_findings:
+        add(NO_LOCATION, NO_ENTRY, {})
     return out
+
+
+def _is_empty(value: Any) -> bool:
+    """change-9dac8a16 (FR-01): None, blank text, and a list or mapping of only such values."""
+    try:
+        if isinstance(value, (dict, list)):
+            return all(_is_empty(v) for v in (value.values() if isinstance(value, dict) else value))
+    except RecursionError:  # a YAML alias that names its own list
+        return False
+    return value is None or (isinstance(value, str) and not value.strip())
+
+
+def _text_form(value: Any) -> str:
+    """A YAML value as text: a list or mapping as JSON, anything else as str (change-9dac8a16, FR-01)."""
+    if isinstance(value, (dict, list)):
+        try:
+            return json.dumps(value, ensure_ascii=False, default=str)
+        except (TypeError, ValueError, RecursionError):  # a date as key, or a list that holds itself
+            pass
+    return str(value).strip()
+
+
+def _t08_entries(findings: Any) -> list[tuple[str, Any]]:
+    """
+    change-9dac8a16 (FR-01): (severity, entry) of every entry of a findings
+    value that is not empty: a mapping by severity, in the order of SEVERITIES
+    and then as written, or a list, whose entries name their own severity. A
+    severity, or the findings value itself, that is no list is one entry; a
+    count of zero (0, false) is none.
+    """
+    if isinstance(findings, dict):
+        groups = [(s, findings.get(s)) for s in SEVERITIES]
+        groups += [(str(k), v) for k, v in findings.items() if k not in SEVERITIES]
+    else:
+        groups = [("", findings)]
+    out: list[tuple[str, Any]] = []
+    for severity, value in groups:
+        for entry in value if isinstance(value, list) else [value] if value else []:
+            if _is_empty(entry):
+                continue  # an empty template entry
+            own = entry.get("severity") if isinstance(entry, dict) and not severity else None
+            out.append((severity or _text_form(own or "").lower() or "unknown", entry))
+    return out
+
+
+def _with_ids(findings: list[dict]) -> list[dict]:
+    """
+    change-9dac8a16 (FR-01): one id per finding. Written on one line:
+    whitespace runs become one blank, control characters (and unpaired
+    surrogates, which no file can hold) are removed; an empty id becomes F-n.
+    An id that an earlier finding has gets '#2', '#3' ... added.
+    """
+    used: set[str] = set()
+    for n, finding in enumerate(findings, 1):
+        text = "".join(" " if c.isspace() else c for c in finding["id"]
+                       if c.isspace() or unicodedata.category(c) not in ("Cc", "Cs"))
+        base = fid = " ".join(text.split()) or f"F-{n}"
+        count = 1
+        while fid in used:
+            count += 1
+            fid = f"{base}#{count}"
+        used.add(fid)
+        finding["id"] = fid
+    return findings
 
 
 def t08_findings(record: dict) -> list[dict]:
-    """FR-06: the findings of a T08 record's findings block (ids as written, else F-n)."""
+    """
+    FR-06: the findings of a T08 record's findings block (ids as written, else F-n).
+    change-9dac8a16 (FR-01): every entry that is not empty is listed. An
+    entry that is no mapping is a finding with its text; a mapping without
+    location and description has its other values as 'key: value' lines.
+    """
     out: list[dict] = []
-    groups = record.get("findings") if isinstance(record.get("findings"), dict) else {}
-    order = list(SEVERITIES) + [k for k in groups if k not in SEVERITIES]
-    for severity in order:
-        entries = groups.get(severity)
-        for entry in entries if isinstance(entries, list) else []:
-            if not isinstance(entry, dict):
-                continue
-            location = str(entry.get("location") or "").strip()
-            text = str(entry.get("description") or "").strip()
-            if not location and not text:
-                continue  # an empty template entry
-            fid = entry.get("id")
-            fid = str(fid).strip() if fid not in (None, "") else f"F-{len(out) + 1}"
-            out.append({"id": fid, "severity": str(severity), "location": location, "type": "",
-                        "text": text, "origin": str(entry.get("origin") or "unknown"),
-                        "issue_ref": str(entry.get("issue_ref") or "")})
-    return out
+    for severity, entry in _t08_entries(record.get("findings")):
+        if not isinstance(entry, dict):
+            entry = {"description": _text_form(entry)}
+        location = str(entry.get("location") or "").strip()
+        text = str(entry.get("description") or "").strip()
+        if not location and not text:
+            text = "\n".join(f"{k}: {_text_form(v)}" for k, v in entry.items() if not _is_empty(v))
+        fid = entry.get("id")
+        out.append({"id": "" if fid is None else str(fid), "severity": severity, "location": location, "type": "",
+                    "text": text, "origin": str(entry.get("origin") or "unknown"),
+                    "issue_ref": str(entry.get("issue_ref") or "")})
+    return _with_ids(out)
 
 
 def _autonomy(record: dict) -> str | None:
@@ -407,17 +517,18 @@ def check_recordable(view: dict) -> None:
 
 def finding_of(view: dict, finding: Any) -> dict:
     """
-    The finding with this id. change-a0ffeb1d (FR-06): any id the report
-    lists, of 1 to MAX_ID_CHARS characters without whitespace and control
-    characters.
+    The finding with this id: any id the report lists, of any length
+    (change-9dac8a16, FR-01). AuditError 400 for a value that is no text or
+    empty, 404 for an id that is not listed (400 as before when it holds
+    whitespace or a control character).
     """
-    if not isinstance(finding, str) or not 1 <= len(finding) <= MAX_ID_CHARS or any(
-            c.isspace() or unicodedata.category(c) == "Cc" for c in finding):
-        raise AuditError(400, "finding: must be a finding id such as F-1", "finding")
+    known = finding if isinstance(finding, str) else ""
     for f in view["findings"]:
-        if f["id"] == finding:
+        if f["id"] == known:
             return f
-    raise AuditError(404, f"finding {finding}: not in {view['path']}", "finding")
+    if not known or any(c.isspace() or unicodedata.category(c) == "Cc" for c in known):
+        raise AuditError(400, "finding: must be a finding id such as F-1", "finding")
+    raise AuditError(404, f"finding {finding[:80]}: not in {view['path']}", "finding")
 
 
 def finding_text(view: dict, f: dict) -> str:
@@ -430,10 +541,13 @@ def check_ref(project_root: str | Path, audit_ref: Any) -> tuple[str, str]:
     """
     FR-04, FR-06: audit_ref '<report path> <finding id>' of an open report
     and an existing finding; returns (report path, finding id). AuditError.
+    change-9dac8a16 (FR-01): the report path ends with '.md'; everything after
+    it is the finding id, which may hold blanks.
     """
-    if not isinstance(audit_ref, str) or len(audit_ref.split()) != 2:
+    found = AUDIT_REF.match(audit_ref) if isinstance(audit_ref, str) else None
+    if found is None:
         raise AuditError(400, "audit_ref: must be '<report path> <finding id>'", "audit_ref")
-    rel, fid = audit_ref.split()
+    rel, fid = found["report"], " ".join(found["finding"].split())
     path = report_path(project_root, rel)
     view = _report(Path(project_root).resolve(), path, None)
     check_recordable(view)
@@ -457,7 +571,7 @@ def _reason(reason: Any, required: bool) -> str | None:
 def _render_block(entries: list[dict], ending: str) -> str:
     """The marker line and the fenced block directly after it (change-6a18c2a1 FR-02)."""
     body = yaml.safe_dump({"dispositions": entries}, sort_keys=False, allow_unicode=True,
-                          default_flow_style=False, width=1000)
+                          default_flow_style=False, width=float("inf"))  # change-9dac8a16 (FR-01): no folded id
     lines = [DISPOSITIONS_MARKER, "```yaml"] + body.rstrip("\n").split("\n") + ["```"]
     return ending.join(lines) + ending
 

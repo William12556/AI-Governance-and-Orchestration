@@ -295,7 +295,8 @@ class ToolSet:
                  "item: the row's text, one line without '|'; status: one of the governance model's "
                  f"statuses ({self._statuses()}), default the initial status; references: optional "
                  "references, one line; audit_ref: '<report path> <finding id>' when the entry disposes "
-                 "of an audit finding (the disposition is recorded on accept). An invalid proposal "
+                 "of an audit finding, with the id exactly as listed, blanks included (the disposition is "
+                 "recorded on accept). An invalid proposal "
                  "returns an error listing every problem.",
                  _schema({"item": {"type": "string", "description": "the row's text"},
                           "status": {"type": "string", "description": "a register status"},
@@ -308,8 +309,8 @@ class ToolSet:
                  "Record dispositions of audit findings for the operator, who accepts or rejects them in "
                  "the chat. This tool writes nothing; an accepted proposal applies every item in order. "
                  "report: the report path (ai/workspace/audit/...); items: one per finding, each "
-                 "{finding: the finding id such as F-1, action: issue | task | none, reason: required "
-                 "for none, item: the task register text, required for task}. issue opens a planner "
+                 "{finding: the finding id exactly as listed, such as F-1, blanks included, "
+                 "action: issue | task | none, reason: required for none, item: the task register text, required for task}. issue opens a planner "
                  "session to raise the issue; task appends a task register row; none records the "
                  "reason. An invalid proposal returns an error listing every problem.",
                  _schema({"report": {"type": "string", "description": "the report path"},

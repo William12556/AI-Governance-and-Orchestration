@@ -1582,9 +1582,10 @@ class ChatService:
                         ref = f"session:{opened[item['finding']]}" if item["finding"] in opened else None
                     elif item["action"] == "task":
                         rules = manifest.task_register
+                        shown = item["finding"].replace("|", "\\|")  # change-9dac8a16 (FR-01): one table cell
                         out = tasks_service.add_locked(
                             self.project_root, rules, item["item"], rules.initial,
-                            f"{Path(current['report']).name} {item['finding']}", work_items)
+                            f"{Path(current['report']).name} {shown}", work_items)
                         ref = f"task:{out['row']['key']}"
                     entries.append((item["finding"], item["action"], item.get("reason"), ref))
                 audits_service.dispose_many_locked(self.project_root, current["report"], entries)
