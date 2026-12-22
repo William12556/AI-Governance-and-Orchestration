@@ -119,7 +119,8 @@ REMOVED_REASON = "Its reply was removed."            # change-b93e1a9b (FR-06)
 COMMIT_KIND = "commit"                               # change-4ada53af (FR-05)
 COMMIT_SUBJECT = re.compile(r"^(feat|fix|docs|test|refactor|chore|style|perf|build|ci)(\([^)]+\))?!?: .+$")
 COMMIT_SUBJECT_MAX = 72
-COMMIT_TRAILER = re.compile(r"^\s*\S*-by:", re.IGNORECASE)  # change-a0ffeb1d (FR-03)
+# change-a0ffeb1d (FR-03); change-9dac8a16 (FR-09): blanks and tabs before the colon too, as git accepts them
+COMMIT_TRAILER = re.compile(r"^\s*\S*-by[ \t]*:", re.IGNORECASE)
 TASK_KIND = "task"                                   # change-af917615 (FR-04)
 DISPOSITIONS_KIND = "dispositions"                   # change-af917615 (FR-06)
 AUDIT_INDEX_KIND = "audit-index"                     # change-af917615 (FR-07)

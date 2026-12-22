@@ -182,6 +182,8 @@ The Audits screen lists the audit reports of `ai/workspace/audit/` and its `clos
 
 - **Start ad-hoc audit** takes a target (the whole project or a work item) and an auditor model. The planner proposes the audit index in the target's session; when you accept it, the audit runs as an engine run. The run writes in the engine state only; when it ends with SHIP, the engine copies its index and report to `ai/workspace/audit/`. The button is disabled while the engine is busy.
 - The reports table shows class, target, status and the number of findings by severity. Select a report to see its findings.
+- Every text below the Findings heading is listed. Text in another format than the audit template appears as a finding of severity unknown and needs a disposition too; only a plain statement that there are no findings gives none.
+- In a run of a T03 prompt, the engine's worker cannot write files in `ai/workspace/audit/`. A run of a free-text task, started in a terminal or through engine-mcp, is not restricted in this way.
 - Each finding shows its severity, origin, location and text and receives one disposition: **Create issue with planner**, **Add to task register**, or **No action** with a reason.
 - Only dispositions recorded by the GUI count. A dispositions block that was written into a report in another way is ignored, and a notice above the findings says so.
 - **Ask planner about this audit** returns suggested dispositions, applied together after you accept them.
@@ -241,6 +243,8 @@ This screen shows and edits the project's settings in `ai/config.yaml`. `ai/conf
 | Release | The installed governance version, the version of the clone at the framework path, and the update command. | – |
 | Screens | The installed screens and their folders. | – |
 
+A provider's key belongs in its key settings (`api_key_env` or `api_key_keychain`), never in its `base_url`.
+
 **Layouts that Save refuses**
 
 Save does not guess. It refuses a change, names the key and writes nothing when the place in `ai/config.yaml` has one of these forms:
@@ -256,6 +260,7 @@ Then edit the file by hand: make the change there, or write the entry with one k
 - **Render to trace** writes a session as Markdown to `ai/workspace/trace/session-<uuid>.md` and then removes the original; a further session of the same work item gets `.2.md`, `.3.md` and so on. **Render all completed sessions to trace** does this for every session it can.
 - A session can be rendered when its work item is closed, no reply is running, no proposal is pending and no review is open.
 - Kept: the messages, tool calls, proposals and reviews with their outcome, and errors, each with its time. Left out: the planner's reasoning, the results of tool calls, statistics and deleted messages.
+- Keys of the configured providers are replaced in the file. Other secrets typed into the chat are kept; read the file before you commit it.
 - The file is not committed for you; commit it on the Git screen.
 
 **Framework path and Release**
@@ -328,7 +333,7 @@ Typical messages to the planner, in the session named:
 | Start run is not offered for an item | The item's loop stage is not ready (a document or approval is missing), the item is paused in the task register, or a run is in progress. The Dashboard's Waiting for you and the item's next action name the missing step. |
 | Run tests is disabled | An engine run is in progress, or another test run is running. |
 | A stage stays awaiting approval after you approved | The approval was recorded for other file contents; a later edit reset it. Open Review and approve again. |
-| Logs reports a readable path, the log archive or a file as "is or passes through a symbolic link" | Links are not followed. Name the real folder in Settings, tab Access, or replace the link by the folder. |
+| Logs reports a readable path, the log archive or a file as "is or passes through a symbolic link"; Engine shows no log or run history; Git shows no content of an untracked file | Links are not followed. Name the real folder in Settings, tab Access, or replace the link by the folder or file. |
 | Push is rejected | The upstream has new commits. Use Pull (rebase), then push; resolve conflicts and continue. |
 | Tips do not appear | Tips are switched off in the Help screen, or the help texts could not be loaded (see the browser's console). |
 
@@ -343,6 +348,7 @@ Typical messages to the planner, in the session named:
 | 1.0 | 2026-12-21 | Initial document (change-9d647a8e FR-04; requirements-7d400678 DEP-08; dev/task.md R-08) |
 | 1.1 | 2026-12-22 | §13.0: the delivered Settings screen; §3.0: tips switch in both places (change-3da86f31 FR-07) |
 | 1.2 | 2026-12-22 | §5.0, §7.0, §10.0: the delivered screens; §8.0: left-over audit index; §9.0: node id as target; §9.0, §11.0: line limits; §12.0: diff of a commit; §13.0: unchanged roles, planner and framework path; §17.0: links (change-a4efecdd FR-07, FR-02, FR-04, FR-09) |
+| 1.3 | 2026-12-22 | §10.0: text in another format, audit records and the worker; §13.0: keys and `base_url`, keys in a rendered session; §17.0: links on Engine and Git (change-9dac8a16 FR-01 to FR-05, after change-a4efecdd) |
 
 ---
 

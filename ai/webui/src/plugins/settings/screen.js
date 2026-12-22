@@ -389,13 +389,22 @@ export async function render(api) {
   }
 
   /* ---------- tabs ---------- */
+  /* The status chip with its help text (change-9dac8a16 FR-09); no control, so not under settings. */
+  function providerChip(tip, className, label) {
+    const node = el('span', className, label);
+    node.dataset.tip = tip;
+    return node;
+  }
+
   function providerState(name) {
     if (!st.models) return el('span', 'muted small', st.modelsError || 'Loading…');
     const p = st.models.providers.find(x => x.name === name);
     if (!p) return el('span', 'muted small', 'not listed');
     const reason = p.usable ? p.error : p.reason || p.error || 'not usable';
-    if (!reason) return el('span', 'chip s-done', 'ready');
-    return mixed(el('span', 'chip', p.usable ? 'not answering' : 'not usable'), el('div', 'muted small', reason));
+    if (!reason) return providerChip('provider.state-ready', 'chip s-done', 'ready');
+    const chip = p.usable ? providerChip('provider.state-silent', 'chip', 'not answering')
+      : providerChip('provider.state-unusable', 'chip', 'not usable');
+    return mixed(chip, el('div', 'muted small', reason));
   }
 
   function providersTab() {

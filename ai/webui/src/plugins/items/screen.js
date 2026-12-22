@@ -65,6 +65,9 @@ const AUDIT_TIP = { open: 'audit.state-open', closed: 'audit.state-closed' };
 const outcomeTip = o => ({ running: 'engine.state-running', SHIPPED: 'engine.state-ship', BLOCKED: 'engine.state-blocked',
   stopped: 'engine.state-stopped' }[o] || (/^rc=/.test(o || '') ? 'engine.state-ended' : null));
 
+/* change-9dac8a16 (FR-09): the class of a run's result, as on the Engine screen */
+const OUTCOME_CLASS = { SHIPPED: 's-done', running: 's-run' };
+
 const CHIP_CLASS = { done: 's-done', current: 's-current' };
 
 function ago(iso) {
@@ -157,7 +160,7 @@ function activityCards(api, act) {
     line.append(actLink(r.id, 'items.run-link', () => api.open('engine', { run: r.id })),
       el('span', 'row'));
     line.lastChild.append(el('span', 'muted small', ago(r.date)),
-      chip(r.result || 'no result', r.result === 'SHIP' ? 's-done' : (r.result ? 's-blocked' : ''), outcomeTip(r.result)));
+      chip(r.result || 'no result', OUTCOME_CLASS[r.result] || (r.result ? 's-blocked' : ''), outcomeTip(r.result)));
     runs.append(line);
   }
   // change-a4efecdd (FR-02): a report that the Audits screen lists opens there, any other in Documents

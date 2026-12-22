@@ -48,7 +48,7 @@ State files reside in `ai/state/` (configured via `loop.state_dir` in `config.ya
 | `run.json` | Orchestrator | Run record: mode, task file, pid, start and end time, exit code. Written at start and again at the end of every run after logging starts; the web GUI and engine-mcp derive the engine status from it (change-b8a6c445). When the run ends with an exception, `rc` is null and `error` names the exception type (change-86c958dd); an interrupt (Ctrl-C) is recorded as `CancelledError` |
 | `STOP` | Operator (GUI, `engine-mcp` `stop_engine`) | Stop request: requester on the first line, then the time. The run ends at its next check point (before a model call, after a tool call, between phases and iterations) with exit code 4 and removes it; a `STOP` older than the run's start is removed with a warning and ignored; removed by reset (change-4ada53af) |
 | `STOPPED.md` | Orchestrator | Written when a run stops on `STOP`: time, iteration, phase (work, review, gate, start) and requester; `run.json` then has `stopped: "requested"` and `rc` 4 (a forced stop from the GUI: `stopped: "forced"`, `rc` null); removed by reset (change-4ada53af) |
-| `engine_<timestamp>.LOG` | Orchestrator | Full debug log; preserved across reset |
+| `engine_<timestamp>.LOG` | Orchestrator | Full debug log; preserved across reset. The run history of the web GUI and engine-mcp reads no log and no archive that is, or lies behind, a symbolic link, thus none outside the project |
 
 The worker may write `work-summary.txt`, `work-complete.txt` and `BLOCKED.md` only; writes to the other engine files are refused (change-82dbf16a).
 
@@ -335,6 +335,8 @@ curl -s http://localhost:8000/v1/models -H "Authorization: Bearer local"
 
 **Remediation:** If the file is a genuine deliverable, add it to `deliverable.files` in the prompt and rerun. Directory creation on the way to a declared file is allowed. The reviewer receives the deliverables as absolute paths in a `[DELIVERABLES]` block.
 
+The audit folder `ai/workspace/audit/` is protected in the same runs (change-9dac8a16): the worker writes nothing in it, also when `writable_paths` hold `ai/` or `ai/workspace/`, except a file that `deliverable.files` names. Free-text tasks are not covered.
+
 Related refusals (change-82dbf16a): `write refused: … is or contains an engine signal file` (the worker targeted an engine-owned state file, or a directory holding one; compared case-insensitively); `write refused: tool '…' was called without a recognised path argument`; `tool refused tool=… reason=…` in the log (a tool not offered to the phase, or any write tool in the review phase). Paths are compared after symlink resolution. `write refused: path '…' cannot be resolved` (for example a path containing a NUL character). A tool whose name the engine does not recognise as read-only is treated as a write tool: it is checked against the scope and not offered to the reviewer. Read-only names start with `read`, `list`, `grep`, `search`, `stat`, `get_file_info`, `find`, `head`, `tail`, `cat`, `diff` or `count` and contain no write verb (change-a5bd4fe1). Write verbs are matched in any letter case and include `append`, `copy`, `truncate`, `save`, `update`, `upload`, `set`, `put` and `insert`, so `searchAndReplace` or `read_and_append` is a write tool (change-b8c75bac). Verbs match anywhere in the name, so a read tool of another MCP server such as `list_datasets` or `read_output` is also treated as a write tool: it is not offered to the reviewer, and without a path argument the worker's call is refused (audit-b8c75bac F-01).
 
 [Return to Table of Contents](#table-of-contents)
@@ -386,6 +388,7 @@ Related refusals (change-82dbf16a): `write refused: … is or contains an engine
 | 1.38 | 2026-12-19 | §2.1: `STOP` and `STOPPED.md`; §5.0: exit code 4, stopped on request (change-4ada53af) |
 | 1.39 | 2026-12-21 | §2.1 `run.json`: the engine status reader is the web GUI and engine-mcp; the former monitor is removed (change-9d647a8e, FR-05) |
 | 1.40 | 2026-12-22 | §2.3: the files that Reset removes, as the engine lists them; the audit index and report are among them (change-a4efecdd FR-07) |
+| 1.41 | 2026-12-22 | §2.0: the run history reads no archive outside the project; §8.7: the audit folder is protected (change-9dac8a16 FR-02, FR-03, after change-a4efecdd) |
 
 ---
 

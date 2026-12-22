@@ -12,6 +12,7 @@
 #   take their text from the governance model's manifest help.
 # change-6a18c2a1 (FR-01): entries of the Task register and Audits screens.
 # change-3da86f31 (FR-07): entries of the Settings screen.
+# change-9dac8a16 (FR-09): provider.state-*, the status of a provider.
 
 screens:
   dashboard:
@@ -202,6 +203,10 @@ controls:
   git.continue-rebase-then-push: "Continues the stopped rebase after you resolved the conflicts, then pushes."
   git.history-commit: "Shows this commit's message and diff in the diff panel."
   git.abort-rebase: "Abandons the stopped rebase and restores the branch."
+  # provider status on the Settings screen (change-9dac8a16 FR-09)
+  provider.state-ready: "The provider answered with its list of models; its models can be chosen."
+  provider.state-silent: "The provider is configured, but its list of models could not be read; the reason stands below."
+  provider.state-unusable: "The GUI cannot use this provider for the chat; the reason stands below."
   # settings (change-3da86f31 FR-07)
   settings.discard: "Drops the draft and shows the values of ai/config.yaml again."
   settings.save: "Checks all values of the draft together and writes ai/config.yaml once, or lists every error and writes nothing."

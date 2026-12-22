@@ -27,7 +27,7 @@ import yaml
 import engine_control
 import fixture_project as fx
 import providers
-from chat import binding, proposals, reviews, tools
+from chat import binding, proposals, proposals, reviews, tools
 from chat.runner import RequestError
 from chat_support import StubProvider, text_reply, tool_reply
 from services import audits as audits_service
@@ -42,8 +42,10 @@ from test_webui_audits import root as audit_root  # noqa: F401 - fixture
 from test_webui_engine_screen import FakePopen, app_and_routes, post_headers  # noqa: F401 - fixture
 from test_webui_engine_screen import root as engine_root  # noqa: F401 - fixture
 from test_webui_git import repos, sh  # noqa: F401 - fixture
+import test_webui_hardening_screens as screens
+from test_webui_hardening_services import _commit_first, _review_with_two_documents, chat_root  # noqa: F401
 from test_webui_hardening_services import MANIFEST, before_open, engine_app, guides, write  # noqa: F401 - fixtures
-from test_webui_settings import needs_node, screen
+from test_webui_settings import CONFIG, needs_node, screen
 from test_webui_trace import CLOSED, ITEM, TRACE, document, render, say, seed, served, session_file  # noqa: F401
 from test_webui_trace import root as trace_root  # noqa: F401 - fixture
 from webui_support import HOST_HEADER, PORT, TOKEN, headers, with_client
@@ -886,3 +888,66 @@ def test_r13_start_as_before(both):
         return record
 
     assert asyncio.run(go())["status"] == "running"
+
+
+# --- R15 (FR-09; audit-a0ffeb1d F-05, F-07): trailers, and the second path check of commit-first ---
+
+@pytest.mark.parametrize("line, accepted", [
+    ("Co-Authored-By : x", False), ("Signed-off-by\t: x", False), ("signed-off-by \t : x", False),
+    ("Co-Authored-By: x", False), ("Stand-by mode: x", True)])
+def test_r15_trailer_with_blanks_before_the_colon(chat_root, line, accepted):  # noqa: F811
+    write(chat_root, "notes.txt", "x\n")
+    proposal, problems = proposals.validate_commit(chat_root, {
+        "paths": ["notes.txt"], "message": f"docs: notes\n\nBody.\n\n{line}"})
+    assert (proposal is not None) is accepted, problems
+    assert accepted or (len(problems) == 1 and "is a trailer; leave it out" in problems[0])
+
+
+def test_r15_documents_changed_between_the_two_path_checks(server, chat_root, monkeypatch):  # noqa: F811
+    """One document is committed after the first check: the check inside the lock refuses (mutation Y3)."""
+    docs = _review_with_two_documents(chat_root)
+    from chat.runner import ChatService
+    real, heads = ChatService._approve_locked, []
+
+    def between(self, *args, **kwargs):
+        fx.git(chat_root, "add", docs[0])
+        fx.git(chat_root, "commit", "-q", "-m", "docs: committed meanwhile")
+        heads.append(fx.git(chat_root, "rev-parse", "HEAD"))
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(ChatService, "_approve_locked", between)
+    got = _commit_first(server, chat_root, docs, docs)
+    status, body = got["answers"][0]
+    assert (status, body["field"]) == (409, "paths") and f"in excess: {docs[0]}" in body["error"]
+    assert fx.git(chat_root, "rev-parse", "HEAD") == heads[0] and len(heads) == 1
+    assert got["state"] == "pending" and got["decisions"] == got["approvals"] == []
+    assert docs[1] in fx.git(chat_root, "status", "--porcelain", "--untracked-files=all")
+
+
+# --- R16 (FR-09; audit-a4efecdd F-01, O-01): provider status chips and run results ---
+
+@needs_node
+def test_r16_provider_chips(tmp_path):
+    shown = screen(tmp_path, r"""
+await click('tab-providers'); await tick();
+out.chips = all().filter(n => /^chip\b/.test(n.className)).map(n => [n.textContent, n.className, n.dataset.tip]);
+""", CONFIG.replace("providers:\n", f"providers:\n  down: {{kind: openai_compatible, base_url: {LOCAL!r}}}\n", 1))["chips"]
+    shown.sort(key=lambda c: ["ready", "not usable", "not answering"].index(c[0]))
+    assert shown == [["ready", "chip s-done", "provider.state-ready"],
+                     ["not usable", "chip", "provider.state-unusable"],
+                     ["not answering", "chip", "provider.state-silent"]]
+    assert all(screens.title_of(tip) for _, _, tip in shown)
+
+
+@needs_node
+def test_r16_run_results_in_the_work_item_details(tmp_path):
+    results = ["SHIPPED", "BLOCKED", "running", None]
+    activity = {**screens.ACTIVITY, "audits": [], "tests": [],
+                "runs": [{"id": f"r{n}", "date": None, "result": r} for n, r in enumerate(results)]}
+    out = screens.page(tmp_path, "items", {**screens.ITEMS_GETS, "/api/items/activity": activity}, r"""
+await tick();
+out.chips = all().filter(n => /^chip\b/.test(n.className)).map(n => [n.textContent, n.className]);
+""", {"uuid": screens.UUID})
+    shown = [c for c in out["chips"] if c[0] in ("SHIPPED", "BLOCKED", "running", "no result")]
+    assert shown == [["SHIPPED", "chip s-done"], ["BLOCKED", "chip s-blocked"], ["running", "chip s-run"],
+                     ["no result", "chip"]]
