@@ -50,6 +50,7 @@ import os
 import re
 import shutil
 import subprocess
+import unicodedata
 from pathlib import Path
 from typing import Any, Callable
 
@@ -71,13 +72,15 @@ HEADING = re.compile(r"^##\s+(?P<path>.+?)\s+::\s+(?P<name>.+?)(?:\s+\[iteration
 # change-6a18c2a1 (FR-03): with or without the bold markers, in any letter case
 FIELD = re.compile(r"^-\s+(?:\*\*)?(?P<key>Type|Location|Description|Severity|Origin)(?:\s*\*\*)?\s*:"
                    r"\s*(?:\*\*)?\s*(?P<value>.*)$", re.IGNORECASE)
-FINDING_ID = re.compile(r"^[A-Za-z]{1,3}-\d{1,4}$")
+NO_FINDINGS = re.compile(r"^-\s+No findings\.?$", re.IGNORECASE)  # change-a0ffeb1d (FR-06)
+MAX_ID_CHARS = 64  # change-a0ffeb1d (FR-06): of a finding id
 UUID8 = re.compile(r"[0-9a-f]{8}")
 ISSUE_TEXT = "Raise an issue for this audit finding:"
 TASK_TEXT = "Word this audit finding as a task register entry with propose_task_entry, audit_ref {ref}:"
 ASK_TEXT = "Suggest dispositions for these findings with propose_dispositions:"
 UNMARKED = ("The report text holds a dispositions block that was not recorded by the GUI; "
             "it is ignored.")  # change-6a18c2a1 (FR-02)
+NOT_UTF8 = "The report is not valid UTF-8; dispositions cannot be recorded."  # change-a0ffeb1d (FR-06)
 NO_LOCATION = "(no location)"                                            # change-6a18c2a1 (FR-03)
 UNREADABLE = "This report entry has no readable finding; see the report."  # change-6a18c2a1 (FR-03)
 INDEX_TEXT = ("Propose an audit index for {target} with propose_audit_index: one item per significant file, "
@@ -188,10 +191,12 @@ def engine_findings(text: str) -> list[dict]:
     """
     FR-06: the findings of an engine audit report, F-1, F-2 ... in file order.
 
-    change-6a18c2a1 (FR-03): no entry of the report disappears silently. A
-    block is skipped only when it has a '- No findings' line and no field
-    line; a block with neither is listed with severity unknown and the text
-    UNREADABLE. Field lines outside a block (after a heading of another
+    change-6a18c2a1 (FR-03): no entry of the report disappears silently.
+    change-a0ffeb1d (FR-06): a block is skipped only when its one non-empty
+    line is '- No findings', with or without a full stop, in any letter case;
+    another block without a field line is listed with severity unknown and
+    the text UNREADABLE. A field that the finding has already starts the next
+    finding under the same heading. Field lines outside a block (after a heading of another
     format, for example) are a finding with location NO_LOCATION. The block
     the GUI recorded (FR-02) is not part of the report's entries.
     """
@@ -203,7 +208,7 @@ def engine_findings(text: str) -> list[dict]:
         heading = HEADING.match(line)
         if heading:
             current = {"location": f"{heading['path'].strip()} :: {heading['name'].strip()}",
-                       "fields": {}, "none": False}
+                       "fields": {}, "text": []}
             blocks.append(current)
             continue
         if line.startswith("#") or line.strip() == "---":
@@ -212,16 +217,17 @@ def engine_findings(text: str) -> list[dict]:
         stripped = line.strip()
         field = FIELD.match(stripped)
         if field:
-            if current is None:
-                current = {"location": NO_LOCATION, "fields": {}, "none": False}
+            key = field["key"].lower()
+            if current is None or key in current["fields"]:
+                current = {"location": current["location"] if current else NO_LOCATION, "fields": {}, "text": []}
                 blocks.append(current)
-            current["fields"][field["key"].lower()] = field["value"].strip()
-        elif current is not None and stripped.startswith("- No findings"):
-            current["none"] = True
+            current["fields"][key] = field["value"].strip()
+        elif current is not None and stripped:
+            current["text"].append(stripped)
     out = []
     for block in blocks:
         f = block["fields"]
-        if block["none"] and not f:
+        if not f and len(block["text"]) == 1 and NO_FINDINGS.match(block["text"][0]):
             continue
         location = block["location"]
         if f.get("location"):
@@ -282,9 +288,13 @@ def _report(project_root: Path, path: Path, known: set[str] | None) -> dict | No
     rel = path.relative_to(project_root).as_posix()
     engine = ENGINE_REPORT.match(name)
     try:
-        text = _read(path)
-    except (OSError, UnicodeDecodeError):
+        data = path.read_bytes()
+    except OSError:
         return None
+    try:
+        text, warnings = data.decode("utf-8"), []
+    except UnicodeDecodeError:  # change-a0ffeb1d (FR-06): listed, but nothing can be recorded in it
+        text, warnings = data.decode("utf-8", "replace"), [NOT_UTF8]
     if engine:
         findings = engine_findings(text)
         rid = f"audit-{engine['id']}{engine['n'] or ''}"
@@ -314,7 +324,7 @@ def _report(project_root: Path, path: Path, known: set[str] | None) -> dict | No
     view.update({"path": rel, "name": name, "target": _target(name, known),
                  "status": "closed" if closed else "open", "findings": findings, "counts": counts,
                  "open": [f["id"] for f in findings if not f["disposition"]],
-                 "warnings": _warnings(text),  # change-6a18c2a1 (FR-02)
+                 "warnings": warnings + _warnings(text),  # change-6a18c2a1 (FR-02)
                  "index": _index_rel(project_root, path)})
     return view
 
@@ -389,8 +399,20 @@ def report(project_root: str | Path, rel: Any, known: set[str] | None = None,
                 if r["path"] == path.relative_to(Path(project_root).resolve()).as_posix())
 
 
+def check_recordable(view: dict) -> None:
+    """change-a0ffeb1d (FR-06): AuditError 409 for a report that is not valid UTF-8; it is never rewritten."""
+    if NOT_UTF8 in view["warnings"]:
+        raise AuditError(409, f"report {view['path']}: {NOT_UTF8}", "report")
+
+
 def finding_of(view: dict, finding: Any) -> dict:
-    if not isinstance(finding, str) or not FINDING_ID.match(finding):
+    """
+    The finding with this id. change-a0ffeb1d (FR-06): any id the report
+    lists, of 1 to MAX_ID_CHARS characters without whitespace and control
+    characters.
+    """
+    if not isinstance(finding, str) or not 1 <= len(finding) <= MAX_ID_CHARS or any(
+            c.isspace() or unicodedata.category(c) == "Cc" for c in finding):
         raise AuditError(400, "finding: must be a finding id such as F-1", "finding")
     for f in view["findings"]:
         if f["id"] == finding:
@@ -414,6 +436,7 @@ def check_ref(project_root: str | Path, audit_ref: Any) -> tuple[str, str]:
     rel, fid = audit_ref.split()
     path = report_path(project_root, rel)
     view = _report(Path(project_root).resolve(), path, None)
+    check_recordable(view)
     finding_of(view, fid)
     return rel, fid
 
@@ -482,6 +505,7 @@ def dispose_many_locked(project_root: str | Path, rel: str, items: list[tuple[st
     root = Path(project_root).resolve()
     path = report_path(root, rel)
     view = _report(root, path, None)
+    check_recordable(view)
     day = day or datetime.date.today()
     current = {f["id"]: f["disposition"] for f in view["findings"] if f["disposition"]}
     for finding, action, reason, ref in items:
@@ -528,6 +552,10 @@ def check_dispositions(project_root: str | Path, rel: Any, items: Any) -> tuple[
     except AuditError as e:
         return str(rel), [], [e.message]
     view = _report(Path(project_root).resolve(), path, None)
+    try:
+        check_recordable(view)
+    except AuditError as e:
+        return str(rel), [], [e.message]
     out: list[dict] = []
     if not isinstance(items, list) or not items:
         return str(rel), [], ["items: must be a non-empty list"]
@@ -593,13 +621,15 @@ def close(project_root: str | Path, rel: Any) -> dict:
     POST /api/audits/close (FR-06): 409 with the open finding ids unless every
     finding has a disposition; else the report and its index move to closed/
     (git mv when tracked, else a plain move), under writer.LOCK. Returns
-    {path, index}.
+    {path, index}. change-a0ffeb1d (FR-06): when a move fails, what was moved
+    is moved back and AuditError 500 names the failure; the audit stays open.
     """
     from services import writer
     root = Path(project_root).resolve()
     with writer.LOCK:
         path = report_path(root, rel)
         view = _report(root, path, None)
+        check_recordable(view)
         if view["open"]:
             raise AuditError(409, "findings without a disposition: " + ", ".join(view["open"]), "report")
         closed = root / AUDIT_REL / CLOSED
@@ -608,8 +638,20 @@ def close(project_root: str | Path, rel: Any) -> dict:
             if (closed / src.name).exists():
                 raise AuditError(409, f"{AUDIT_REL}/{CLOSED}/{src.name} exists already", "report")
         closed.mkdir(parents=True, exist_ok=True)
-        for src in moves:
-            _move(root, src, closed / src.name)
+        moved: list[Path] = []
+        try:
+            for src in moves:
+                _move(root, src, closed / src.name)
+                moved.append(src)
+        except (AuditError, OSError, subprocess.SubprocessError) as e:
+            text = f"the audit was not closed: {getattr(e, 'message', None) or e}"
+            for src in moved:
+                try:
+                    _move(root, closed / src.name, src)
+                except (AuditError, OSError, subprocess.SubprocessError) as back:
+                    text += (f"; {src.name} stays in {AUDIT_REL}/{CLOSED}/: "
+                             f"{getattr(back, 'message', None) or back}")
+            raise AuditError(500, text, "report") from e
     return {"path": f"{AUDIT_REL}/{CLOSED}/{path.name}",
             "index": f"{AUDIT_REL}/{CLOSED}/{Path(view['index']).name}" if view["index"] else None}
 

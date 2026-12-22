@@ -24,14 +24,18 @@ import engine_control
 import fixture_project as fx
 from chat import proposals, tools
 from manifest import load_manifest, locate_manifest
+from proposal_support import args as proposal_args
 from proposal_support import create
 from services import approvals as approvals_service
 from services import audits as audits_service
 from services import git as git_service
 from services import help as help_service
 from services import logs as logs_service
+from services import tasks as tasks_service
 from services import tests as tests_service
 from services import writer
+from test_webui_audits import ENGINE_REL, INDEX_REL, T08_REL
+from test_webui_audits import root as audit_root  # noqa: F401 - fixture
 from test_webui_commit_first import U, events_of, head, log, make_app, post, wait_idle
 from test_webui_commit_first import root as chat_root  # noqa: F401 - fixture
 from test_webui_c2_remediation import BUSY_JS, DOM_JS
@@ -886,6 +890,308 @@ def test_h17_one_line_number(engine_app, app_and_routes):  # noqa: F811
     tail = engine_control.run_log(root, log.stem, tail=2)
     assert tail == "new last\nend\n"
     assert engine_control.run_log(root, log.stem, tail=len(ODD)).startswith("new bar 1\rbar 2\n")
+
+
+# --- H18 (FR-06): a register row is linked only while it may start ---
+
+def _start_and_create(server, root: Path, sessions_: int, between=lambda: None) -> tuple[list, list]:
+    """Start the row 'Build it' in sessions_ sessions, then accept a new issue in each; (answers, register rows)."""
+    write(root, "ai/task.md", "# Task Register\n\n" + REGISTER_HEAD + "| — | Build it | Planned | |\n")
+    key = tasks_service.read(root).rows[0].key
+    app, svc = make_app(server, root)
+
+    async def go(client):
+        started = []
+        for _ in range(sessions_):
+            status, body = await post(client, "/api/tasks/start", {"row": key})
+            assert status == 200, body
+            started.append(body["session"])
+            await wait_idle(svc)
+        between()
+        out = []
+        for sid in started:
+            proposal, problems = proposals.validate(root, MANIFEST, proposal_args("issue", None))
+            assert problems == []
+            pid = proposals.record(svc.store, sid, proposal)
+            status, body = await post(client, f"/api/proposals/{pid}/accept", {"session": sid})
+            decision = [e for e in events_of(root, sid) if e["type"] == "decision"][-1]
+            out.append((status, body, decision))
+        return out
+
+    answers = with_client(app, go)
+    return answers, [r.cells for r in tasks_service.read(root).rows]
+
+
+REGISTER_HEAD = "| ID | Item | Status | References |\n| --- | --- | --- | --- |\n"
+NOT_LINKED = "The register row was not linked: "
+
+
+def _warned(answer: tuple, part: str) -> None:
+    """The work item was created, and the result and the decision (the card) carry the warning."""
+    status, body, decision = answer
+    assert status == 200 and body["linked"] == body["uuid"], body
+    assert [w for w in body["warnings"] if w.startswith(NOT_LINKED)] and part in body["warnings"][-1]
+    assert decision["state"] == "accepted" and decision["warnings"] == body["warnings"]
+
+
+def test_h18_the_first_of_two_sessions_is_linked(server, chat_root):  # noqa: F811
+    (first, second), rows = _start_and_create(server, chat_root, 2)
+    assert first[0] == 200 and not any(w.startswith(NOT_LINKED) for w in first[1]["warnings"])
+    assert [row[0] for row in rows] == [f"`{first[1]['uuid']}`"]
+    _warned(second, f"the row already has the ID `{first[1]['uuid']}`")
+    assert (chat_root / second[1]["path"]).is_file()
+
+
+@pytest.mark.parametrize("change", ["deferred", "dropped"])
+def test_h18_a_row_that_may_not_start_is_left_alone(server, chat_root, change):  # noqa: F811
+    root = chat_root
+    path = root / "ai" / "task.md"
+
+    def between():
+        if change == "deferred":
+            path.write_text(path.read_text().replace("| Planned |", "| Deferred — waiting |"))
+        else:
+            path.write_text("# Task Register\n\n" + REGISTER_HEAD)
+
+    (answer,), rows = _start_and_create(server, root, 1, between)
+    _warned(answer, "the row's status is 'Deferred — waiting'" if change == "deferred"
+            else "the row is not in the register any more")
+    assert rows == ([["—", "Build it", "Deferred — waiting", ""]] if change == "deferred" else [])
+
+
+# --- H19 (FR-06): dispositions, close and finding ids ---
+
+def _record_dispositions(svc, root: Path, items: list[dict], report: str = ENGINE_REL) -> str:
+    proposal, problems = proposals.validate_dispositions(root, {"report": report, "items": items})
+    assert problems == [], problems
+    svc.store.create("project")
+    return proposals.record(svc.store, "project", proposal)
+
+
+def _new_sessions(svc) -> list[str]:
+    return sorted(e["id"] for e in svc.store.entries() if e["kind"] == "new")
+
+
+TWO_ISSUES = [{"finding": "F-1", "action": "issue"}, {"finding": "F-2", "action": "issue"}]
+
+
+@pytest.mark.parametrize("deleted", [False, True], ids=["reused", "deleted meanwhile"])
+def test_h19_a_second_accept_reuses_the_opened_sessions(server, audit_root, monkeypatch, deleted):  # noqa: F811
+    root = audit_root
+    app, svc = make_app(server, root)
+    real, calls = audits_service.dispose_many_locked, []
+
+    def refuse_once(*a, **k):
+        calls.append(a)
+        if len(calls) == 1:
+            raise audits_service.AuditError(409, "the report changed", "report")
+        return real(*a, **k)
+
+    monkeypatch.setattr(audits_service, "dispose_many_locked", refuse_once)
+
+    async def go(client):
+        pid = _record_dispositions(svc, root, TWO_ISSUES)
+        first = await post(client, f"/api/proposals/{pid}/accept", {"session": "project"})
+        await wait_idle(svc)
+        opened = _new_sessions(svc)
+        found = proposals.opened(events_of(root, "project"), pid)
+        if deleted:
+            real_get = svc.store.get
+            monkeypatch.setattr(svc.store, "get", lambda s: None if s == found["F-1"] else real_get(s))
+        second = await post(client, f"/api/proposals/{pid}/accept", {"session": "project"})
+        await wait_idle(svc)
+        return first, opened, found, second
+
+    first, opened, found, second = with_client(app, go)
+    assert first[0] == 409 and "the report changed" in first[1]["error"]
+    assert len(opened) == 2 and sorted(found.values()) == opened
+    assert second[0] == 200, second
+    used = second[1]["result"]["opened"]
+    assert (used == found) != deleted and used["F-2"] == found["F-2"]
+    assert len(_new_sessions(svc)) == (3 if deleted else 2)
+    view = audits_service.report(root, ENGINE_REL)
+    assert {f["id"]: f["disposition"]["ref"] for f in view["findings"]} == {
+        f: f"session:{sid}" for f, sid in used.items()}
+
+
+def test_h19_two_accepts_at_once_open_one_session_per_finding(server, audit_root):  # noqa: F811
+    app, svc = make_app(server, audit_root)
+
+    async def go(client):
+        pid = _record_dispositions(svc, audit_root, TWO_ISSUES)
+        path, body = f"/api/proposals/{pid}/accept", {"session": "project"}
+        out = await asyncio.gather(post(client, path, body), post(client, path, body))
+        await wait_idle(svc)
+        return out
+
+    assert sorted(status for status, _ in with_client(app, go)) == [200, 409]
+    assert len(_new_sessions(svc)) == 2
+
+
+@pytest.mark.parametrize("cause", ["closed", "register", "not utf-8"])
+def test_h19_nothing_is_opened_when_the_write_would_be_refused(server, audit_root, cause):  # noqa: F811
+    root = audit_root
+    app, svc = make_app(server, root)
+    report = root / ENGINE_REL
+
+    async def go(client):
+        pid = _record_dispositions(svc, root, [TWO_ISSUES[0], {"finding": "F-2", "action": "task", "item": "Do it"}])
+        if cause == "closed":
+            (report.parent / "closed").mkdir()
+            report.rename(report.parent / "closed" / report.name)
+        elif cause == "register":
+            (root / "ai" / "task.md").write_bytes(b"\xff\xfe")
+        else:
+            report.write_bytes(report.read_bytes() + b"\xff\n")
+        return await post(client, f"/api/proposals/{pid}/accept", {"session": "project"})
+
+    status, _ = with_client(app, go)
+    assert status >= 400 and _new_sessions(svc) == []
+    assert proposals.opened(events_of(root, "project"), "p-1") == {}
+
+
+def _disposed(root: Path) -> None:
+    for finding in ("F-1", "F-2"):
+        audits_service.dispose(root, ENGINE_REL, finding, "none", "x")
+
+
+def test_h19_close_moves_the_report_back(audit_root):  # noqa: F811
+    """The index is tracked and git's index is locked, so 'git mv' fails after the report was moved."""
+    root = audit_root
+    _disposed(root)
+    fx.git(root, "add", INDEX_REL)
+    lock = root / ".git" / "index.lock"
+    lock.write_text("")
+    before = (root / ENGINE_REL).read_bytes()
+    with pytest.raises(audits_service.AuditError) as e:
+        audits_service.close(root, ENGINE_REL)
+    assert e.value.status == 500 and e.value.message.startswith("the audit was not closed: git mv")
+    assert "index.lock" in e.value.message and "stays in" not in e.value.message
+    assert (root / ENGINE_REL).read_bytes() == before and (root / INDEX_REL).is_file()
+    assert not list((root / ENGINE_REL).parent.glob("closed/audit-1a2b3c4d*"))
+    lock.unlink()
+    assert audits_service.close(root, ENGINE_REL)["index"].endswith("closed/audit-1a2b3c4d-index.md")
+
+
+def test_h19_close_names_what_could_not_be_moved_back(audit_root, monkeypatch):  # noqa: F811
+    root = audit_root
+    _disposed(root)
+    real = audits_service._move
+
+    def move(project_root, src, dst):
+        if "closed" in str(src.parent) or src.name.endswith("index.md"):
+            raise OSError(5, "Input/output error")
+        return real(project_root, src, dst)
+
+    monkeypatch.setattr(audits_service, "_move", move)
+    with pytest.raises(audits_service.AuditError, match=r"audit-1a2b3c4d-report.md stays in .*closed/"):
+        audits_service.close(root, ENGINE_REL)
+
+
+IDS = {"F4-01": True, "SEC-001-a": True, "x" * 64: True, "1.0": True, "yes": True, "`#{}:&é'\"": True,
+       "x" * 65: False, "SEC 1": False}
+
+
+@pytest.mark.parametrize("fid", list(IDS))
+def test_h19_finding_ids(audit_root, fid):  # noqa: F811
+    root = audit_root
+    text = (root / T08_REL).read_text().replace('id: "H-01"', "id: " + json.dumps(fid))
+    write(root, T08_REL, text)
+    listed = audits_service.report(root, T08_REL)["findings"]
+    assert listed[0]["id"] == fid
+    if not IDS[fid]:
+        with pytest.raises(audits_service.AuditError) as e:
+            audits_service.dispose(root, T08_REL, fid, "none", "x")
+        assert e.value.status == 400
+        return
+    _, problems = proposals.validate_dispositions(root, {"report": T08_REL, "items": [
+        {"finding": fid, "action": "none", "reason": "x"}]})
+    assert problems == []
+    assert audits_service.check_ref(root, f"{T08_REL} {fid}") == (T08_REL, fid)
+    audits_service.dispose(root, T08_REL, fid, "none", "A reason.")
+    view = audits_service.dispose(root, T08_REL, "F-2", "none", "Another.")
+    assert [f["disposition"]["id"] for f in view["findings"]] == [fid, "F-2"] and view["open"] == []
+    with pytest.raises(audits_service.AuditError) as e:
+        audits_service.dispose(root, T08_REL, fid + "x" if len(fid) < 64 else "y", "none", "x")
+    assert e.value.status == 404
+
+
+# --- H21 (FR-06): hidden findings of an engine report ---
+
+def _finding(severity: str | None, text: str) -> str:
+    lines = ["- **Type:** security", f"- **Location:** line {len(text)}", f"- **Description:** {text}"]
+    return "\n".join(lines + ([f"- **Severity:** {severity}"] if severity else [])) + "\n"
+
+
+def _listed(body: str) -> list[tuple[str, str, str]]:
+    return [(f["id"], f["severity"], f["text"])
+            for f in audits_service.engine_findings(f"## src/a.py :: load  [iteration 1]\n{body}")]
+
+
+def test_h21_every_finding_below_one_heading_is_listed():
+    text = "## src/a.py :: load  [iteration 1]\n" + _finding("high", "A key.") + _finding("low", "Long.")
+    got = audits_service.engine_findings(text)
+    assert [(f["id"], f["severity"], f["location"], f["text"]) for f in got] == [
+        ("F-1", "high", "src/a.py :: load, line 6", "A key."), ("F-2", "low", "src/a.py :: load, line 5", "Long.")]
+    three = _finding("high", "One.") + "\n" + _finding(None, "Two.") + _finding("low", "Three.")
+    assert _listed(three) == [("F-1", "high", "One."), ("F-2", "unknown", "Two."), ("F-3", "low", "Three.")]
+
+
+@pytest.mark.parametrize("body", ["- No findings.\n* Severity: high\n* Description: A key.\n",
+                                  "The key is in the source.\n\n- No findings.\n",
+                                  "- No findings except the key in line 3.\n", "- No findings.\n- No findings.\n"])
+def test_h21_a_no_findings_line_hides_nothing(body):
+    assert _listed(body) == [("F-1", "unknown", audits_service.UNREADABLE)]
+
+
+@pytest.mark.parametrize("body", ["- No findings.\n", "\n- No findings\n\n", "- NO FINDINGS.\n", "-  no findings\n"])
+def test_h21_plain_no_findings_is_skipped(body):
+    assert _listed(body) == []
+
+
+@needs_node
+def test_h21_unknown_severities_are_counted_and_shown(audit_root, tmp_path):  # noqa: F811
+    root = audit_root
+    write(root, ENGINE_REL, "## src/a.py :: load\n" + _finding("blocker", "One.") + _finding(None, "Two."))
+    report = audits_service.report(root, ENGINE_REL)
+    assert [f["severity"] for f in report["findings"]] == ["blocker", "unknown"]
+    got = page(tmp_path, "audits", {"/api/audits/": {"reports": [report], "targets": [], "start_refusal": None},
+                                    "/api/chat/models": {"providers": []}}, r"""
+const m = await import('./screen.mjs');
+out.counts = [JSON.parse(process.argv[2])['/api/audits/'].reports[0], { counts: { high: 1, unknown: 1 } },
+              { counts: { high: 0 } }, {}].map(m.counts);
+out.text = text();
+""")
+    assert got["counts"] == ["2 unknown", "H 1 · 1 unknown", "none", "none"]
+    assert "2 unknown" in got["text"]
+
+
+@pytest.mark.parametrize("rel", [ENGINE_REL, T08_REL], ids=["engine", "t08"])
+def test_h21_a_report_that_is_not_utf8(server, audit_root, rel):  # noqa: F811
+    root = audit_root
+    first = "F-1" if rel == ENGINE_REL else "H-01"
+    audits_service.dispose(root, rel, first, "none", "x")
+    audits_service.dispose(root, rel, "F-2", "none", "x")
+    path = root / rel
+    word = b"read error" if rel == ENGINE_REL else b"final failure"
+    path.write_bytes(path.read_bytes().replace(word, b"\xff" + word, 1))
+    before = path.read_bytes()
+    (view,) = [r for r in audits_service.reports(root) if r["path"] == rel]
+    assert view["warnings"] == ["The report is not valid UTF-8; dispositions cannot be recorded."]
+    assert "\ufffd" in view["findings"][0]["text"] and view["open"] == []
+    app, svc = make_app(server, root)
+
+    async def go(client):
+        body = {"report": rel, "finding": first}
+        return [await post(client, "/api/audits/dispose", {**body, "action": "none", "reason": "y"}),
+                await post(client, "/api/audits/close", {"report": rel}),
+                await post(client, "/api/audits/issue", body)]
+
+    for status, body in with_client(app, go):
+        assert status == 409 and "not valid UTF-8" in body["error"], body
+    assert path.read_bytes() == before and _new_sessions(svc) == []
+    _, problems = proposals.validate_task(root, MANIFEST, {"item": "x", "audit_ref": f"{rel} {first}"})
+    assert any("not valid UTF-8" in p for p in problems)
 
 
 # --- H20 (FR-07): the engine logger between tests ---

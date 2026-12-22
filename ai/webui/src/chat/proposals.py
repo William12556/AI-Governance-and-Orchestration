@@ -469,6 +469,22 @@ def decide(store: Any, session_id: str, proposal_id: str, state_: str, *, reason
     return store.append(session_id, event)
 
 
+def record_opened(store: Any, session_id: str, proposal_id: str, finding: str, opened: str) -> None:
+    """
+    change-a0ffeb1d (FR-06): record with a dispositions proposal the session
+    opened for one of its findings, so that a second Accept reuses it.
+    """
+    store.append(session_id, {"type": "opened", "id": _event_id(), "proposal": proposal_id,
+                              "finding": finding, "session": opened})
+
+
+def opened(events: list[dict], proposal_id: str) -> dict[str, str]:
+    """{finding: session id} of the opened events of a proposal, the latest of a finding (change-a0ffeb1d, FR-06)."""
+    return {e["finding"]: e["session"] for e in events if e.get("type") == "opened"
+            and e.get("proposal") == proposal_id and isinstance(e.get("finding"), str)
+            and isinstance(e.get("session"), str)}
+
+
 def _event_id() -> str:
     return sessions.new_event_id()
 

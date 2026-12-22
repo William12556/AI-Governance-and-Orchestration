@@ -1439,17 +1439,22 @@ class ChatService:
         """
         FR-04: writer.apply's steps under one hold of writer.LOCK, and, when
         the proposal creates a new work item, the new UUID written into the
-        task register row of row_key with the linked status. Blocking.
+        task register row of row_key with the linked status. A row that is
+        not linked is reported in the result's warnings (change-a0ffeb1d,
+        FR-06); the document stays written. Blocking.
         """
         with writer.LOCK:
             proposal = validate()
-            result = writer._apply_locked(self.project_root, manifest, proposal, proposal_id,
-                                          datetime.date.today(), None, writer.LINTER_TIMEOUT, None)
+            result = writer.apply_locked(self.project_root, manifest, proposal, proposal_id,
+                                         datetime.date.today(), None, writer.LINTER_TIMEOUT, None)
             if proposal.get("uuid") is None:
                 try:
-                    tasks_service.link_locked(self.project_root, manifest, row_key, result["uuid"])
+                    reason = tasks_service.link_locked(self.project_root, manifest, row_key, result["uuid"])
                 except Exception as e:  # noqa: BLE001 - the document stays written; the row is reported
-                    log.warning("task register row %s not linked to %s: %s", row_key, result["uuid"], e)
+                    reason = f"{type(e).__name__}: {e}"
+                if reason:
+                    log.warning("task register row %s not linked to %s: %s", row_key, result["uuid"], reason)
+                    result["warnings"] = [*result["warnings"], f"The register row was not linked: {reason}"]
         self.publish("state", {"areas": ["tasks"]})
         return result
 
@@ -1519,20 +1524,48 @@ class ChatService:
         rows are appended and every disposition is recorded in one write of
         the report, in the proposal's order. 422 when the proposal is no
         longer valid (nothing recorded). Returns {path, kind, result, view}.
+
+        change-a0ffeb1d (FR-06): the checks of the write run once under
+        writer.LOCK before any session is opened. Each opened session is
+        recorded with the proposal at once, and a second Accept after a
+        refused write reuses it while it exists. The session is busy for the
+        whole accept, so two Accepts at once open nothing twice.
         """
-        from services import audits as audits_service
+        entry = await asyncio.to_thread(self.entry, session_id)
+        if entry is None or entry.get("created") is None:
+            raise RequestError(404, f"session {session_id}: not found")
         self._check_idle(session_id)
-        raw = await asyncio.to_thread(lambda: dict(self._pending(session_id, proposal_id)["proposal"]))
+        self._check_writable(entry)
+        self._acting.add(session_id)
+        try:
+            return await self._dispositions(session_id, proposal_id)
+        finally:
+            self._acting.discard(session_id)
+
+    async def _dispositions(self, session_id: str, proposal_id: str) -> dict:
+        """The steps of _accept_dispositions."""
+        from services import audits as audits_service
         manifest = await asyncio.to_thread(self.manifest)
-        proposal = await asyncio.to_thread(self._check_dispositions, raw, manifest)
-        view = await asyncio.to_thread(audits_service.report, self.project_root, proposal["report"])
-        opened: dict[str, str] = {}
+
+        def check() -> tuple[dict, dict, dict, dict[str, str]]:
+            raw = dict(self._pending(session_id, proposal_id)["proposal"])
+            with writer.LOCK:
+                proposal = self._check_dispositions(raw, manifest)
+                if any(i["action"] == "task" for i in proposal["items"]):
+                    tasks_service.read(self.project_root)  # an unreadable register refuses the write too
+                view = audits_service.report(self.project_root, proposal["report"])
+            earlier = proposals.opened(self.store.visible(session_id)[0], proposal_id)
+            return raw, proposal, view, {f: s for f, s in earlier.items() if self.store.get(s) is not None}
+
+        raw, proposal, view, opened = await asyncio.to_thread(check)
         for item in proposal["items"]:
-            if item["action"] == "issue":
+            if item["action"] == "issue" and item["finding"] not in opened:
                 finding = audits_service.finding_of(view, item["finding"])
                 out = await self.send("new", f"{audits_service.ISSUE_TEXT}\n\n"
                                       f"{audits_service.finding_text(view, finding)}")
                 opened[item["finding"]] = out["session"]
+                await asyncio.to_thread(proposals.record_opened, self.store, session_id, proposal_id,
+                                        item["finding"], out["session"])
 
         def work() -> dict:
             work_items = items_service.items(self.project_root, manifest)
@@ -1556,7 +1589,7 @@ class ChatService:
             return {"path": current["report"], "kind": proposals.DISPOSITIONS_KIND,
                     "result": {"opened": opened}, "view": self.view(session_id, fresh=True)}
 
-        return await self._act(session_id, work)
+        return await asyncio.to_thread(work)
 
     async def audit_issue(self, report: Any, finding: Any) -> dict:
         """
@@ -1568,6 +1601,7 @@ class ChatService:
         view = await asyncio.to_thread(audits_service.report, self.project_root, report)
         if view["status"] != "open":
             raise audits_service.AuditError(409, f"report {report}: the audit is closed", "report")
+        audits_service.check_recordable(view)  # change-a0ffeb1d (FR-06): before a session is opened
         f = audits_service.finding_of(view, finding)
         out = await self.send("new", f"{audits_service.ISSUE_TEXT}\n\n{audits_service.finding_text(view, f)}")
         out["report"] = await asyncio.to_thread(audits_service.dispose, self.project_root, view["path"], f["id"],

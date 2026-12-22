@@ -53,8 +53,11 @@ export async function showSession(api, out) {
 
 export function counts(report) {
   const c = report.counts || {};
-  const shown = SEVERITY_ORDER.filter(s => c[s]);
-  return shown.length ? shown.map(s => `${s[0].toUpperCase()} ${c[s]}`).join(' · ') : 'none';
+  const shown = SEVERITY_ORDER.filter(s => c[s]).map(s => `${s[0].toUpperCase()} ${c[s]}`);
+  // change-a0ffeb1d (FR-06): every other severity counts as unknown, so a report with findings never shows 'none'
+  const unknown = Object.keys(c).filter(s => !SEVERITY_ORDER.includes(s)).reduce((n, s) => n + c[s], 0);
+  if (unknown) shown.push(`${unknown} unknown`);
+  return shown.length ? shown.join(' · ') : 'none';
 }
 
 export async function render(api) {

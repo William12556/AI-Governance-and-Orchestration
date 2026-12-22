@@ -72,6 +72,7 @@ MAX_REASON_CHARS = 500
 _UUID_CELL = re.compile(r"^`?([0-9a-f]{8})`?$")
 _PREV = re.compile(r"\s*<!--\s*prev:\s*(.*?)\s*-->\s*$")
 _SEPARATOR = re.compile(r"^:?-{1,}:?$")
+EMPTY_ID = ("", "—", "–", "-")  # change-a0ffeb1d (FR-06): the ID cell of a row without a work item
 _CELL_SPLIT = re.compile(r"(?<!\\)\|")
 _KEY = re.compile(r"^[0-9a-f]{12}-\d{1,6}$")
 
@@ -531,27 +532,30 @@ def start_row(project_root: str | Path, manifest: Any, key: Any, work: dict | No
         return _row_view(rules, row, by_uuid)
 
 
-def link_locked(project_root: str | Path, manifest: Any, key: str, uuid: str) -> bool:
+def link_locked(project_root: str | Path, manifest: Any, key: str, uuid: str) -> str | None:
     """
     FR-04: write uuid into the ID cell of the row with this key and set the
     linked status. Called with writer.LOCK held (the accept that created the
-    work item). False when there are no rules or the row is gone; no second
-    row is ever created.
+    work item). No second row is ever created. change-a0ffeb1d (FR-06): only
+    a row whose ID cell is empty and whose status allows start is linked;
+    returns None when linked, else the reason it was not.
     """
     rules = rules_of(manifest)
-    if rules is None or not isinstance(key, str) or not _KEY.match(key):
-        return False
+    if rules is None:
+        return "the governance model defines no task register"
     before = read_text(project_root)
-    if before is None:
-        return False
-    reg = parse(before)
+    reg = parse(before or "")
     row = next((r for r in reg.rows if r.key == key), None)
     if row is None:
-        return False
+        return "the row is not in the register any more"
+    if row.cells[0] not in EMPTY_ID:
+        return f"the row already has the ID {row.cells[0]}"
+    if "start" not in allowed_actions(rules, row, False):
+        return f"the row's status is '{status_text(row.cells[2])}'"
     row.cells[0] = f"`{uuid}`"
     row.cells[2] = rules.linked
-    _write(project_root, reg, before)
-    return True
+    _write(project_root, reg, before or "")
+    return None
 
 
 # --- paused work items (FR-03) ---

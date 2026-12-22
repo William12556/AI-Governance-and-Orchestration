@@ -449,14 +449,19 @@ def apply(project_root: str | Path, manifest: Any, proposal: dict | None, pid: s
         if validate is not None:
             proposal = validate()
         assert proposal is not None
+        # the former name: a test wraps it to see every write
         return _apply_locked(Path(project_root), manifest, proposal, pid, today or datetime.date.today(),
                              python, timeout, note, replace)
 
 
-def _apply_locked(root: Path, manifest: Any, proposal: dict, pid: str, today: datetime.date,
-                  python: str | None, timeout: float, note: str | None,
-                  replace: bool = False) -> dict[str, Any]:
-    """apply() inside LOCK: plan, write, lint, undo on an ERROR or any failure."""
+def apply_locked(root: Path, manifest: Any, proposal: dict, pid: str, today: datetime.date,
+                 python: str | None, timeout: float, note: str | None,
+                 replace: bool = False) -> dict[str, Any]:
+    """
+    apply() inside LOCK, which the caller holds: plan, write, lint, undo on an
+    ERROR or any failure. Public since change-a0ffeb1d (FR-06): the runner
+    links a register row in the same hold.
+    """
     reset = None
     planned: list[tuple[str, str]] = []
     if proposal["op"] == "create":
@@ -491,6 +496,9 @@ def _apply_locked(root: Path, manifest: Any, proposal: dict, pid: str, today: da
         raise
     return {"path": rel, "uuid": uuid, "written": written,
             "warnings": [ln for ln in mine if ln.startswith("WARN")], "status_reset": reset}
+
+
+_apply_locked = apply_locked  # change-a0ffeb1d (FR-06): the former name, used by a test
 
 
 # --- status completion of an approval (change-6e97d1c0, FR-04) ---
