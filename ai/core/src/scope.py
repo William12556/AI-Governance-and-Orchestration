@@ -62,6 +62,12 @@ MOVE_TOOLS = ("move", "rename", "move_file", "rename_file")
 DELETE_TOOLS = ("delete", "remove", "delete_file", "remove_file")
 DIRECTORY_TOOLS = ("mkdir", "create_directory", "makedirs")
 
+# change-6a18c2a1 (FR-02): the line the web GUI writes directly before its
+# dispositions block in an audit report. The engine removes it from
+# model-written text when it archives a report, so a report that holds it
+# got it after the run.
+DISPOSITIONS_MARKER = "<!-- aigo-gui: recorded dispositions -->"
+
 
 def is_write_tool(name: str) -> bool:
     """

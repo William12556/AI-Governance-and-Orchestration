@@ -168,3 +168,41 @@ def test_a3_inline_task_text_with_the_audit_index(project, run):
     assert refused == list(TARGETS[:3])
     assert _contents(project) == [OLD] * 3 + [NEW]
     assert scope.describe() == "ai/state/" and "write scope: ai/state/" in log
+
+
+# --- A5 (FR-02): the archive removes the GUI's marker from model text ---
+
+def _archive(orch, project, data):
+    """(archived report, warnings) of _archive_audit_artifacts for a report of these bytes."""
+    state = project / "ai" / "state"
+    (state / "audit-report.md").write_bytes(data)
+    (state / "audit-index.md").write_text("- [x] src/a.py\n")
+    records = []
+    log = logging.getLogger("engine-test-archive-marker")
+    log.propagate = False
+    log.handlers = [logging.Handler()]
+    log.handlers[0].emit = records.append
+    orch._archive_audit_artifacts(str(state), "audit-1a2b3c4d-task.md", log, project_root=str(project))
+    assert (state / "audit-report.md").read_bytes() == data  # the state file is not changed
+    archived = project / "ai" / "workspace" / "audit" / "audit-1a2b3c4d-report.md"
+    return archived.read_bytes(), [r.getMessage() for r in records if r.levelno == logging.WARNING]
+
+
+@pytest.mark.parametrize("prefix", ["aigo-gui:", "AIGO-GUI:", "Aigo-Gui:"])
+def test_a5_marker_removed_from_the_archive(orch, project, prefix):
+    marker = orch.S.DISPOSITIONS_MARKER.replace("aigo-gui:", prefix)
+    text = f"# Report\r\n{marker}\n```yaml\ndispositions:\n- id: F-1\n```\nsee {prefix}x\n"
+    archived, warnings = _archive(orch, project, text.encode())
+    assert archived == text.replace(prefix, "removed-marker:").encode()
+    assert b"aigo-gui:" not in archived.lower()
+    assert len(warnings) == 1 and "audit-1a2b3c4d-report.md" in warnings[0]
+
+
+@pytest.mark.parametrize("data", [b"# Report\r\naigo-gui without the colon\n", b"\xff\xfe not UTF-8\n"])
+def test_a5_other_report_is_byte_identical(orch, project, data):
+    assert _archive(orch, project, data) == (data, [])
+
+
+def test_a5_invalid_utf8_with_the_marker(orch, project):
+    archived, warnings = _archive(orch, project, b"\xff\xfe " + orch.S.DISPOSITIONS_MARKER.encode() + b"\n")
+    assert archived == b"\xff\xfe <!-- removed-marker: recorded dispositions -->\n" and len(warnings) == 1

@@ -19,7 +19,16 @@ recommendation (read-only; the GUI does not act on it, FR-11-07).
 Dispositions are one fenced YAML block headed 'dispositions:' (entries id,
 action, reason, ref, date), the last element of an engine report and right
 after the YAML record of a T08 document; it is rewritten as a whole on each
-write, under writer.LOCK, atomically. close() moves the report and its index
+write, under writer.LOCK, atomically.
+
+change-6a18c2a1 (FR-02): the line scope.DISPOSITIONS_MARKER stands directly
+before the block. A dispositions block counts only with that marker (and, in
+an engine report, only as the last element); the engine removes the marker
+from model-written text when it archives a report, so no model text can record
+a disposition. A block without the marker is never read, replaced or removed;
+the report view then has the text UNMARKED in warnings.
+
+close() moves the report and its index
 to closed/ (git mv when tracked) once every finding has a disposition.
 
 FR-07: check_index() validates a proposed audit index; write_start_files()
@@ -47,6 +56,7 @@ import yaml
 
 import docs
 from atomic import write_atomic
+from scope import DISPOSITIONS_MARKER  # change-6a18c2a1 (FR-02)
 
 AUDIT_REL = "ai/workspace/audit"
 CLOSED = "closed"
@@ -63,6 +73,8 @@ UUID8 = re.compile(r"[0-9a-f]{8}")
 ISSUE_TEXT = "Raise an issue for this audit finding:"
 TASK_TEXT = "Word this audit finding as a task register entry with propose_task_entry, audit_ref {ref}:"
 ASK_TEXT = "Suggest dispositions for these findings with propose_dispositions:"
+UNMARKED = ("The report text holds a dispositions block that was not recorded by the GUI; "
+            "it is ignored.")  # change-6a18c2a1 (FR-02)
 INDEX_TEXT = ("Propose an audit index for {target} with propose_audit_index: one item per significant file, "
               "class or function, in audit order.")
 
@@ -101,26 +113,60 @@ def _fences(lines: list[str]) -> list[tuple[int, int, str]]:
     return out
 
 
-def _dispositions_span(lines: list[str]) -> tuple[int, int] | None:
-    """The fenced yaml block whose first non-empty line starts 'dispositions:' (the last such block)."""
-    found = None
-    for start, end, info in _fences(lines):
-        if info != "yaml":
+def _disposition_blocks(lines: list[str]) -> list[tuple[int, int, int | None]]:
+    """
+    change-6a18c2a1 (FR-02): (opening fence, closing fence, marker line or
+    None) of each fenced yaml block whose first non-empty line starts
+    'dispositions:'. The marker counts when the last non-empty line before
+    the opening fence is exactly DISPOSITIONS_MARKER. Every yaml fence is
+    tried, so an unclosed fence earlier in the text hides no block.
+    """
+    out = []
+    for start, line in enumerate(lines):
+        stripped = line.strip()
+        if not stripped.startswith("```") or stripped[3:].strip() != "yaml":
             continue
-        body = [line for line in lines[start + 1:end] if line.strip()]
-        if body and body[0].startswith("dispositions:"):
-            found = (start, end)
-    return found
+        end = next((j for j in range(start + 1, len(lines)) if lines[j].strip() == "```"), None)
+        if end is None:
+            break
+        body = next((ln for ln in lines[start + 1:end] if ln.strip()), "")
+        if not body.startswith("dispositions:"):
+            continue
+        before = next((j for j in range(start - 1, -1, -1) if lines[j].strip()), None)
+        marked = before is not None and lines[before].rstrip("\r\n") == DISPOSITIONS_MARKER
+        out.append((start, end, before if marked else None))
+    return out
 
 
-def read_dispositions(text: str) -> dict[str, dict]:
-    """{finding id: entry} of the dispositions block; {} without one or when it does not parse."""
+def _dispositions_span(lines: list[str], t08: bool) -> tuple[int, int, int] | None:
+    """
+    change-6a18c2a1 (FR-02): (marker line, opening fence, closing fence) of
+    the block the GUI recorded, the last marked one; in an engine report it
+    must also be the last element of the file. None without one.
+    """
+    marked = [b for b in _disposition_blocks(lines) if b[2] is not None]
+    if not marked:
+        return None
+    start, end, marker = marked[-1]
+    if not t08 and any(line.strip() for line in lines[end + 1:]):
+        return None
+    return marker, start, end
+
+
+def _warnings(text: str) -> list[str]:
+    """change-6a18c2a1 (FR-02): [UNMARKED] when text holds a dispositions block without the marker, else []."""
+    blocks = _disposition_blocks(text.splitlines(keepends=True))
+    return [UNMARKED] if any(marker is None for _, _, marker in blocks) else []
+
+
+def read_dispositions(text: str, t08: bool) -> dict[str, dict]:
+    """{finding id: entry} of the block the GUI recorded; {} without one or when it does not parse."""
     lines = text.splitlines(keepends=True)
-    span = _dispositions_span(lines)
+    span = _dispositions_span(lines, t08)
     if span is None:
         return {}
     try:
-        data = yaml.safe_load("".join(lines[span[0] + 1:span[1]]))
+        data = yaml.safe_load("".join(lines[span[1] + 1:span[2]]))
     except yaml.YAMLError:
         return {}
     entries = data.get("dispositions") if isinstance(data, dict) else None
@@ -242,7 +288,7 @@ def _report(project_root: Path, path: Path, known: set[str] | None) -> dict | No
         view = {"id": str(info.get("id") or path.stem), "format": "t08", "class": cls,
                 "auditor": str(info.get("auditor") or "") or None, "autonomy": _autonomy(record),
                 "title": str(info.get("title") or "") or None}
-    dispositions = read_dispositions(text)
+    dispositions = read_dispositions(text, view["format"] == "t08")
     for finding in findings:
         finding["disposition"] = dispositions.get(finding["id"])
     counts = {s: 0 for s in SEVERITIES}
@@ -251,6 +297,7 @@ def _report(project_root: Path, path: Path, known: set[str] | None) -> dict | No
     view.update({"path": rel, "name": name, "target": _target(name, known),
                  "status": "closed" if closed else "open", "findings": findings, "counts": counts,
                  "open": [f["id"] for f in findings if not f["disposition"]],
+                 "warnings": _warnings(text),  # change-6a18c2a1 (FR-02)
                  "index": _index_rel(project_root, path)})
     return view
 
@@ -368,24 +415,27 @@ def _reason(reason: Any, required: bool) -> str | None:
 # --- dispositions ---
 
 def _render_block(entries: list[dict], ending: str) -> str:
+    """The marker line and the fenced block directly after it (change-6a18c2a1 FR-02)."""
     body = yaml.safe_dump({"dispositions": entries}, sort_keys=False, allow_unicode=True,
                           default_flow_style=False, width=1000)
-    lines = ["```yaml"] + body.rstrip("\n").split("\n") + ["```"]
+    lines = [DISPOSITIONS_MARKER, "```yaml"] + body.rstrip("\n").split("\n") + ["```"]
     return ending.join(lines) + ending
 
 
 def _with_block(text: str, entries: list[dict], t08: bool) -> str:
-    """text with the dispositions block replaced (T08: in place, else after the record; engine: last)."""
+    """
+    text with the GUI's marker and dispositions block replaced (T08: in place,
+    else after the record; engine: last). Other text, a block without the
+    marker included, stays as it is (change-6a18c2a1 FR-02).
+    """
     ending = "\r\n" if "\r\n" in text else "\n"
     lines = text.splitlines(keepends=True)
     block = _render_block(entries, ending)
-    span = _dispositions_span(lines)
+    span = _dispositions_span(lines, t08)
     if span is not None and t08:
-        return "".join(lines[:span[0]]) + block + "".join(lines[span[1] + 1:])
+        return "".join(lines[:span[0]]) + block + "".join(lines[span[2] + 1:])
     if span is not None:
-        before = "".join(lines[:span[0]]).rstrip("\r\n")
-        after = "".join(lines[span[1] + 1:]).strip("\r\n")
-        lines = (before + ending + (ending + after + ending if after else "")).splitlines(keepends=True)
+        lines = lines[:span[0]]
     if t08:
         fences = [f for f in _fences(lines) if f[2] == "yaml"]
         if fences:

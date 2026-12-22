@@ -13,7 +13,9 @@
   task register, No action with a reason). 'Ask planner about this audit'
   and 'Close audit' (enabled only when every finding has a disposition;
   window.confirm). Sessions opened by the routes are shown as the Task
-  register screen does (showSession). Text is set with textContent only;
+  register screen does (showSession).
+  change-6a18c2a1 (FR-02): the report's warnings, such as a dispositions
+  block the GUI did not record, are shown above its findings. Text is set with textContent only;
   no inline script or style (CSP).
   Copyright (c) 2026 William Watson. MIT License.
 */
@@ -275,6 +277,9 @@ export async function render(api) {
     }
     info.append(kv);
 
+    // change-6a18c2a1 (FR-02): above the findings
+    const warnings = (r.warnings || []).map(text => el('div', 'alert notice small', text));
+
     const findings = el('div', 'card audits-findings');
     const table = el('table');
     const thead = el('thead');
@@ -303,7 +308,7 @@ export async function render(api) {
     findings.append(table, el('div', 'note', 'Every finding needs a disposition before the audit can be closed. '
       + 'Dispositions are recorded in the audit report. Low findings that are not security-relevant normally go to '
       + 'the task register (governance P02.11).'));
-    detail.replaceChildren(head, info, findings);
+    detail.replaceChildren(head, info, ...warnings, findings);
   }
 
   function draw() {

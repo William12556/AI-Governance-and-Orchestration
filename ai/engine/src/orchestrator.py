@@ -666,6 +666,32 @@ async def _completion_with_retry(
     raise RuntimeError("Unexpected: completion retry loop exited without return or raise")
 
 
+# change-6a18c2a1 (FR-02): 'aigo-gui:', the part of scope.DISPOSITIONS_MARKER
+# that no model-written text keeps in an archived report
+_MARKER_PREFIX = re.compile(re.escape(S.DISPOSITIONS_MARKER.split()[1].encode("ascii")), re.IGNORECASE)
+
+
+def _archive_report(src: str, dst: str, log: logging.Logger) -> None:
+    """
+    change-6a18c2a1 (FR-02): copy an audit report to the archive. When its
+    bytes hold 'aigo-gui:' (any letter case), each occurrence is written as
+    'removed-marker:' and a warning names the archived file, so the GUI never
+    reads model-written text as recorded dispositions; otherwise the copy is
+    byte-identical. The state file is not changed.
+    """
+    with open(src, "rb") as f:
+        data = f.read()
+    cleaned, count = _MARKER_PREFIX.subn(b"removed-marker:", data)
+    if not count:
+        shutil.copy2(src, dst)
+        return
+    with open(dst, "wb") as f:
+        f.write(cleaned)
+    shutil.copystat(src, dst)
+    log.warning("archive audit: the report text held the GUI's dispositions marker (%d time(s)); "
+                "replaced in %s", count, os.path.basename(dst))
+
+
 def _archive_audit_artifacts(state_dir: str, task_path: str | None, log: logging.Logger,
                              project_root: str | None = None) -> None:
     """
@@ -680,6 +706,9 @@ def _archive_audit_artifacts(state_dir: str, task_path: str | None, log: logging
     replaced: a later archive of the same work item is named
     audit-<uuid>-index-<n>.md and audit-<uuid>-report-<n>.md with the smallest
     n >= 2 for which neither name exists.
+
+    change-6a18c2a1 (FR-02): the report is copied by _archive_report, which
+    removes the GUI's dispositions marker from the model-written text.
     """
     report_src = os.path.join(state_dir, "audit-report.md")
     if not os.path.exists(report_src):
@@ -715,7 +744,10 @@ def _archive_audit_artifacts(state_dir: str, task_path: str | None, log: logging
     for src, suffix in [(index_src, "index"), (report_src, "report")]:
         if os.path.exists(src):
             dst = targets[suffix]
-            shutil.copy2(src, dst)
+            if suffix == "report":
+                _archive_report(src, dst, log)
+            else:
+                shutil.copy2(src, dst)
             archived += 1
             log.info("archive audit: %s -> %s", src, dst)
             console.print(f"[green]\\[engine] audit archived: {escape(dst)}[/green]")
