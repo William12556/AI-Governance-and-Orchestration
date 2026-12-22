@@ -173,7 +173,7 @@ aside.collapsed .chead .csettings{display:none}
 .cdrawer{position:absolute;top:0;right:0;bottom:0;width:min(440px,100%);display:flex;flex-direction:column;
  background:var(--panel);border-left:1px solid var(--border);box-shadow:-4px 0 12px light-dark(rgba(0,0,0,.08),rgba(0,0,0,.4));z-index:5}
 .cdrawer[hidden]{display:none}
-.cdhead{display:flex;align-items:center;gap:8px;padding:6px 10px;border-bottom:1px solid var(--border);flex:none}
+.cdhead{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:6px 10px;border-bottom:1px solid var(--border);flex:none}
 .cdhead button.b{margin-left:auto}
 .cdbody{flex:1 1 auto;min-height:0;overflow:auto;padding:10px 12px}
 .cform{display:flex;flex-direction:column;gap:8px;margin-top:10px}
