@@ -342,3 +342,20 @@ h1 .helpq{margin-left:10px;border-radius:50%;width:22px;height:22px;padding:0;fo
 .audits-screen .audits-none input{flex:1;min-width:140px}
 .audits-screen .audits-disp .row{flex-wrap:wrap;gap:4px}
 .audits-screen .s-await{border-color:var(--warn);color:var(--warn)}
+/* settings */
+/* Settings screen (change-3da86f31 FR-04), after the prototype's vSettings; scoped to .settings-screen */
+.settings-screen .tabs{display:flex;flex-wrap:wrap;gap:4px;margin-bottom:12px;border-bottom:1px solid var(--border)}
+.settings-screen .tabs button{font:inherit;color:var(--muted);background:none;border:0;border-bottom:2px solid transparent;padding:6px 10px;cursor:pointer}
+.settings-screen .tabs button.on{color:var(--fg);border-bottom-color:var(--accent);font-weight:600}
+.settings-screen .kv{display:grid;grid-template-columns:minmax(120px,220px) minmax(0,1fr);gap:8px 12px;align-items:center}
+.settings-screen .warnc{color:var(--warn)}
+.settings-screen .alert{margin-bottom:10px}.settings-screen .alert ul{margin:4px 0 0;padding-left:20px}
+.settings-screen .alert.error{border-color:var(--err)}
+.settings-screen .alert.warn{border-color:var(--warn)}
+.settings-screen .settings-num{width:180px}
+.settings-screen .settings-wide{width:min(560px,100%);box-sizing:border-box}
+.settings-screen .settings-full{width:100%;box-sizing:border-box}
+.settings-screen .settings-gap{margin-top:12px}
+.settings-screen .settings-line{margin:6px 0}
+.settings-screen .settings-target{margin-bottom:8px}
+.settings-screen .settings-command{font-family:var(--mono);font-size:12px;background:var(--panel);border-radius:6px;padding:8px 10px;white-space:pre-wrap;overflow-wrap:anywhere}

@@ -11,12 +11,15 @@ import copy
 import json
 import re
 import shlex
+import subprocess
 from pathlib import Path
 
 import pytest
 import yaml
 
 from chat_support import StubProvider, factory_for
+from test_webui_c2_remediation import BUSY_JS, DOM_JS, NODE
+from test_webui_help import _code
 from webui_support import HOST_HEADER, PORT, REPO, TOKEN, headers, load_server, with_client
 
 import fixture_project as fx
@@ -576,3 +579,368 @@ def test_t15_release_route(served):
 def test_t15_no_subprocess_and_no_network():
     text = Path(release.__file__).read_text(encoding="utf-8")
     assert not re.search(r"^\s*(import|from) (subprocess|socket|urllib|http|aiohttp|httpx|requests)", text, re.M)
+
+
+# --- T16 (FR-04, FR-07): the screen under node, with a stubbed api and the stub DOM of the C2 tests ---
+
+SCREEN = REPO / "ai" / "webui" / "src" / "plugins" / "settings" / "screen.js"
+needs_node = pytest.mark.skipif(NODE is None, reason="node is not installed")
+
+SCREEN_JS = r"""
+import { walk } from './dom.mjs';
+import { render, rebase, same, numberOf, listOf } from './screen.mjs';
+const CFG = JSON.parse(process.argv[2]);
+const clone = x => JSON.parse(JSON.stringify(x));
+const posts = [], confirms = [], opened = [];
+let tips = true, answer = null, release = CFG.release, confirmed = true, tracing = { rendered: [], refused: [] };
+let served = clone(CFG.view);
+document.querySelector = () => ({ content: 'the-token' });
+El.prototype.contains = function (n) { return walk(this).includes(n); };
+window.confirm = text => { confirms.push(text); return confirmed; };
+Object.defineProperty(globalThis, 'navigator', { value: { clipboard: { writeText: async t => { opened.push(t); } } }, configurable: true });
+globalThis.fetch = async (path, options) => {
+  posts.push({ path, headers: options.headers, method: options.method, body: JSON.parse(options.body) });
+  const out = typeof answer === 'function' ? answer(posts[posts.length - 1].body) : answer;
+  return { ok: out.status === 200, status: out.status, json: async () => clone(out.body) };
+};
+let handlers = {};
+function makeApi() {
+  handlers = {};
+  return {
+    element: new El('main'), active: () => true, on(t, f) { (handlers[t] ||= []).push(f); },
+    tips: () => tips, setTips(on) { tips = on; },
+    async get(path) {
+      if (path === '/api/settings/') return clone(served);
+      if (path === '/api/chat/models') return clone(CFG.models);
+      if (path === '/api/shell') return clone(CFG.shell);
+      if (path === '/api/settings/data') return { files: clone(CFG.files || []) };
+      if (path === '/api/settings/release') return clone(release);
+      throw new Error(`unexpected GET ${path}`);
+    },
+    async post(path, body) { posts.push({ path, body }); return clone(tracing); },
+  };
+}
+let api = makeApi();
+const tick = (ms = 5) => new Promise(r => setTimeout(r, ms));
+const all = () => walk(api.element).filter(n => n instanceof El);
+const byTip = (tip, n = 0) => all().filter(x => x.dataset.tip === `settings.${tip}`)[n];
+const click = async (tip, n = 0) => { const b = byTip(tip, n); if (b.disabled) throw new Error(`${tip} is disabled`); b.listeners.click[0](); await tick(); };
+const type = (tip, text, n = 0) => { const i = byTip(tip, n); i.value = text; i.listeners.input[0](); return i; };
+const state = async areas => { for (const f of handlers.state) f({ areas }); await tick(); };
+const text = () => api.element.textContent;
+const alerts = () => all().filter(n => n.className.startsWith('alert')).map(n => n.textContent);
+const head = () => ({ state: all().find(n => n.id === 'cfgState').textContent, save: !byTip('save').disabled, discard: !byTip('discard').disabled });
+const save = async () => { await click('save'); await tick(); };
+const TABS = ['providers', 'roles', 'gates', 'loop', 'access', 'tests', 'webui', 'data', 'release', 'screens'];
+const out = {};
+await render(api);
+await tick();
+"""
+
+MODELS = {"providers": [
+    {"name": "local", "kind": "openai_compatible", "usable": True, "reason": None, "error": None, "models": ["m-1", "m-4", "org/m-3"]},
+    {"name": "far", "kind": "anthropic", "usable": False, "reason": "streaming is not supported", "error": None, "models": []},
+    {"name": "down", "kind": "openai_compatible", "usable": True, "reason": None, "error": "ConnectError: refused", "models": []}],
+    "planner": "local/org/m-3", "notice": None}
+SHELL = {"project": "p", "model": {"name": "software-engineering", "version": "12.19"}, "address": "http://127.0.0.1:8732/",
+         "screens": [{"id": "dashboard", "label": "Dashboard", "order": 10, "screen": "x"},
+                     {"id": "settings", "label": "Settings", "order": 100, "screen": "y"}]}
+TARGETS = """\
+  test_targets:
+    - name: rig
+      location: "ssh: rig"
+      run: "bin/run.sh"
+      levels: [system, acceptance]
+      timeout_seconds: 900
+"""
+
+
+def screen(tmp_path: Path, script: str, config: str = CONFIG, **cfg) -> dict:
+    """The value of `out` after script ran against the screen, which was rendered once."""
+    view = settings.view(project_at(tmp_path / "proj", config), MANIFEST)
+    folder = tmp_path / "node"
+    folder.mkdir()
+    for name, content in {"screen.mjs": SCREEN.read_text(encoding="utf-8").replace("'/static/busy.js'", "'./busy.mjs'"),
+                          "dom.mjs": DOM_JS, "busy.mjs": BUSY_JS,
+                          "run.mjs": SCREEN_JS + script + "\nconsole.log(JSON.stringify(out));\nprocess.exit(0);\n"}.items():
+        (folder / name).write_text(content, encoding="utf-8")
+    done = subprocess.run([NODE, str(folder / "run.mjs"), json.dumps({"view": view, "models": MODELS, "shell": SHELL, **cfg})],
+                          capture_output=True, text=True, timeout=60)
+    assert done.returncode == 0, done.stderr
+    return json.loads(done.stdout.strip().splitlines()[-1])
+
+
+@needs_node
+def test_t16_tabs(tmp_path):
+    got = screen(tmp_path, r"""
+out.head = head();
+out.tabs = all().filter(n => (n.dataset.tip || '').startsWith('settings.tab-')).map(n => n.textContent);
+out.text = {};
+for (const t of TABS) { await click(`tab-${t}`); out.text[t] = all().find(n => n.className === 'card').textContent; }
+await click('tab-loop');
+out.placeholders = all().filter(n => (n.dataset.tip || '').startsWith('settings.loop-')).map(n => [n.dataset.tip, n.value, n.placeholder]);
+await click('tab-gates');
+out.gate = byTip('gate').placeholder;
+""", CONFIG + TARGETS)
+    assert got["head"] == {"state": "Saved", "save": False, "discard": False}
+    assert got["tabs"] == ["Providers", "Roles", "Gates", "Loop", "Access", "Testing", "Web GUI", "Stored data", "Release", "Screens"]
+    text = got["text"]
+    assert "SECRET" not in json.dumps(got)
+    for part in ("ready", "streaming is not supported", "literal value in ai/config.yaml", "environment variable SETTINGS_TEST_UNUSED",
+                 "http://127.0.0.1:9/v1"):
+        assert part in text["providers"], part
+    assert "m-2 (not listed)" in text["roles"] and "far (not usable)" in text["roles"] and "down (no models)" in text["roles"]
+    assert "built-in (py_compile)" in text["gates"] and "bound to the reviewer role" in text["gates"]
+    assert got["gate"] == next(iter(MANIFEST.gates.values()))["command"]
+    assert got["placeholders"] == [[f"settings.loop-{k.replace('_', '-')}", "5" if k == "max_iterations" else "", settings.LOOP_DEFAULTS[k]]
+                                   for k in settings.LOOP_KEYS]
+    assert "next run" in text["loop"] and "src/" in text["access"] and "Remove target" in text["tests"]
+    assert "http://127.0.0.1:8732/" in text["webui"] and "Framework path" in text["webui"]
+    assert "ai/chat/" in text["data"] and "Render all completed sessions to trace" in text["data"]
+    assert "12.19" in text["release"] and "not checked" in text["release"]
+    assert "ai/webui/src/plugins/dashboard/" in text["screens"]
+
+
+@needs_node
+def test_t16_draft_survives_tabs_and_screens_and_is_saved_once(tmp_path):
+    got = screen(tmp_path, r"""
+await click('tab-loop'); type('loop-max-iterations', ' 7 ');
+out.typed = head();
+await click('tab-access'); type('log-patterns', 'logs/*.log, src/*.txt ,'); type('new-path', ' docs/ '); await click('add-path');
+await click('remove-path', 0);
+await click('tab-gates'); type('gate', 'x {targets}');
+api = makeApi(); await render(api); await tick();   // another screen, then back
+out.again = head(); out.tab = byTip('gate').value;
+await click('tab-loop'); out.loop = byTip('loop-max-iterations').value;
+answer = body => ({ status: 200, body: { ...clone(served), revision: 'r2', values: body.values, saved: true } });
+await save();
+out.posts = posts; out.after = head(); out.loopAfter = byTip('loop-max-iterations').value;
+await click('tab-access'); type('new-path', 'x/'); await click('add-path'); await click('discard'); out.discarded = head();
+out.paths = text().includes('x/');
+""")
+    assert got["typed"] == got["again"] == {"state": "Unsaved changes", "save": True, "discard": True}
+    assert got["tab"] == "x {targets}" and got["loop"] == "7"
+    assert len(got["posts"]) == 1
+    post = got["posts"][0]
+    assert post["path"] == "/api/settings/" and post["headers"]["X-AIGO-Token"] == "the-token"
+    view = settings.view(tmp_path / "proj", MANIFEST)
+    want = copy.deepcopy(view["values"])
+    want["loop"]["max_iterations"] = 7
+    want["readable_paths"], want["log_patterns"] = ["logs/", "docs/"], ["logs/*.log", "src/*.txt"]
+    want["gates"]["pytest"] = "x {targets}"
+    assert post["body"] == {"revision": view["revision"], "values": want}
+    assert got["after"] == got["discarded"] == {"state": "Saved", "save": False, "discard": False}
+    assert got["loopAfter"] == "7" and got["paths"] is False
+
+
+@needs_node
+def test_t16_errors_name_field_and_tab_until_the_next_edit(tmp_path):
+    got = screen(tmp_path, r"""
+await click('tab-loop'); type('loop-max-iterations', 'many');
+await click('tab-webui'); type('port', '80');
+answer = { status: 400, body: { error: 'Settings not saved', errors: [
+  { field: 'loop.max_iterations', message: 'loop.max_iterations: must be a whole number' }, { field: 'port', message: 'port: too low' },
+  { field: 'test_targets.0.run', message: 'test target 1: run' }, { field: 'values', message: 'a layout' }] } };
+await save();
+out.errors = all().find(n => n.tagName === 'UL').children.map(n => n.textContent); out.alerts = alerts(); out.state = head();
+out.sent = posts[0].body.values.loop.max_iterations;
+await click('tab-roles'); out.kept = alerts().length;
+await click('tab-webui'); type('port', '8080'); out.gone = alerts().length;
+answer = { status: 500, body: { error: 'x failed' } }; await save(); out.other = alerts();
+globalThis.fetch = async () => { throw new Error('no connection'); }; await save(); out.down = alerts();
+""")
+    assert got["errors"] == ["Loop: loop.max_iterations: must be a whole number", "Web GUI: port: too low",
+                             "Testing: test target 1: run", "a layout"]
+    assert got["alerts"][0].startswith("Not saved:") and got["state"] == {"state": "Unsaved changes", "save": True, "discard": True}
+    assert got["sent"] == "many" and got["kept"] == 1 and got["gone"] == 0
+    assert got["other"] == ["Not saved:x failed"] and got["down"] == ["Not saved:no connection"]
+
+
+@needs_node
+def test_t16_rebase(tmp_path):
+    got = screen(tmp_path, r"""
+await click('tab-loop'); type('loop-max-iterations', '7');
+served.revision = 'r2'; served.values.loop.max_iterations = 9; served.values.loop.mcp_error_threshold = 4; served.values.port = 9100;
+const input = byTip('loop-mcp-error-threshold');
+document.activeElement = input;                 // a value is being typed: nothing is redrawn
+await state(['config']);
+out.while = [byTip('loop-mcp-error-threshold') === input, input.value, alerts().length];
+document.activeElement = null;
+walk(api.element).find(n => n.className === 'settings-screen').listeners.focusout[0](); await tick(20);
+out.loop = [byTip('loop-max-iterations').value, byTip('loop-mcp-error-threshold').value]; out.alerts = alerts(); out.head = head();
+await click('tab-webui'); out.port = byTip('port').value;
+out.posts = posts.length;
+// a 409 with changed: loaded again and kept
+answer = body => { served.revision = 'r3'; served.values.port = 9200; return { status: 409, body: { error: 'Settings not saved', changed: true,
+  errors: [{ field: 'revision', message: 'it changed' }] } }; };
+await save(); await tick(20);
+out.sent = posts[0].body.revision; out.port3 = byTip('port').value; out.alerts3 = alerts(); out.count = posts.length;
+answer = body => ({ status: 200, body: { ...clone(served), revision: 'r4', values: body.values, saved: true } });
+await save(); out.sent3 = posts[1].body; out.end = [head(), alerts()];
+// nothing changed here: the values follow without a notice
+served.revision = 'r5'; served.values = clone(posts[1].body.values); served.values.port = 9300;
+await state(['config']); out.quiet = [byTip('port').value, alerts(), head()];
+// the file cannot be read: the draft stays, Save is off; then it can be read again
+type('port', '9400'); const good = clone(served);
+served = { ...clone(served), revision: 'r6', values: {}, error: 'ai/config.yaml: broken' };
+await state(['config']); out.broken = [alerts(), head(), byTip('port').value];
+served = { ...good, revision: 'r7' }; await state(['config']); out.mended = [alerts(), head(), byTip('port').value];
+""")
+    kept = "ai/config.yaml changed outside this screen; your changes are kept."
+    assert got["while"] == [True, "", 0]
+    assert got["loop"] == ["7", "4"] and got["alerts"] == [kept] and got["port"] == "9100"
+    assert got["head"]["state"] == "Unsaved changes" and got["posts"] == 0
+    assert got["sent"] == "r2" and got["port3"] == "9200" and got["count"] == 1
+    assert got["alerts3"] == [kept, "Not saved:it changed"]
+    assert got["sent3"]["revision"] == "r3" and got["sent3"]["values"]["loop"]["max_iterations"] == 7
+    assert got["end"] == [{"state": "Saved", "save": False, "discard": False}, []]
+    assert got["quiet"] == ["9300", [], {"state": "Saved", "save": False, "discard": False}]
+    assert got["broken"] == [["ai/config.yaml: broken"], {"state": "Unsaved changes", "save": False, "discard": True}, "9400"]
+    assert got["mended"] == [[kept], {"state": "Unsaved changes", "save": True, "discard": True}, "9400"]
+
+
+@needs_node
+def test_t16_an_edit_during_a_save_is_kept_and_normalised_values_follow(tmp_path):
+    got = screen(tmp_path, r"""
+await click('tab-gates'); type('gate', CFG.view.defaults.gates.pytest);
+answer = body => { type('gate', 'later {targets}'); return reply(body); };
+const reply = body => { const v = clone(body.values); v.gates.pytest = ''; return { status: 200, body: { ...clone(served), revision: 'r2', values: v, saved: true } }; };
+await save(); out.during = [byTip('gate').value, head().state];
+await click('discard'); type('gate', CFG.view.defaults.gates.pytest);
+answer = reply; await save(); out.normal = [byTip('gate').value, head().state];
+""")
+    assert got["during"] == ["later {targets}", "Unsaved changes"]
+    assert got["normal"] == ["", "Saved"]
+
+
+@needs_node
+def test_t16_roles(tmp_path):
+    got = screen(tmp_path, r"""
+await click('tab-roles');
+const options = tip => byTip(tip).children.map(o => [o.value, o.textContent, o.selected, o.disabled]);
+out.provider = options('reviewer-provider'); out.model = options('reviewer-model');
+const pick = (tip, value) => { const s = byTip(tip); s.value = value; s.listeners.change[0](); };
+pick('reviewer-model', 'org/m-3'); out.state = head().state;
+answer = body => ({ status: 200, body: { ...clone(served), revision: 'r2', values: body.values, saved: true } });
+await save(); out.sent = posts[0].body.values.roles;
+""")
+    assert got["provider"] == [["local", "local", True, False], ["far", "far (not usable)", False, True],
+                               ["down", "down (no models)", False, True]]
+    assert got["model"] == [["m-2", "m-2 (not listed)", True, False], ["m-1", "m-1", False, False], ["m-4", "m-4", False, False],
+                            ["org/m-3", "org/m-3", False, False]]
+    assert got["state"] == "Unsaved changes" and got["sent"] == {"worker": "local/m-1", "reviewer": "local/org/m-3"}
+
+
+@needs_node
+def test_t16_test_targets(tmp_path):
+    got = screen(tmp_path, r"""
+await click('tab-tests');
+type('target-prepare', 'bin/x "a, b"'); type('target-levels', 'system,  unit');
+await click('add-target'); type('target-name', 'bench', 1); type('target-run', 'make', 1); type('target-location', '', 1);
+answer = body => ({ status: 200, body: { ...clone(served), revision: 'r2', values: body.values, saved: true } });
+await save(); out.sent = posts[0].body.values.test_targets;
+type('target-prepare', ''); out.text = byTip('target-name', 1).value;
+await click('remove-target', 0); await save(); out.left = posts[1].body.values.test_targets;
+""", CONFIG + TARGETS)
+    assert got["sent"] == [
+        {"name": "rig", "location": "ssh: rig", "run": "bin/run.sh", "levels": ["system", "unit"], "timeout_seconds": 900,
+         "prepare": 'bin/x "a, b"'}, {"name": "bench", "run": "make", "levels": ["system"]}]
+    assert got["text"] == "bench" and got["left"] == [{"name": "bench", "run": "make", "levels": ["system"]}]
+
+
+@needs_node
+def test_t16_locked_fields_and_entries_with_a_comma(tmp_path):
+    config = CONFIG.replace("max_iterations: 5 ", "max_iterations: many ").replace('["logs/*.log"]', '["logs/a,b.log"]')
+    got = screen(tmp_path, r"""
+await click('tab-loop'); out.loop = [byTip('locked').value, byTip('locked').disabled, text().includes('edit ai/config.yaml by hand')];
+await click('tab-access'); out.patterns = [byTip('log-patterns').value, byTip('log-patterns').disabled];
+await click('tab-loop'); type('loop-mcp-error-threshold', '4');
+served.revision = 'r2'; served.values.loop.max_iterations = 'more'; await state(['config']);
+out.follows = byTip('locked').value;
+""", config)
+    assert got == {"loop": ["many", True, True], "patterns": ["logs/a,b.log", True], "follows": "more"}
+
+
+@needs_node
+def test_t16_stored_data(tmp_path):
+    row = {"size": 2048, "last_use": "2026-12-22T10:00:00+00:00", "archived": False, "can_render": False, "reason": None}
+    files = [{**row, "path": "ai/chat/profiles.yaml", "session": None, "title": None, "item": None},
+             {**row, "path": "ai/chat/sessions/project.jsonl", "session": "project", "title": "Project", "item": None, "reason": "no"},
+             {**row, "path": "ai/chat/sessions/item-ccccccc3.jsonl", "session": "item-ccccccc3", "title": "Gamma", "archived": True,
+              "item": {"uuid": "ccccccc3", "state": "closed"}, "can_render": True},
+             {**row, "path": "ai/chat/sessions/new-00000001.jsonl", "session": "new-00000001", "title": "N",
+              "item": {"uuid": "ccccccc3", "state": "closed"}, "reason": "Decide first"}]
+    got = screen(tmp_path, r"""
+await click('tab-data'); await tick();
+out.text = text();
+confirmed = false; await click('render'); out.refused = posts.length;
+confirmed = true; tracing = { rendered: [{ session: 'item-ccccccc3', path: 'ai/workspace/trace/session-ccccccc3.md' }], refused: [] };
+await click('render'); await tick(); out.done = alerts();
+tracing = { rendered: [], refused: [{ session: 'new-00000001', reason: 'Decide first' }] };
+await click('render-all'); await tick(); out.not = alerts();
+out.posts = posts; out.confirms = confirms;
+CFG.files = CFG.files.slice(0, 2); await state(['chat', 'workspace']); out.all = byTip('render-all').disabled; out.left = !!byTip('render');
+""", files=files)
+    for part in ("2.0 KB", "Gamma (archived)", "ccccccc3 complete", "Decide first", "ai/chat/profiles.yaml"):
+        assert part in got["text"], part
+    assert got["refused"] == 0
+    assert got["posts"] == [{"path": "/api/settings/trace", "body": {"session": "item-ccccccc3"}},
+                            {"path": "/api/settings/trace", "body": {"all": True}}]
+    one, _, every = got["confirms"]
+    assert '"Gamma" (item-ccccccc3)' in one and "item-ccccccc3  Gamma" in every and "new-00000001" not in every
+    for question in (one, every):
+        assert "the original is removed" in question and "reasoning and the results of tool calls are not kept" in question
+    assert got["done"] == ["Rendered: ai/workspace/trace/session-ccccccc3.md"]
+    assert got["not"] == ["Not rendered:new-00000001: Decide first"]
+    assert got["all"] is True and got["left"] is False
+
+
+@needs_node
+def test_t16_release_tips_and_no_request_before_the_check(tmp_path):
+    answer = {"installed": "12.19", "framework_path": "/f", "latest": "12.20", "state": "newer", "note": "a note",
+              "command": "/f/bin/propagate.sh /p"}
+    got = screen(tmp_path, r"""
+await click('tab-release'); await tick(); out.before = [!!byTip('copy'), text().includes('not checked')];
+await click('check-release'); await tick(); out.after = text(); byTip('copy').listeners.click[0](); await tick(); out.copied = [opened, byTip('copy').textContent];
+await click('tab-webui'); const box = byTip('tips'); out.box = box.checked; box.checked = false; box.listeners.change[0]();
+out.tips = tips; out.state = head().state; await click('tab-loop'); await click('tab-webui'); out.again = byTip('tips').checked;
+""", release=answer)
+    assert got["before"] == [False, True]
+    for part in ("12.20", "an update is available", "a note", "/f/bin/propagate.sh /p"):
+        assert part in got["after"], part
+    assert got["copied"] == [["/f/bin/propagate.sh /p"], "Copied"]
+    assert got["box"] is True and got["tips"] is False and got["again"] is False and got["state"] == "Saved"
+
+
+@needs_node
+def test_t16_values_of_texts(tmp_path):
+    got = screen(tmp_path, r"""
+out.numbers = ['', '7', '007', '1.5', '-1', 'x', '1e3', '99999999999999999999'].map(numberOf);
+out.lists = ['', ' a , ,b,', 'x'].map(listOf);
+out.same = [same({ a: [1, { b: null }] }, { a: [1, { b: null }] }), same([], {}), same({ a: 1 }, { b: 1 }), same(1, '1'), same(null, {})];
+out.rebase = rebase({ g: { x: 1, y: 1 }, l: [1] }, { g: { x: 2, y: 1 }, l: [1, 2] }, { g: { x: 5, y: 6, z: 7 }, l: [9] }, {});
+""")
+    assert got["numbers"] == [None, 7, 7, 1.5, "-1", "x", "1e3", "99999999999999999999"]
+    assert got["lists"] == [[], ["a", "b"], ["x"]] and got["same"] == [True, False, False, False, False]
+    assert got["rebase"] == {"g": {"x": 2, "y": 6, "z": 7}, "l": [1, 2]}
+
+
+@needs_node
+def test_t16_no_configuration_file(tmp_path):
+    (tmp_path / "proj" / "ai").mkdir(parents=True)
+    got = screen(tmp_path, r"""
+out.alerts = alerts(); out.head = head(); out.text = {};
+for (const t of TABS) { await click(`tab-${t}`); out.text[t] = text(); }
+""", None)
+    view = settings.view(tmp_path / "proj", MANIFEST)
+    assert view["error"] and got["alerts"] == [view["error"]]
+    assert got["head"] == {"state": "Saved", "save": False, "discard": False} and "No values to edit." in got["text"]["loop"]
+
+
+def test_t16_static_checks():
+    text = _code(SCREEN)
+    for banned in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(", "new Function", ".style",
+                   "'style'", "<script", "import('http", "from 'http"):
+        assert banned not in text, banned
+    assert re.findall(r"^import .* from '([^']+)'", text, re.M) == ["/static/busy.js"]
+    assert text.count("window.confirm(") == 1
