@@ -186,7 +186,7 @@ The Audits screen lists the audit reports of `ai/workspace/audit/` and its `clos
 
 - **Start ad-hoc audit** takes a target (the whole project or a work item) and an auditor model. The planner proposes the audit index in the target's session; when you accept it, the audit runs as an engine run. The run writes in the engine state only; when it ends with SHIP, the engine copies its index and report to `ai/workspace/audit/`. The button is disabled while the engine is busy.
 - The reports table shows class, target, status and the number of findings by severity. Select a report to see its findings.
-- Every text below the Findings heading is listed. Text in another format than the audit template appears as a finding of severity unknown and needs a disposition too; only a plain statement that there are no findings gives none.
+- Every text below the Findings heading is listed. Text in another format than the audit template appears as a finding of severity unknown and needs a disposition too; only a plain statement that there are no findings gives none. A heading that has neither text nor a subheading below it can hold a finding itself and is listed in the same way. A key that the YAML record of a T08 audit repeats is listed too, because only its last value is read.
 - The engine's worker cannot write files in `ai/workspace/audit/`, whatever the task of the run; only a file that a T03 prompt names in `deliverable.files` is excepted. The records there come from the engine itself, the GUI or you.
 - Each finding shows its severity, origin, location and text and receives one disposition: **Create issue with planner**, **Add to task register**, or **No action** with a reason.
 - Only dispositions recorded by the GUI count. A dispositions block that was written into a report in another way is ignored, and a notice above the findings says so.
@@ -339,7 +339,7 @@ Typical messages to the planner, in the session named:
 | Start run is not offered for an item | The item's loop stage is not ready (a document or approval is missing), the item is paused in the task register, or a run is in progress. The Dashboard's Waiting for you and the item's next action name the missing step. |
 | Run tests is disabled | An engine run is in progress, or another test run is running. |
 | A stage stays awaiting approval after you approved | The approval was recorded for other file contents; a later edit reset it. Open Review and approve again. |
-| Logs reports a readable path, the log archive or a file as "is or passes through a symbolic link"; Engine shows no log or run history; Git shows no content of an untracked file | Links are not followed. Name the real folder in Settings, tab Access, or replace the link by the folder or file. |
+| Logs reports a readable path, the log archive or a file as "is or passes through a symbolic link"; Engine shows no log or run history, "(not a regular file; not read)" or no task name; Git shows no content of an untracked file | Links are not followed. This includes the run records and texts of the engine's state folder and the evidence of a run that the planner gets; if the folder itself is a link, only the status, the iteration and the exit code are shown. Name the real folder in Settings, tab Access, or replace the link by the folder or file. |
 | Push is rejected | The upstream has new commits. Use Pull (rebase), then push; resolve conflicts and continue. |
 | Tips do not appear | Tips are switched off in the Help screen, or the help texts could not be loaded (see the browser's console). |
 
@@ -356,6 +356,7 @@ Typical messages to the planner, in the session named:
 | 1.2 | 2026-12-22 | §5.0, §7.0, §10.0: the delivered screens; §8.0: left-over audit index; §9.0: node id as target; §9.0, §11.0: line limits; §12.0: diff of a commit; §13.0: unchanged roles, planner and framework path; §17.0: links (change-a4efecdd FR-07, FR-02, FR-04, FR-09) |
 | 1.3 | 2026-12-22 | §10.0: text in another format, audit records and the worker; §13.0: keys and `base_url`, keys in a rendered session; §17.0: links on Engine and Git (change-9dac8a16 FR-01 to FR-05, after change-a4efecdd) |
 | 1.4 | 2026-12-22 | §3.0: badges, a new proposal opens in Documents; §4.0: project summary, load state, buttons of Waiting for you, notices, Activity; §5.0: stage actions, related documents; §6.0, §15.0: Show in Documents, buttons of the cards; §8.0: chosen item, headings; §10.0: audits on the Dashboard; control names checked against the screens (change-3a3db5d6 FR-08, after change-a4efecdd) |
+| 1.5 | 2026-12-22 | §10.0: a heading without text, a repeated key; §17.0: links in the engine's state folder (change-ee853b77 FR-01, FR-03, after change-a4efecdd) |
 
 ---
 
