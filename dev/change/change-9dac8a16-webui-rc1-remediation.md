@@ -129,6 +129,9 @@ version_history:
   - version: "1.1"
     date: "2026-12-22"
     changes: ["Approved by the operator, including the low findings of FR-01, FR-07 and FR-09"]
+  - version: "1.2"
+    date: "2026-12-22"
+    changes: ["FR-02: test_a3_same_task_without_the_audit_index may change, so that free-text runs are covered; approved by the operator"]
 
 metadata:
   copyright: "Copyright (c) 2026 William Watson. MIT License."
