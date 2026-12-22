@@ -151,8 +151,9 @@ def test_a2_audit_worker_writes_only_in_the_state_folder(project, run, mode):
 
 def test_a3_same_task_without_the_audit_index(project, run):
     refused, log, scope = run(_task(project, AUDIT_TASK), audit=False)
-    assert refused == [] and scope is None
-    assert _contents(project) == [NEW] * 4
+    # change-9dac8a16 (FR-02; operator decision 2026-12-22): the audit records are refused here too
+    assert refused == [TARGETS[2]] and scope is None
+    assert _contents(project) == [NEW, NEW, OLD, NEW]
     assert "write scope: project root (task is not a T03 prompt)" in log
 
 

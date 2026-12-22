@@ -183,7 +183,7 @@ The Audits screen lists the audit reports of `ai/workspace/audit/` and its `clos
 - **Start ad-hoc audit** takes a target (the whole project or a work item) and an auditor model. The planner proposes the audit index in the target's session; when you accept it, the audit runs as an engine run. The run writes in the engine state only; when it ends with SHIP, the engine copies its index and report to `ai/workspace/audit/`. The button is disabled while the engine is busy.
 - The reports table shows class, target, status and the number of findings by severity. Select a report to see its findings.
 - Every text below the Findings heading is listed. Text in another format than the audit template appears as a finding of severity unknown and needs a disposition too; only a plain statement that there are no findings gives none.
-- In a run of a T03 prompt, the engine's worker cannot write files in `ai/workspace/audit/`. A run of a free-text task, started in a terminal or through engine-mcp, is not restricted in this way.
+- The engine's worker cannot write files in `ai/workspace/audit/`, whatever the task of the run; only a file that a T03 prompt names in `deliverable.files` is excepted. The records there come from the engine itself, the GUI or you.
 - Each finding shows its severity, origin, location and text and receives one disposition: **Create issue with planner**, **Add to task register**, or **No action** with a reason.
 - Only dispositions recorded by the GUI count. A dispositions block that was written into a report in another way is ignored, and a notice above the findings says so.
 - **Ask planner about this audit** returns suggested dispositions, applied together after you accept them.

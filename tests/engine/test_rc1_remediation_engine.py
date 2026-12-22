@@ -121,6 +121,17 @@ def test_r5_worker_run_with_a_writable_workspace(project, run, orch, monkeypatch
     assert (project / "src" / "a.py").read_text() == NEW
 
 
+@pytest.mark.parametrize("mode", ["worker", "loop"])
+@pytest.mark.parametrize("inline", [True, False], ids=["text", "file"])
+def test_r5_free_text_run(project, run, mode, inline):  # noqa: F811
+    """A run without a write scope writes in the project, not in the audit records (audit-6a18c2a1 F-01)."""
+    task = "write the report" if inline else _task(project, "# A task\n", "notes.md")
+    refused, log, scope = run(task, audit=False, mode=mode)
+    assert scope is None and refused == [TARGETS[2]]
+    assert [(project / rel).read_text() for rel in TARGETS] == [NEW, NEW, OLD, NEW]
+    assert log.count(f"write rejected tool=write_file path={TARGETS[2]} reason=audit records") == 1
+
+
 def test_r5_worker_run_whose_deliverable_is_an_audit_record(project, run):  # noqa: F811
     refused, _, _ = run(_task(project, PROMPT.replace("src/a.py", TARGETS[2]), "prompt-1a2b3c4d-x.md"), audit=False)
     assert TARGETS[2] not in refused and (project / TARGETS[2]).read_text() == NEW

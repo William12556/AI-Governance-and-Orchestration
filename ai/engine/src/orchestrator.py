@@ -1528,9 +1528,8 @@ async def run_phase(
     _offered = {t["function"]["name"] for t in tools}
     _protected = S.signal_files(state_dir) if is_worker_phase else frozenset()
     # change-9dac8a16 (FR-02): nor audit records, also when writable_paths hold
-    # them. A run without a write scope (free text) is left out: an existing
-    # test (A3 of change-6a18c2a1) expects that it writes there.
-    _records = S.record_folders(project_root) if is_worker_phase and write_scope is not None else frozenset()
+    # them and in a run without a write scope (free text; audit-6a18c2a1 F-01).
+    _records = S.record_folders(project_root) if is_worker_phase and project_root else frozenset()
 
     # Build real tool name list and inject into recipe system prompt
     tool_list = format_tool_signatures(tools)

@@ -14,7 +14,8 @@ For a T03 prompt task the worker may write only (FR-05-01):
     - the governance model manifest's writable_paths (prefixes),
     - the state directory.
 Directory creation is allowed for ancestors of those paths. Free-text tasks
-and task files that are not T03 prompts keep project-root containment.
+and task files that are not T03 prompts keep project-root containment, without
+the audit records (change-9dac8a16 below).
 
 change-82dbf16a (audit-14e05e35): engine signal files in the state directory
 are never writable by the worker (H-01); a write call with no recognised path
@@ -25,7 +26,8 @@ change-f7120c1b (FR-02): STOP and STOPPED.md are signal files, so the worker
 can neither write nor delete them; the engine and engine_control still do.
 change-9dac8a16 (FR-02; audit-6a18c2a1 F-01): the worker cannot write in the
 folder of the audit records (AUDIT_FOLDER) that the orchestrator passes to
-check(), except files that the T03 deliverables name.
+check() in every worker phase, also of a free-text task, except files that the
+T03 deliverables name.
 """
 
 from __future__ import annotations
