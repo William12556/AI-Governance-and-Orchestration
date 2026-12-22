@@ -49,7 +49,7 @@ Created: 2026 December 22
 - **Mutations:** each in its own clone of `f2d0910`, against the test files concerned.
 - **Probes (scratch, not committed):**
   - **P1:** a fuzz of `config_writer.apply_many` with 8605 generated configurations: layouts, comments, line ends and final newline varied; the result compared line by line and as parsed YAML.
-  - **P2:** 20 forms of `base_url` with a credential, through `binding.endpoint` and the routes; six unreadable configurations with a key at the damaged place; all routes of the plugin with logging at DEBUG.
+  - **P2:** a set of `base_url` forms with a credential, through `binding.endpoint` and the routes; six unreadable configurations with a key at the damaged place; all routes of the plugin with logging at DEBUG.
   - **P3:** a session that quotes a configured key in a message, in tool arguments and in an error, rendered to the trace; `ai/workspace/trace` as a symbolic link.
   - **P4:** a role change with only the launch record of an engine run present.
   - **P5:** Python 3.11: compilation of every `.py` file, and the suite with the faulty line corrected in a scratch copy (operator request).
