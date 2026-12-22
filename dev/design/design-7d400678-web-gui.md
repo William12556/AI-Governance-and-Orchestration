@@ -3,8 +3,8 @@
 Created: 2026 November 30
 
 **UUID:** `7d400678`
-**Status:** Approved 2026-11-30 (v1.0); amended 2026-12-03 (v1.1 to v1.3) and 2026-12-04 (v1.4 to v1.6) and 2026-12-07 (v1.7 and v1.8) and 2026-12-08 (v1.9) and 2026-12-11 (v1.10 and v1.11) and 2026-12-12 (v1.12 and v1.13) and 2026-12-16 (v1.14 and v1.15) and 2026-12-17 (v1.16 to v1.21) and 2026-12-18 (v1.22); 2026-12-19 (v1.23 to v1.25, approved by the operator); 2026-12-20 (v1.26, operator decisions); 2026-12-22 (v1.27 to v1.30, operator decisions).
-**Requirements:** `dev/requirements/requirements-7d400678-web-gui.md` v1.1 (v1.0 approved 2026-11-30)
+**Status:** Approved 2026-11-30 (v1.0); amended 2026-12-03 (v1.1 to v1.3) and 2026-12-04 (v1.4 to v1.6) and 2026-12-07 (v1.7 and v1.8) and 2026-12-08 (v1.9) and 2026-12-11 (v1.10 and v1.11) and 2026-12-12 (v1.12 and v1.13) and 2026-12-16 (v1.14 and v1.15) and 2026-12-17 (v1.16 to v1.21) and 2026-12-18 (v1.22); 2026-12-19 (v1.23 to v1.25, approved by the operator); 2026-12-20 (v1.26, operator decisions); 2026-12-22 (v1.27 to v1.31, operator decisions).
+**Requirements:** `dev/requirements/requirements-7d400678-web-gui.md` v1.2 (v1.0 approved 2026-11-30)
 **Prototype:** `dev/mockups/webui-prototype.html`
 
 ---
@@ -197,7 +197,7 @@ Each service is a Python module in `ai/webui/src/services/`, used by one or more
 ### 7.2 Documents and Templates
 
 - Reads documents into the structured form of the template metadata (§10.1): generated fields, fields, groups.
-- Creates documents from a template skeleton: fills the generated fields (identifier, date, iteration, coupled references), the Table of Contents, Version History and copyright, then the accepted field and group values (FR-05-01).
+- Creates documents from a template skeleton: fills the generated fields (identifier, date, iteration, coupled references), Version History where the template has one, and copyright, then the accepted field and group values (FR-05-01). A document of one YAML block has no Table of Contents (v1.31).
 - Writes atomically (temporary file, then replace) and runs `linter.py` on the written file; an ERROR rolls the write back (FR-04-03).
 - Names a new document `<prefix>-<uuid>-<slug>.md`; the slug is the title in lowercase letters, digits and hyphens, cut after the last whole word within 40 characters (a first word longer than 40 is cut at 40) (v1.12).
 
@@ -657,7 +657,7 @@ The second of two parallel branches to merge is merged with `--no-ff` (CLAUDE.md
 
 Internal documents only:
 
-- `dev/requirements/requirements-7d400678-web-gui.md` v1.1
+- `dev/requirements/requirements-7d400678-web-gui.md` v1.2
 - `dev/proposals/proposal-5bcd46ad-ai-go-pivot.md` v0.12
 - `dev/design/design-14e05e35-engine-generalisation.md` (manifest, providers, stage tracking)
 - `dev/mockups/webui-prototype.html`
@@ -702,6 +702,7 @@ Internal documents only:
 | 1.28 | 2026-12-22 | §7.11 unchanged roles, planner and framework path do not stop a save (change-a4efecdd FR-09; operator decision 2026-12-22) |
 | 1.29 | 2026-12-22 | §6.0 Origin rule for GET; §7.9 complete listing of findings, protected audit folder; §9.1 keys replaced and links refused in trace rendering (change-9dac8a16; approved by the operator 2026-12-22) |
 | 1.30 | 2026-12-22 | §5.2, §7.1 project summary, recent GUI actions, load state, complete Waiting for you, related documents, opening of proposals; §8.2, §9.1 `summary` event; §11.0 `badge(api)` (change-3a3db5d6; operator decision 2026-12-22) |
+| 1.31 | 2026-12-22 | §7.2 no Table of Contents in documents of one YAML block; requirements v1.2 (report-3a3db5d6 §1.0; operator decision 2026-12-22) |
 
 ---
 

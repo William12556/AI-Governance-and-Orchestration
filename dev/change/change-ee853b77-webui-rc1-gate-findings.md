@@ -3,7 +3,7 @@ Created: 2026 December 22
 ```yaml
 change_info:
   id: "change-ee853b77"
-  title: "Web GUI RC1, remediation of audit-9dac8a16"
+  title: "Web GUI RC1, remediation of audit-9dac8a16 and register keywords in the manifest"
   date: "2026-12-22"
   status: "approved"
   priority: "high"
@@ -16,22 +16,24 @@ change_info:
 source:
   type: "issue"
   reference: "issue-ee853b77"
-  description: "F-01 to F-04 and O-01 of audit-9dac8a16."
+  description: "F-01 to F-04 and O-01 of audit-9dac8a16; the open part of FR-17-01 (report-3a3db5d6 §1.0 item 2)."
 
 scope:
   summary: >
     Reads of the engine's state files follow no link. Messages about a
     provider that is not ready hold no credential of its address. A finding
     on a heading line, and a repeated key in a T08 record, are listed. Only
-    audit runs archive an audit report.
+    audit runs archive an audit report. The governance model's manifest
+    explains the keywords of the task register.
   affected_components:
     - { name: "engine control, providers, document parsing", file_path: "ai/core/src/engine_control.py, providers.py, docs.py", change_type: "modify" }
     - { name: "orchestrator, engine-mcp", file_path: "ai/engine/src/orchestrator.py, ai/engine/mcp/server.py", change_type: "modify" }
     - { name: "audit service, status service, Engine plugin, planner context", file_path: "ai/webui/src/", change_type: "modify" }
+    - { name: "manifest help texts, help catalogue, Task register screen", file_path: "ai/governance/software-engineering/manifest.yaml, ai/webui/src/help-catalogue.yaml, ai/webui/src/plugins/tasks/screen.js", change_type: "modify" }
     - { name: "GUI guide", file_path: "ai/webui/doc/guide-webui.md", change_type: "modify" }
     - { name: "tests", file_path: "tests/", change_type: "add" }
   affected_designs:
-    - { design_ref: "design-7d400678 v1.30", sections: ["no change; §6.0, §7.9 and §9.1 state these rules already"] }
+    - { design_ref: "design-7d400678 v1.31", sections: ["no change; §6.0, §7.9, §9.1 and §10.3 state these rules already"] }
   out_of_scope:
     - "audit-9dac8a16 O-02 to O-07"
     - "A block heading '## path :: name' whose name holds the finding while '- No findings.' stands below it (audit §5.1): the name cannot be told from a finding"
@@ -40,7 +42,7 @@ scope:
 
 rational:
   problem_statement: "See issue-ee853b77."
-  proposed_solution: "FR-01 to FR-05 below; precisions in prompt-ee853b77."
+  proposed_solution: "FR-01 to FR-06 below; precisions in prompt-ee853b77."
   requirements:
     - id: "FR-01"
       finding: "audit-9dac8a16 F-01"
@@ -57,10 +59,14 @@ rational:
     - id: "FR-05"
       finding: "audit-9dac8a16 O-01"
       text: "The engine archives an audit report only after a run that uses the audit recipes."
+    - id: "FR-06"
+      finding: "report-3a3db5d6 §1.0 item 2 (FR-17-01, CON-07, V-09)"
+      text: "The explanations of the task register's keywords come from help.statuses of the governance model's manifest, as design §10.3 says, and no longer from the GUI's help catalogue."
   alternatives_considered:
     - "Accepting F-01 to F-03 for RC1: recorded in audit v1.1 by mistake, withdrawn by the operator on 2026-12-22"
     - "Refusing a T08 record with repeated keys, as the audit recommends: rejected; the service leaves out a record that it cannot read, so the whole audit would disappear from the list"
     - "Status 'unknown' for a linked state folder: rejected; the refusal of a second start and of a role change during a run depend on the status"
+    - "A section help.keywords in the manifest loader (report-3a3db5d6 §1.0 item 2): not needed; help.statuses accepts the statuses of task_register already"
   benefits:
     - "The findings part of the RC1 release gate can be met"
   risks:
@@ -68,13 +74,14 @@ rational:
 
 technical_details:
   current_behavior: "See issue-ee853b77."
-  proposed_behavior: "FR-01 to FR-05 above."
+  proposed_behavior: "FR-01 to FR-06 above."
   implementation_approach: "The open Claude Code cloud session per prompt-ee853b77, after change-3a3db5d6 is merged; planner review; operator merge; one verification audit together with change-3a3db5d6."
   code_changes:
     - { component: "engine_control.py, server.py, context.py, reviews.py, status.py, engine routes", file: "ai/", change_summary: "FR-01", functions_affected: ["_valid_record", "read_launch_record", "engine_state", "start", "_read_run_record", "_evidence", "_file_hash", "status"] }
     - { component: "providers.py", file: "ai/core/src/providers.py", change_summary: "FR-02", functions_affected: ["OpenAICompatProvider.await_ready", "AnthropicProvider.await_ready"] }
     - { component: "audits.py, docs.py", file: "ai/", change_summary: "FR-03", functions_affected: ["_sections", "engine_findings", "t08_findings", "_report"] }
     - { component: "orchestrator.py", file: "ai/engine/src/orchestrator.py", change_summary: "FR-05", functions_affected: ["main_async"] }
+    - { component: "manifest.yaml, help-catalogue.yaml, tasks/screen.js", file: "ai/", change_summary: "FR-06", functions_affected: ["STATUS_TIP"] }
   interface_changes: []
 
 dependencies:
@@ -83,7 +90,7 @@ dependencies:
 testing_requirements:
   test_approach: "Unit tests per requirement, mutations, the suite with two Python versions, a short headless smoke."
   test_cases:
-    - "See prompt-ee853b77 testing.unit_tests H1 to H8"
+    - "See prompt-ee853b77 testing.unit_tests H1 to H9"
   regression_scope: ["tests/engine", "tests/webui", "tests/core"]
   validation_criteria:
     - "Full suite passes with Python 3.11 and a newer version, and on the operator's Mac; both checkers 0 errors; mutations killed"
@@ -91,7 +98,7 @@ testing_requirements:
 implementation:
   effort_estimate: "one short session"
   implementation_steps:
-    - "FR-02; FR-03; FR-01; FR-05; FR-04; guide; mutations; smoke; report"
+    - "FR-02; FR-03; FR-01; FR-05; FR-04; FR-06; guide; mutations; smoke; report"
   rollback_procedure: "Revert the implementation commits."
   deployment_notes: "Combined RC1 live check."
 
@@ -108,6 +115,9 @@ version_history:
   - version: "1.1"
     date: "2026-12-22"
     changes: ["Approved by the operator, including the exception to dev/README.md §7.1 rule 3 and one joint verification audit with change-3a3db5d6"]
+  - version: "1.2"
+    date: "2026-12-22"
+    changes: ["FR-06 added: keywords of the task register explained by the manifest; approved by the operator 2026-12-22"]
 
 metadata:
   copyright: "Copyright (c) 2026 William Watson. MIT License."

@@ -39,6 +39,7 @@ reproduction:
     - "F-03: an engine report with a '- No findings.' block and a finding that stands only on a '#' line; a T08 record with a repeated severity key or a repeated findings key: the finding is not listed and the audit can be closed."
     - "F-04: mutation V9 (keys in key names of tool arguments are not replaced) survives."
     - "O-01: an ordinary loop run that ships while ai/state/audit-report.md exists is archived as an audit report that no auditor wrote."
+    - "FR-17-01 (report-3a3db5d6 §1.0 item 2): the explanations of the task register's keywords are in the GUI's help catalogue (register.status-*), not in the governance model's manifest."
   frequency: "always"
 
 behavior:
@@ -57,12 +58,15 @@ resolution:
 traceability:
   design_refs: ["design-7d400678 v1.30"]
   change_refs: ["change-ee853b77", "change-9dac8a16"]
-  test_refs: ["audit-9dac8a16-verification-2026-12-22"]
+  test_refs: ["audit-9dac8a16-verification-2026-12-22", "report-3a3db5d6 §1.0 item 2"]
 
 version_history:
   - version: "1.0"
     date: "2026-12-22"
     changes: ["Initial issue"]
+  - version: "1.1"
+    date: "2026-12-22"
+    changes: ["Open part of FR-17-01 added (operator decision 2026-12-22)"]
 
 metadata:
   copyright: "Copyright (c) 2026 William Watson. MIT License."

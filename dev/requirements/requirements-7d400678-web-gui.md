@@ -3,7 +3,7 @@
 Created: 2026 November 30
 
 **UUID:** `7d400678`
-**Status:** Approved 2026-11-30 (v1.0). v1.1 approved 2026-12-19.
+**Status:** Approved 2026-11-30 (v1.0). v1.1 approved 2026-12-19. v1.2 approved 2026-12-22.
 **Proposal:** `dev/proposals/proposal-5bcd46ad-ai-go-pivot.md` v0.12, §7.0 Phase 3 (D-17)
 **Prototype:** `dev/mockups/webui-prototype.html` (interactive, simulated data)
 **Superseded for the GUI:** `dev/requirements/requirements-0c6aedee-project-overwatch.md` CON-07 (read-only) and the static-HTML, no-server architecture (D-17)
@@ -137,7 +137,7 @@ The GUI serves downstream projects only. Development of AI-G&O itself continues 
 
 | ID | Requirement |
 |---|---|
-| FR-05-01 | The GUI builds each new document from its template: it generates the identifier, date, iteration, coupled references, Table of Contents, Version History and copyright line. The planner supplies the remaining fields and groups. |
+| FR-05-01 | The GUI builds each new document from its template: it generates the identifier, date, iteration, coupled references, Version History (where the template has one) and copyright line. A document that consists of one YAML block has no Table of Contents. The planner supplies the remaining fields and groups. |
 | FR-05-02 | The Documents screen lists the governance documents of all work items and opens one in its YAML structure, with generated fields marked. |
 | FR-05-03 | A proposal is shown with its proposed content highlighted: the whole document for a new document, the affected group for a revision. |
 | FR-05-04 | Each group of an open document has an "Ask planner to revise" action, which sends the request to the work item's session. |
@@ -448,6 +448,7 @@ Design, test and code traceability entries are added when those documents exist.
 
 | Version | Date | Description |
 |---|---|---|
+| 1.2 | 2026-12-22 | Approved by the operator 2026-12-22. FR-05-01: no Table of Contents in a document of one YAML block; Version History where the template has one (report-3a3db5d6 §1.0 item 1). |
 | 1.1 | 2026-12-19 | Approved by the operator 2026-12-19. RC1 alignment (operator decisions 2026-12-18): FR-01-10 (composer not covered, LC6-01); FR-03-03 session archive, delete and read-only (R-07); FR-03-05 reasoning level deferred; FR-03-09 Model tab with Planner, Worker and Reviewer sections and its writes; FR-13-03 roles edited in two places; FR-13-05 trace rendering renamed; OQ-02 resolved; V-10 mockup check; out-of-scope rows for reasoning level and slash commands (R-09). |
 | 1.0 | 2026-11-30 | Approved by the operator. Prototype checked in Safari by the operator (cursory). |
 | 0.3 | 2026-11-30 | OQ-05 resolved: Overwatch removed when the GUI is delivered; FR-14-03 and DEP-11 added. All open questions resolved except OQ-02 (to be resolved in testing). |
