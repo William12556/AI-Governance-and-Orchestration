@@ -3174,6 +3174,9 @@ async def main_async(args: argparse.Namespace) -> int:
             return rc
 
         # change-bdc6820f: write scope from the T03 prompt's deliverables (FR-05-01)
+        # change-6a18c2a1 (FR-04): an audit run whose task is not a T03 prompt
+        # (a task file or a task text) writes in the state folder only; the
+        # manifest's writable_paths are not part of that scope.
         project_root = os.getcwd()
         write_scope = None
         if _task_bytes is not None:
@@ -3181,6 +3184,8 @@ async def main_async(args: argparse.Namespace) -> int:
             if _deliverables is not None:
                 write_scope = S.build_write_scope(project_root, _deliverables,
                                                   manifest.writable_paths, state_dir)
+        if write_scope is None and recipe_set == "audit":
+            write_scope = S.build_write_scope(project_root, [], [], state_dir)
         if write_scope is not None:
             console.print(f"[blue]\\[engine] write scope: {escape(write_scope.describe())}[/blue]")
             log.info("write scope: %s", write_scope.describe())
