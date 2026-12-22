@@ -84,6 +84,8 @@ export async function render(api) {
       ui.commit = { hash: c.hash, subject: c.subject, body: '', diff: `Commit: ${e.message}` };
     }
     redraw();
+    const box = root.querySelector('.diff');  // the history lies below the diff card
+    if (box) box.scrollIntoView({ block: 'nearest' });
   }
 
   async function refresh() {
