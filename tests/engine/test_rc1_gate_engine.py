@@ -12,6 +12,8 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import json
+import os
 from pathlib import Path
 
 import pytest
@@ -19,6 +21,7 @@ import yaml
 
 import engine_control
 import providers as P
+from test_engine_mcp import FakePopen, proj, server  # noqa: F401 - fixture
 
 KEY = "KEY0dummy"
 
@@ -172,3 +175,121 @@ def test_h1_the_outputs_of_a_run(engine, capsys, make, error):
     assert rc == 1 and not [t for t in texts if KEY in t]
     for text in (log_text, blocked, detail, "".join(console.out.split())):
         assert "host.invalid:8000/v1" in text
+
+
+# --- H4 to H6 (FR-01; audit-9dac8a16 F-01): links in the state folder; core and engine-mcp ---
+
+MARK = "text-of-the-target"
+STARTED = "2026-12-22T10:00:00+00:00"
+STATE_NAMES = ("run.json", "mcp-run.json", "BLOCKED.md", "STOPPED.md", "work-summary.txt", "awaiting-approval.md")
+
+
+def state_files(folder: Path, kind: str) -> Path:
+    """The state files of a run of this kind, all with MARK, in folder."""
+    folder.mkdir(parents=True, exist_ok=True)
+    live = kind == "live"
+    run = {"pid": os.getpid() if live else 2 ** 22 + 5, "mode": "loop", "started": STARTED,
+           "ended": None if live else STARTED, "rc": None if live else 7,
+           "task_file": f"/{MARK}/prompt-1a2b3c4d-{MARK}.md"}
+    if kind == "stopped":
+        run["stopped"] = MARK
+    launch = {"run_id": MARK, "pid": run["pid"], "mode": "loop", "task": MARK, "log_path": MARK, "access_token": MARK}
+    texts = {"run.json": json.dumps(run), "mcp-run.json": json.dumps(launch), "iteration.txt": "3",
+             **{name: MARK for name in STATE_NAMES[2:]}, "context-budget.md": "Estimated tokens at task start: 9 (77.5%)"}
+    if kind == "shipped":
+        texts[".complete"] = MARK
+    for name, text in texts.items():
+        if name == "BLOCKED.md" and kind == "shipped":
+            continue
+        (folder / name).write_text(text)
+    return folder
+
+
+STATUS = {"live": "running", "blocked": "blocked", "stopped": "stopped", "shipped": "ship"}
+
+
+@pytest.mark.parametrize("linked", ["ai/runtime", "ai"])
+@pytest.mark.parametrize("kind", list(STATUS))
+def test_h5_a_linked_state_folder(proj, tmp_path_factory, kind, linked):  # noqa: F811
+    outside = tmp_path_factory.mktemp("outside")
+    state = proj / "ai" / "runtime"
+    state_files(state, kind)
+    (proj / linked).rename(outside / "moved")
+    (proj / linked).symlink_to(outside / "moved")
+    got = engine_control.engine_state(state, project_root=proj)
+    assert (got["status"], got["iteration"], got["rc"]) == (STATUS[kind], 3, None if kind == "live" else 7)
+    assert got["task_file"] is None and got["task_ref"] is None and got["has_run_record"] is True
+    assert got["blocked_detail"] == (engine_control.NOT_READ if kind == "blocked" else None)
+    assert got.get("stopped_detail") == (engine_control.NOT_READ if kind == "stopped" else None)
+    assert engine_control.read_launch_record(state, project_root=proj) == {}
+    assert engine_control.read_budget(state, project_root=proj) == {
+        "present": True, "status": "unknown", "initial_pct": None}
+    status = server.engine_status(str(proj))
+    assert MARK not in json.dumps(got) + status
+    assert json.loads(status)["pid_alive"] is (kind == "live")
+    # without the project root, for the refusals: as before
+    assert (engine_control.live_run(state) == os.getpid()) is (kind == "live")
+    assert engine_control.engine_state(state)["task_ref"] == f"prompt-1a2b3c4d-{MARK}.md"
+
+
+@pytest.mark.parametrize("word", ["requested", "forced"])
+def test_h5_the_kind_of_a_stop_is_shown(proj, tmp_path_factory, word):  # noqa: F811
+    outside = state_files(tmp_path_factory.mktemp("outside"), "stopped")
+    run = json.loads((outside / "run.json").read_text())
+    (outside / "run.json").write_text(json.dumps({**run, "stopped": word}))
+    (proj / "ai" / "runtime").symlink_to(outside)
+    assert engine_control.engine_state(proj / "ai" / "runtime", project_root=proj)["stopped"] == word
+
+
+@pytest.mark.parametrize("name", STATE_NAMES)
+@pytest.mark.parametrize("kind", list(STATUS))
+def test_h4_a_linked_state_file(proj, tmp_path_factory, kind, name):  # noqa: F811
+    state = state_files(proj / "ai" / "runtime", kind)
+    outside = state_files(tmp_path_factory.mktemp("outside"), kind)
+    for path in state.iterdir():  # the files of the project have other words
+        path.write_text(path.read_text().replace(MARK, "own"))
+    (state / name).unlink(missing_ok=True)
+    (state / name).symlink_to(outside / name)
+    got = engine_control.engine_state(state, project_root=proj)
+    launch = engine_control.read_launch_record(state, project_root=proj)
+    assert MARK not in json.dumps([got, launch]) + server.engine_status(str(proj))
+    if name == "run.json":  # present and not valid
+        assert got["has_run_record"] is False and got["rc"] is None
+    if name == "mcp-run.json":  # absent
+        assert launch == {} and "run_id" not in json.loads(server.engine_status(str(proj)))
+    assert engine_control._valid_record(state)[0] is True
+
+
+def test_h6_start_replaces_a_linked_launch_record(proj, tmp_path_factory, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(engine_control.subprocess, "Popen", FakePopen)
+    target = tmp_path_factory.mktemp("outside") / "target.json"
+    target.write_text(MARK)
+    state = proj / "ai" / "runtime"
+    state.mkdir()
+    launch = state / "mcp-run.json"
+    launch.symlink_to(target)
+    record, _ = engine_control.start(proj, mode="reviewer", task="review", worker_model="wm")
+    assert target.read_text() == MARK and not launch.is_symlink()
+    assert json.loads(launch.read_text()) == record and tuple(record) == engine_control.LAUNCH_FIELDS
+    assert engine_control.live_run(state, pid_alive=lambda pid: pid == record["pid"]) == record["pid"]
+
+
+@pytest.mark.parametrize("where", ["root through a link", "outside", "outside through a link"])
+def test_h6_texts_of_other_folders_are_shown(proj, tmp_path_factory, where):  # noqa: F811
+    outside = tmp_path_factory.mktemp("outside")
+    root, state = proj, outside / "state"
+    if where.startswith("root"):
+        root = outside / "link"
+        root.symlink_to(proj)
+        state = root / "ai" / "runtime"
+    state_files(state, "blocked")
+    if where.endswith("outside through a link"):
+        (outside / "link").symlink_to(state)
+        state = outside / "link"
+    if state.is_relative_to(outside) and root == proj:
+        (proj / "ai" / "config.yaml").write_text(yaml.safe_dump({"loop": {"state_dir": str(state)}}))
+    got = engine_control.engine_state(state, project_root=root)
+    assert got["blocked_detail"] == MARK and got["task_ref"] == f"prompt-1a2b3c4d-{MARK}.md"
+    assert engine_control.read_launch_record(state, project_root=root)["task"] == MARK
+    assert json.loads(server.engine_status(str(root)))["task"] == MARK
+    assert engine_control.read_budget(state, project_root=root)["initial_pct"] == 77.5

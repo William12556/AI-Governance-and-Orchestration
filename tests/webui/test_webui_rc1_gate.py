@@ -10,16 +10,28 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import json
+import os
 from pathlib import Path
 
 import pytest
+import yaml
 
 import docs
+import engine_control
+import fixture_project as fx
 import providers
+from chat import context, reviews
+from chat_support import StubProvider, factory_for
+from proposal_support import MANIFEST
 from services import audits as audits_service
 from test_webui_audits import ENGINE_REL, T08_REL, chat_app, post
 from test_webui_audits import root as audit_root  # noqa: F401 - fixture
-from webui_support import headers, with_client
+from test_webui_engine_screen import app_and_routes, post_headers  # noqa: F401 - fixture
+from test_webui_engine_screen import root as engine_root  # noqa: F401 - fixture
+from test_webui_hardening_services import engine_app, write  # noqa: F401 - fixture
+from test_webui_rc1_remediation import RUN, both  # noqa: F401 - fixture
+from webui_support import PORT, TOKEN, headers, with_client
 
 KEY = "KEY0dummy"
 UNREADABLE, NO_ENTRY = audits_service.UNREADABLE, audits_service.NO_ENTRY
@@ -177,3 +189,190 @@ def test_h3_close_waits_for_the_repeated_key(server, audit_root):  # noqa: F811
     answers = with_client(app, go)
     assert [s for s, _ in answers] == [409, 200, 200], answers
     assert "F-1" in answers[0][1]["error"]
+
+
+# --- H4 to H6 (FR-01; audit-9dac8a16 F-01): links in the state folder ---
+
+MARK = "text-of-the-target"
+STARTED = "2026-12-22T10:00:00+00:00"
+STATUS = {"live": "running", "blocked": "blocked", "stopped": "stopped", "shipped": "ship"}
+RECORDS = ("run.json", "mcp-run.json", "BLOCKED.md", "STOPPED.md")
+VIEWS = ("/api/engine/", "/api/dashboard/", "/api/items/")
+PID = os.getpid()  # a live process
+
+
+@pytest.fixture
+def root(request) -> Path:
+    """The project of the imported fixture 'app_and_routes'."""
+    return request.getfixturevalue("engine_root")
+
+
+def state_files(folder: Path, kind: str, word: str = MARK) -> Path:
+    """The state files of a run of this kind for work item B, all with word, in folder."""
+    folder.mkdir(parents=True, exist_ok=True)
+    live = kind == "live"
+    run = {"pid": PID if live else 2 ** 22 + 5, "mode": "loop", "started": STARTED,
+           "ended": None if live else STARTED, "rc": None if live else 7,
+           "task_file": f"/{word}/prompt-{fx.B}-{word}.md"}
+    if kind == "stopped":
+        run["stopped"] = word
+    launch = {"run_id": word, "pid": run["pid"], "mode": "loop", "task": f"{word}/prompt-{fx.B}-{word}.md",
+              "log_path": word, "access_token": word, "overrides": {"worker": word, "access_token": word}}
+    texts = {"run.json": json.dumps(run), "mcp-run.json": json.dumps(launch), "iteration.txt": "3",
+             "STOPPED.md": word, "work-summary.txt": word, "awaiting-approval.md": word,
+             "context-budget.md": f"{word}\nEstimated tokens at task start: 9 (77.5%)"}
+    if kind == "blocked":
+        texts["BLOCKED.md"] = word
+    if kind == "shipped":
+        texts[".complete"] = word
+    for name, text in texts.items():
+        (folder / name).write_text(text)
+    return folder
+
+
+def planner_texts(root: Path) -> str:
+    """What a request to the planner and a review hold of item B's engine run."""
+    found = context.item_status(root, MANIFEST, fx.B)
+    shipped = {**found, "engine": {"status": "ship", "rc": 0}, "approvals": ["accept"]}
+    evidence = context._evidence(root, MANIFEST, shipped)
+    return json.dumps([context.context_block(root, MANIFEST, found), evidence,
+                       context.context_block(root, MANIFEST, {**shipped, "evidence": evidence}),
+                       reviews.build_review(root, MANIFEST, shipped, "accept", False)])
+
+
+def views(app, root: Path) -> list:
+    async def go(client):
+        out = []
+        for path in VIEWS:
+            r = await client.get(path, headers=headers())
+            out.append((r.status, await r.text()))
+        r = await client.post("/api/chat/summary", json={}, headers=post_headers())
+        return [*out, (r.status, await r.text())]
+    return with_client(app, go)
+
+
+@pytest.mark.parametrize("name", [*RECORDS, "all"])
+@pytest.mark.parametrize("kind", list(STATUS))
+def test_h4_linked_state_files(both, tmp_path_factory, kind, name):  # noqa: F811
+    root, app = both
+    outside = state_files(tmp_path_factory.mktemp("outside"), kind)
+    state = state_files(root / "ai" / "state", kind, "own")
+    for path in list(state.iterdir()):
+        if name in ("all", path.name) and (outside / path.name).exists():
+            path.unlink()
+            path.symlink_to(outside / path.name)
+    answers = views(app, root)
+    assert [s for s, _ in answers] == [200] * 4
+    assert not [t for _, t in answers if MARK in t] and MARK not in planner_texts(root)
+    view = json.loads(answers[0][1])
+    if name in ("mcp-run.json", "all"):
+        assert view["record"] == {} and view["overrides"] == {}
+    if name in ("run.json", "all"):
+        assert view["engine"]["has_run_record"] is False
+    elif name != "BLOCKED.md":
+        assert view["engine"]["status"] == STATUS[kind] and "own" in view["engine"]["task_ref"]
+
+
+@pytest.mark.parametrize("linked", ["ai/state", "ai"])
+@pytest.mark.parametrize("kind", list(STATUS))
+def test_h5_linked_state_folder(both, tmp_path_factory, kind, linked):  # noqa: F811
+    root, app = both
+    state_files(root / "ai" / "state", kind)
+    outside = tmp_path_factory.mktemp("outside") / "moved"
+    (root / linked).rename(outside)
+    (root / linked).symlink_to(outside)
+    answers = views(app, root)
+    assert [s for s, _ in answers] == [200] * 4
+    assert not [t for _, t in answers if MARK in t] and MARK not in planner_texts(root)
+    for _, text in answers[:2]:
+        engine = json.loads(text)["engine"]
+        assert (engine["status"], engine["iteration"], engine["rc"]) == (STATUS[kind], 3, None if kind == "live" else 7)
+        assert engine["task_ref"] is None and engine["task_file"] is None
+    view = json.loads(answers[0][1])
+    assert view["record"] == {} and view["budget"] == {"present": True, "status": "unknown", "initial_pct": None}
+    if kind in ("blocked", "stopped"):
+        assert view["engine"][f"{kind}_detail"] == engine_control.NOT_READ
+
+
+@pytest.mark.parametrize("linked", ["ai/state", "ai"])
+def test_h5_refusals_during_a_live_run(server, both, tmp_path_factory, linked):  # noqa: F811
+    root, app = both
+    state_files(root / "ai" / "state", "live")
+    outside = tmp_path_factory.mktemp("outside") / "moved"
+    (root / linked).rename(outside)
+    (root / linked).symlink_to(outside)
+
+    async def go(client):
+        return [await post(client, path, body) for path, body in (
+            ("/api/engine/start", {"uuid": fx.B}), ("/api/tests/run", RUN),
+            ("/api/chat/roles", {"role": "worker", "model": "local/m-2"}))]
+
+    svc = app[server.CHAT_KEY]
+    svc.providers.factory = factory_for(StubProvider(models=["m-2"]))
+    answers = with_client(app, go)
+    assert [s for s, _ in answers] == [409, 409, 409], answers
+    assert all("running" in b["error"] or "in progress" in b["error"] for _, b in answers)
+
+
+def test_h4_evidence(audit_root, tmp_path_factory):  # noqa: F811
+    root = audit_root
+    outside = state_files(tmp_path_factory.mktemp("outside"), "shipped")
+    state = state_files(root / "ai" / "state", "shipped", "own")
+    item = {"uuid": fx.B, "engine": {"status": "ship", "rc": 0}, "approvals": ["accept"]}
+    own = {name: "own" for name in reviews.EVIDENCE_FILES}
+    assert context._evidence(root, MANIFEST, item) == own
+    bound = reviews.binding_of(root, MANIFEST, item, "accept")
+    for name in reviews.EVIDENCE_FILES:
+        (state / name).unlink()
+        assert context._evidence(root, MANIFEST, item) == {**own, name: None}
+        (state / name).symlink_to(outside / name)
+        assert context._evidence(root, MANIFEST, item) == {**own, name: engine_control.NOT_READ}
+        assert reviews.changed({"binding": bound}, reviews.binding_of(root, MANIFEST, item, "accept")) \
+            == "engine evidence changed"
+        (state / name).unlink()
+        (state / name).mkdir()  # no regular file
+        assert context._evidence(root, MANIFEST, item) == {**own, name: engine_control.NOT_READ}
+        (state / name).rmdir()
+        (state / name).write_text("own")
+    # the same content behind a linked folder counts as changed; a folder outside the project is read
+    state.rename(outside / "moved")
+    state.symlink_to(outside / "moved")
+    assert context._evidence(root, MANIFEST, item) == {name: engine_control.NOT_READ for name in own}
+    assert reviews.changed({"binding": bound}, reviews.binding_of(root, MANIFEST, item, "accept")) \
+        == "engine evidence changed"
+    config = yaml.safe_load((root / "ai" / "config.yaml").read_text())
+    config["loop"] = {"state_dir": str(outside / "moved")}
+    (root / "ai" / "config.yaml").write_text(yaml.safe_dump(config))
+    assert context._evidence(root, MANIFEST, item) == own
+    assert reviews.changed({"binding": bound}, reviews.binding_of(root, MANIFEST, item, "accept")) is None
+
+
+@pytest.mark.parametrize("overrides, shown", [
+    ({"worker": "m-9", "reviewer": {"x": MARK}, "access_token": MARK}, {"worker": "m-9"}), ([MARK], {})])
+def test_h4_the_known_fields_of_the_launch_record(both, overrides, shown):  # noqa: F811
+    root, app = both
+    write(root, "ai/state/mcp-run.json", json.dumps({
+        "pid": PID, "mode": "loop", "task": 5, "access_token": MARK, "overrides": overrides}))
+    status, text = views(app, root)[0]
+    view = json.loads(text)
+    assert status == 200 and MARK not in text and view["overrides"] == shown
+    assert view["record"] == {"pid": PID, "mode": "loop", "task": 5, **({"overrides": shown} if shown else {})}
+
+
+@pytest.mark.parametrize("where", ["root through a link", "outside"])
+def test_h6_texts_of_other_folders_are_shown(server, engine_root, tmp_path_factory, where):  # noqa: F811
+    outside = tmp_path_factory.mktemp("outside")
+    root, state = engine_root, outside / "state"
+    if where.startswith("root"):
+        root = outside / "link"
+        root.symlink_to(engine_root)
+        state = root / "ai" / "state"
+    else:
+        config = yaml.safe_load((root / "ai" / "config.yaml").read_text()) or {}
+        config["loop"] = {"state_dir": str(state)}
+        (root / "ai" / "config.yaml").write_text(yaml.safe_dump(config))
+    state_files(state, "blocked")
+    answers = views(server.create_app(root, TOKEN, PORT), root)
+    engine, dashboard = (json.loads(answers[n][1])["engine"] for n in (0, 1))
+    assert engine["blocked_detail"] == dashboard["blocked_detail"] == MARK
+    assert engine["task_ref"] == f"prompt-{fx.B}-{MARK}.md" and json.loads(answers[0][1])["record"]["run_id"] == MARK

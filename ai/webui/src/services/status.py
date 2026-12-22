@@ -227,8 +227,8 @@ def _dashboard(project_root: str | Path, manifest, work: dict[str, Any],
     """dashboard() without the session entries (the cached part)."""
     now = time.time() if now is None else now
     state_dir = paths.state_dir(project_root)
-    engine = engine_control.engine_state(state_dir)
-    budget = engine_control.read_budget(state_dir)
+    engine = engine_control.engine_state(state_dir, project_root=project_root)  # change-ee853b77 (FR-01)
+    budget = engine_control.read_budget(state_dir, project_root=project_root)
     git = git_info(project_root)
     all_items = work["items"]
     # change-b572aa29: closed items add no Waiting for you entry and no notice.
@@ -350,7 +350,7 @@ def rc1_entries(project_root: str | Path) -> list[dict[str, Any]]:
     entry outside a git repository or when git cannot run. Blocking.
     """
     out: list[dict[str, Any]] = []
-    engine = engine_control.engine_state(paths.state_dir(project_root))
+    engine = engine_control.engine_state(paths.state_dir(project_root), project_root=project_root)  # change-ee853b77
     if engine.get("status") == "stopped":
         task = engine.get("task_ref")  # without a run record no task is named, as for blocked
         out.append({"kind": "stopped", "text": f"Engine run stopped: {task}" if task else "Engine run stopped"})

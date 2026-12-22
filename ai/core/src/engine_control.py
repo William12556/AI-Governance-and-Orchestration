@@ -51,6 +51,13 @@ change-9dac8a16 (FR-03; audit-a0ffeb1d F-02): run logs, the state texts and
 the context budget are read through plainfiles, so no symbolic link in the
 state folder or the archive shows a file outside them.
 
+change-ee853b77 (FR-01; audit-9dac8a16 F-01): so are run.json and
+mcp-run.json. With project_root given, engine_state, read_launch_record and
+read_budget return no text, task name or percentage of a state folder that is
+or passes through a link; the status, the iteration and the exit code are
+determined as always, since the refusals during a run depend on them.
+read_state_file is the same read for the web GUI.
+
 This module imports no other framework component (ai/core/README.md §2.0),
 only the core modules atomic, paths and plainfiles.
 """
@@ -58,6 +65,7 @@ only the core modules atomic, paths and plainfiles.
 from __future__ import annotations
 
 import datetime
+import errno
 import json
 import os
 import re
@@ -96,6 +104,9 @@ STATE_FILES = [
 STOP_FILE = "STOP"
 STOPPED_FILE = "STOPPED.md"
 LAUNCH_RECORD = "mcp-run.json"
+# change-ee853b77 (FR-01): the fields start() writes; the Engine screen gets no other
+LAUNCH_FIELDS = ("run_id", "pid", "mode", "task", "started_at", "log_path", "overrides")
+STOP_KINDS = ("requested", "forced")  # change-ee853b77 (FR-01): run.json's stopped
 ORCHESTRATOR_REL = "ai/engine/src/orchestrator.py"
 CONFIG_REL = "ai/config.yaml"
 WORKSPACE_REL = "ai/workspace"
@@ -153,12 +164,24 @@ def pid_alive(pid: int) -> bool:
     return True
 
 
-def _read_plain(path: Path) -> str:
+def linked_folder(project_root: str | os.PathLike | None, folder: str | os.PathLike) -> bool:
     """
-    change-9dac8a16 (FR-03): the text of a state file through open_plain. The
-    engine replaces these files while it runs; a file replaced by another
-    regular file during the open is opened again.
+    change-ee853b77 (FR-01): folder is or passes through a link below the
+    project root. False without project_root and for a folder outside the
+    project, which the operator configures.
     """
+    return project_root is not None and plainfiles.plain_folder(project_root, folder)[1] == plainfiles.LINKED
+
+
+def read_state_file(path: str | os.PathLike, project_root: str | os.PathLike | None = None) -> bytes:
+    """
+    change-9dac8a16 (FR-03): the content of a state file through open_plain.
+    The engine replaces these files while it runs; a file replaced by another
+    regular file during the open is opened again. NotPlainError for a link and
+    for no regular file, and, with project_root, for a file in a linked_folder
+    (change-ee853b77, FR-01; checked after the open).
+    """
+    path = Path(path)
     for attempt in range(5):
         try:
             fd = plainfiles.open_plain(path)
@@ -167,8 +190,15 @@ def _read_plain(path: Path) -> str:
                 raise
             continue
         with os.fdopen(fd, "rb") as fh:
-            return fh.read().decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
+            if linked_folder(project_root, path.parent):
+                raise plainfiles.NotPlainError(errno.ELOOP, plainfiles.LINKED, str(path))
+            return fh.read()
     raise AssertionError("not reached")
+
+
+def _read_plain(path: Path) -> str:
+    """The text of a state file (read_state_file, change-9dac8a16 FR-03)."""
+    return read_state_file(path).decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
 
 
 def _read_text(path: Path) -> str | None:
@@ -182,12 +212,15 @@ def _read_text(path: Path) -> str | None:
 
 
 def _valid_record(state_dir: Path) -> tuple[bool, dict | None]:
-    """(run.json exists, the record if valid): pid an int (not bool), ended null or a string."""
+    """
+    (run.json exists, the record if valid): pid an int (not bool), ended null
+    or a string. A link is not valid (change-ee853b77, FR-01).
+    """
     path = state_dir / RUN_RECORD
     if not path.exists():
         return False, None
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(_read_plain(path))
     except Exception:  # noqa: BLE001
         return True, None
     if (isinstance(data, dict)
@@ -198,7 +231,8 @@ def _valid_record(state_dir: Path) -> tuple[bool, dict | None]:
 
 
 def engine_state(state_dir: str | os.PathLike,
-                 pid_alive: Callable[[int], bool] = pid_alive) -> dict[str, Any]:
+                 pid_alive: Callable[[int], bool] = pid_alive, *,
+                 project_root: str | os.PathLike | None = None) -> dict[str, Any]:
     """
     The engine status of a state folder (rules of change-86c958dd).
 
@@ -212,12 +246,17 @@ def engine_state(state_dir: str | os.PathLike,
 
     Returns status, iteration, task_ref, task_file, rc, blocked_detail and
     has_run_record. pid_alive is injectable for tests.
+
+    change-ee853b77 (FR-01): with project_root, a state folder that is or
+    passes through a link gives status, iteration and rc only: its texts are
+    NOT_READ, task_file and task_ref None.
     """
     folder = Path(state_dir)
     out: dict[str, Any] = {"status": "idle", "iteration": None, "task_ref": None, "task_file": None,
                            "rc": None, "blocked_detail": None, "has_run_record": False}
     if not folder.is_dir():
         return out
+    linked = linked_folder(project_root, folder)
 
     blocked_content = _read_text(folder / "BLOCKED.md")
     complete_content = _read_text(folder / ".complete")
@@ -275,14 +314,19 @@ def engine_state(state_dir: str | os.PathLike,
         if isinstance(record.get("rc"), int) and not isinstance(record.get("rc"), bool):
             rc = record["rc"]
         task_ref = os.path.basename(task_file) if task_file else "text task"
+    if linked:
+        task_file = task_ref = None
+
+    def shown(text: str | None) -> str | None:
+        return NOT_READ if linked and text else text
 
     out.update(status=status, iteration=iteration, task_ref=task_ref, task_file=task_file, rc=rc,
                # an earlier run's BLOCKED.md is not shown while ended or running (change-d4f527e7)
-               blocked_detail=blocked_content if status == "blocked" else None,
+               blocked_detail=shown(blocked_content) if status == "blocked" else None,
                has_run_record=record is not None)
     if status == "stopped":  # change-4ada53af (FR-02): key only for a stopped run
-        out["stopped_detail"] = _read_text(folder / STOPPED_FILE)
-        out["stopped"] = record.get("stopped")
+        out["stopped_detail"] = shown(_read_text(folder / STOPPED_FILE))
+        out["stopped"] = record.get("stopped") if not linked or record.get("stopped") in STOP_KINDS else NOT_READ
     return out
 
 
@@ -296,12 +340,14 @@ def _percent(pattern: str, text: str) -> float | None:
         return None
 
 
-def read_budget(state_dir: str | os.PathLike) -> dict[str, Any]:
+def read_budget(state_dir: str | os.PathLike, *,
+                project_root: str | os.PathLike | None = None) -> dict[str, Any]:
     """
     The context budget of context-budget.md.
 
     No file → present false, status unknown. An unreadable file, or a link
-    (change-9dac8a16, FR-03) → unknown.
+    (change-9dac8a16, FR-03) → unknown; so, with project_root, a file in a
+    linked_folder (change-ee853b77, FR-01).
     No initial-load percentage (a static report) → ok without a percentage.
     Otherwise abort when initial ≥ abort, warn when initial ≥ warn, else ok.
     """
@@ -309,7 +355,7 @@ def read_budget(state_dir: str | os.PathLike) -> dict[str, Any]:
     if not path.exists():
         return {"present": False, "status": "unknown", "initial_pct": None}
     try:
-        text = _read_plain(path)
+        text = read_state_file(path, project_root).decode("utf-8", errors="replace")
     except Exception:  # noqa: BLE001
         return {"present": True, "status": "unknown", "initial_pct": None}
 
@@ -400,11 +446,15 @@ def _now() -> str:
     return datetime.datetime.now().astimezone().isoformat(timespec="seconds")
 
 
-def read_launch_record(state_dir: str | os.PathLike) -> dict:
-    """mcp-run.json as a dict; {} when absent or unreadable."""
+def read_launch_record(state_dir: str | os.PathLike, *,
+                       project_root: str | os.PathLike | None = None) -> dict:
+    """
+    mcp-run.json as a dict; {} when absent or unreadable, for a link and, with
+    project_root, in a linked_folder (change-ee853b77, FR-01).
+    """
     path = Path(state_dir) / LAUNCH_RECORD
     try:
-        data = json.loads(path.read_text())
+        data = json.loads(read_state_file(path, project_root))
     except Exception:  # noqa: BLE001
         return {}
     return data if isinstance(data, dict) else {}
@@ -498,17 +548,12 @@ def start(project_root: str | os.PathLike, *, mode: str, task: str,
     with open(log_path, "w") as log_fh:
         proc = subprocess.Popen(cmd, cwd=str(root), stdout=log_fh, stderr=log_fh,
                                 start_new_session=True)  # detach from the caller's process group
-    record = {
-        "run_id": run_id,
-        "pid": proc.pid,
-        "mode": mode,
-        "task": task,
-        "started_at": datetime.datetime.now().isoformat(timespec="seconds"),
-        "log_path": log_path,
-    }
-    if overrides:
-        record["overrides"] = overrides
-    (state_dir / LAUNCH_RECORD).write_text(json.dumps(record, indent=2))
+    started_at = datetime.datetime.now().isoformat(timespec="seconds")
+    record = dict(zip(LAUNCH_FIELDS, (run_id, proc.pid, mode, task, started_at, log_path, overrides), strict=True))
+    if not overrides:
+        del record["overrides"]
+    # change-ee853b77 (FR-01): a link is replaced, not followed; the pid would be written to its target
+    atomic.write_atomic(state_dir / LAUNCH_RECORD, json.dumps(record, indent=2))
     return record, proc
 
 

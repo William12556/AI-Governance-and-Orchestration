@@ -334,7 +334,8 @@ def _items(project_root: str | Path, manifest) -> dict[str, Any]:
     commits = commit_times(project_root, prefix) if in_git else {}
     dirty = dirty_paths(project_root, prefix) if in_git else set()
     now = time.time()
-    engine = engine_control.engine_state(paths.state_dir(project_root))  # change-6e97d1c0 amendment 1
+    engine = engine_control.engine_state(paths.state_dir(project_root),  # change-6e97d1c0 amendment 1
+                                         project_root=project_root)  # change-ee853b77 (FR-01)
     built = [_build(project_root, manifest, report.work_items[u], commits, dirty, in_git, now, engine)
              for u in sorted(report.work_items)]
     return {"items": built, "warnings": list(report.warnings)}

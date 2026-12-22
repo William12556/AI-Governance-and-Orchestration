@@ -49,7 +49,6 @@ _CONFIG_REL       = "ai/config.yaml"
 # for projects not propagated since the move.
 _STAGES_RELS      = ("ai/core/src/stages.py", "ai/engine/src/stages.py")
 _WORKSPACE_REL    = "ai/workspace"
-_RUN_RECORD       = "mcp-run.json"
 _PROMPT_NAME      = re.compile(r"prompt-[0-9a-f]{8}-.+\.md")  # fullmatch (change-82dbf16a F2-01)
 _TRACKED_MODES    = ("loop", "worker")
 
@@ -117,14 +116,12 @@ def _task_document_error(root: Path, task: str) -> str | None:
     return engine_control.task_document_error(root, task)
 
 
-def _read_run_record(state_dir: Path) -> dict:
-    path = state_dir / _RUN_RECORD
-    if path.exists():
-        try:
-            return json.loads(path.read_text())
-        except Exception:
-            return {}
-    return {}
+def _read_run_record(state_dir: Path, root: Path | None = None) -> dict:
+    """
+    The launch record, {} without a readable one; with root, also when the
+    state folder is or passes through a link (change-ee853b77, FR-01).
+    """
+    return engine_control.read_launch_record(state_dir, project_root=root)
 
 
 def _pid_alive(pid: int, root: str | None = None) -> bool:
@@ -203,11 +200,12 @@ def engine_status(project_dir: str) -> str:
     except ValueError as exc:
         return json.dumps({"error": str(exc)})
 
-    record = _read_run_record(state_dir)
+    record = _read_run_record(state_dir, root)  # change-ee853b77 (FR-01): no text of a linked state folder
+    pid = _read_run_record(state_dir).get("pid")
 
     pid_alive = False
-    if record.get("pid"):
-        pid_alive = _pid_alive(record["pid"], str(root))
+    if pid:
+        pid_alive = _pid_alive(pid, str(root))
 
     # change-1577d969: shared helpers in ai/core/src/engine_control.py; only a
     # regular .complete counts (change-82dbf16a iteration 5, audit F4-01).

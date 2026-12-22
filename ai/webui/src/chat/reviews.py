@@ -49,6 +49,7 @@ from typing import Any
 
 import engine_control
 import paths
+import plainfiles
 import stages
 from services import items as items_service
 from services import writer
@@ -61,6 +62,7 @@ MAX_ASSESSMENT_CHARS = 4000
 OPEN, APPROVED, FAILED = "open", "approved", "failed"
 SUPERSEDED = "superseded"  # change-81d5b289 (FR-04)
 EVIDENCE_FILES = ("work-summary.txt", "awaiting-approval.md")  # change-81d5b289 (FR-03): state folder
+NOT_REGULAR = "not a regular file"  # change-ee853b77 (FR-01): in place of a blob hash
 NO_BINDING = "opened before document binding"
 NOT_NEEDED = "the stage no longer needs approval"
 
@@ -203,9 +205,16 @@ def open_all(store: Any) -> list[dict]:
 
 # --- binding (change-81d5b289, FR-03) ---
 
-def _file_hash(path: Path) -> str | None:
+def _file_hash(root: Path, path: Path) -> str | None:
+    """
+    The blob hash of an evidence file; None without one; NOT_REGULAR for a
+    link, a file in a linked folder and no regular file, so that a file
+    replaced by a link counts as changed (change-ee853b77, FR-01).
+    """
     try:
-        return stages.blob_hash(str(path))
+        return stages.blob_hash_bytes(engine_control.read_state_file(path, root))
+    except plainfiles.NotPlainError:
+        return NOT_REGULAR
     except OSError:
         return None
 
@@ -230,9 +239,9 @@ def binding_of(project_root: str | Path, manifest: Any, item: dict, stage: str,
             documents = {}
         return {"documents": documents}
     folder = paths.state_dir(root)
-    found = engine_control.engine_state(folder)
+    found = engine_control.engine_state(folder, project_root=root)
     return {"engine": {"status": found.get("status"), "rc": found.get("rc")},
-            "files": {name: _file_hash(folder / name) for name in EVIDENCE_FILES}}
+            "files": {name: _file_hash(root, folder / name) for name in EVIDENCE_FILES}}
 
 
 def changed(review: dict, current: dict) -> str | None:
@@ -291,7 +300,7 @@ def build_review(project_root: str | Path, manifest: Any, item: dict, stage: str
             findings = [e.message]  # the linter could not run; the card shows why
     engine = None
     if not manifest.stage(stage).evidence:
-        found = engine_control.engine_state(paths.state_dir(root))
+        found = engine_control.engine_state(paths.state_dir(root), project_root=root)
         engine = {"status": found.get("status"), "rc": found.get("rc")}
     return {"id": new_review_id(), "uuid": item["uuid"], "stage": stage, "documents": documents,
             "findings": findings, "engine": engine, "planner": planner, "state": OPEN,
