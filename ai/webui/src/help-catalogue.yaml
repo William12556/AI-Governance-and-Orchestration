@@ -11,7 +11,7 @@
 #   search, text, textarea). Ids stage.<id>, status.<name> and doc.<kind>
 #   take their text from the governance model's manifest help.
 # change-6a18c2a1 (FR-01): entries of the Task register and Audits screens.
-# Only the Settings screen (batch B2) still has to add its own entries.
+# change-3da86f31 (FR-07): entries of the Settings screen.
 
 screens:
   dashboard:
@@ -50,6 +50,10 @@ screens:
     title: Git
     purpose: "Uncommitted changes by work item, commit, push and history."
     anchor: 120-git
+  settings:
+    title: Settings
+    purpose: "Project settings in ai/config.yaml, the stored chat data, the release check and the installed screens."
+    anchor: 130-settings
   help:
     title: Help
     purpose: "The guides shipped in ai/, searchable, and the tips switch."

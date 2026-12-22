@@ -8,14 +8,18 @@ ai/config.yaml is a fixture in a temporary folder.
 from __future__ import annotations
 
 import copy
+import json
 import re
 from pathlib import Path
 
 import pytest
 import yaml
 
-from webui_support import REPO, load_server
+from chat_support import StubProvider, factory_for
+from webui_support import HOST_HEADER, PORT, REPO, TOKEN, headers, load_server, with_client
 
+import fixture_project as fx
+from chat import runner
 from manifest import load_manifest, locate_manifest
 from services import config_writer as cw
 from services import settings
@@ -328,3 +332,162 @@ def test_shape(tmp_path):
     assert {e["field"] for e in settings.shape_errors(values, draft)} == {
         "port", "loop.max_iterations", "gates.other", "roles"}
     assert settings.shape_errors(values, None)[0]["field"] == "values"
+
+
+# --- T11: the routes ---
+
+POST_HEADERS = headers(**{"X-AIGO-Token": TOKEN, "Origin": f"http://{HOST_HEADER}"})
+
+
+@pytest.fixture
+def served(server, tmp_path, monkeypatch):
+    """(application, chat service, project root, engine states); the last state is the current one."""
+    root = project_at(fx.build(tmp_path / "proj", MANIFEST))
+    app = server.create_app(root, TOKEN, PORT)
+    svc = app[server.CHAT_KEY]
+    svc.providers.factory = factory_for(StubProvider(models=["m-1", "m-2", "org/m-3", "m-4"]))
+    states = ["idle"]
+    monkeypatch.setattr(runner.engine_control, "engine_state", lambda *a, **k: {"status": states[-1]})
+    return app, svc, root, states
+
+
+def calls(app, *steps) -> list:
+    """The (status, body) of each step: a path for GET, (path, body) for POST, or a function run in between."""
+    async def go(client):
+        out = []
+        for step in steps:
+            if callable(step):
+                out.append(step())
+                continue
+            if isinstance(step, str):
+                r = await client.get(step, headers=headers())
+            else:
+                body = step[1](out) if callable(step[1]) else step[1]
+                r = await client.post(step[0], headers=POST_HEADERS, json=body)
+            out.append((r.status, await r.json()))
+        return out
+    return with_client(app, go)
+
+
+def save(**new):
+    """A POST body from the view of the latest GET or POST answer, with fields changed."""
+    def body(out):
+        view = next(o[1] for o in reversed(out) if isinstance(o, tuple) and "values" in o[1])
+        values = copy.deepcopy(view["values"])
+        for field, value in new.items():
+            group, _, name = field.partition("__")
+            if name:
+                values[group][name] = value
+            else:
+                values[group] = value
+        return {"revision": view["revision"], "values": values}
+    return ("/api/settings/", body)
+
+
+def test_t11_get_save_and_unchanged(served):
+    app, svc, root, _ = served
+    svc._windows[("m-1", "local")] = (0.0, 1)
+    got, saved, same = calls(app, "/api/settings/", save(loop__max_iterations=7, port=9000, planner="local/m-4"), save())
+    assert got == (200, json.loads(json.dumps(settings.view(project_at(root), MANIFEST))))
+    assert (saved[0], saved[1]["saved"]) == (200, True)
+    assert saved[1]["values"]["loop"]["max_iterations"] == 7 and saved[1]["revision"] != got[1]["revision"]
+    assert (same[0], same[1]["saved"], same[1]["revision"]) == (200, False, saved[1]["revision"])
+    assert svc._windows == {} and svc.providers._models is not None  # listed again for the third request
+    assert "SECRET" not in repr((got, saved, same))
+
+
+def test_t11_the_file_after_a_save(served):
+    app, _, root, _ = served
+    calls(app, "/api/settings/", save(loop__max_iterations=7, port=9000, planner="local/m-4"))
+    text = (root / "ai" / "config.yaml").read_text(encoding="utf-8")
+    assert text == (CONFIG.replace("max_iterations: 5 ", "max_iterations: 7 ")
+                    .replace('planner: { provider: local, model: "org/m-3" }',
+                             'port: 9000\n  planner: { provider: "local", model: "m-4" }'))
+
+
+def test_t11_invalid(served):
+    app, _, root, _ = served
+    got, bad, missing, extra, other = calls(
+        app, "/api/settings/", save(**BAD), ("/api/settings/", lambda out: {"revision": out[0][1]["revision"]}),
+        ("/api/settings/", lambda out: {"revision": out[0][1]["revision"], "values": out[0][1]["values"], "x": 1}),
+        save(other=1))
+    assert (bad[0], bad[1]["error"]) == (400, "Settings not saved")
+    assert len(bad[1]["errors"]) == 18 and "changed" not in bad[1]
+    for answer in (missing, extra, other):
+        assert answer[0] == 400 and answer[1]["error"] == "Settings not saved" and answer[1]["errors"]
+    assert other[1]["errors"] == [{"field": "other", "message": "other: unknown field"}]
+    assert (root / "ai" / "config.yaml").read_text(encoding="utf-8") == CONFIG
+
+
+def test_t11_values_field_missing_and_no_json(served):
+    app, _, _, _ = served
+
+    def without_port(out):
+        body = copy.deepcopy(out[0][1])
+        del body["values"]["port"]
+        return {"revision": body["revision"], "values": body["values"]}
+    got = calls(app, "/api/settings/", ("/api/settings/", without_port), ("/api/settings/", [1]),
+                ("/api/settings/", {"revision": 1, "values": {}}))
+    assert [a[0] for a in got] == [200, 400, 400, 400]
+    assert got[1][1]["errors"] == [{"field": "port", "message": "port: missing"}]
+
+
+def test_t11_stale_revision(served):
+    app, _, root, _ = served
+    path = root / "ai" / "config.yaml"
+    got = calls(app, "/api/settings/", lambda: path.write_text(CONFIG + "# hand edit\n", encoding="utf-8"),
+                save(port=9000))
+    assert got[2] == (409, {"error": "Settings not saved", "changed": True, "errors": [
+        {"field": "revision", "message": cw.REVISED}]})
+    assert path.read_text(encoding="utf-8") == CONFIG + "# hand edit\n"
+
+
+def test_t11_refused_layout_names_the_fields(served):
+    app, _, root, _ = served
+    (root / "ai" / "config.yaml").write_text(CONFIG.replace("max_iterations: 5 ", "max_iterations: &m 5 ")
+                                             .replace("[src/, logs/]", "\n  - src/ # x\n  - logs/"), encoding="utf-8")
+    got = calls(app, "/api/settings/", save(loop__max_iterations=6, readable_paths=["logs/"], port=9000,
+                                            gates__pytest="x {targets}"))
+    assert got[1][0] == 409 and "changed" not in got[1][1]
+    assert [e["field"] for e in got[1][1]["errors"]] == ["loop.max_iterations", "readable_paths"]
+
+
+def test_t11_during_an_engine_run(served, monkeypatch):
+    app, _, root, states = served
+    states.append("running")
+    got = calls(app, "/api/settings/", save(roles__worker="local/m-4", port=9000), save(port=9001),
+                save(planner="local/m-4"))
+    assert got[1] == (409, {"error": "Settings not saved", "errors": [
+        {"field": "roles", "message": "Role change refused: an engine run is in progress"}]})
+    assert [a[0] for a in got[2:]] == [200, 200]
+    text = (root / "ai" / "config.yaml").read_text(encoding="utf-8")
+    assert 'model: "m-1"' in text and "port: 9001" in text
+
+
+def test_t11_run_that_starts_while_saving(served, monkeypatch):
+    """The check runs again under the writer lock, directly before the write."""
+    app, _, root, states = served
+    original = cw.apply_many
+
+    def late(*args, **kwargs):
+        states.append("running")
+        return original(*args, **kwargs)
+    monkeypatch.setattr(cw, "apply_many", late)
+    got = calls(app, "/api/settings/", save(roles__worker="local/m-4"))
+    assert got[1][0] == 409 and got[1][1]["errors"][0]["field"] == "roles"
+    assert (root / "ai" / "config.yaml").read_text(encoding="utf-8") == CONFIG
+
+
+ROUTES = [("get", "/api/settings/"), ("post", "/api/settings/")]
+
+
+@pytest.mark.parametrize("method, path", ROUTES)
+def test_t11_every_route_is_protected(served, method, path):
+    async def go(client):
+        out = [(await getattr(client, method)(path, headers=headers(cookie=None))).status]
+        if method == "post":
+            for left_out in ("X-AIGO-Token", "Origin"):
+                sent = {k: v for k, v in POST_HEADERS.items() if k != left_out}
+                out.append((await client.post(path, headers=sent, json={})).status)
+        return out
+    assert set(with_client(served[0], go)) <= {401, 403}

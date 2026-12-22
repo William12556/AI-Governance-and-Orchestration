@@ -1,0 +1,6 @@
+# Settings (design-7d400678 §7.11, §7.13; requirements FR-13; change-3da86f31 FR-03, FR-04)
+id: settings
+label: Settings
+order: 100
+screen: screen.js
+routes: routes.py

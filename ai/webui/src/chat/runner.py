@@ -148,6 +148,11 @@ change-6a18c2a1 (FR-05; audit-af917615 F-06): the operator's audit start is
 recorded in its session as audit_request {target, model} before the request
 is sent. An audit-index proposal of that session for the same target gets
 that model, whatever the planner passed; a successful accept clears it.
+
+change-3da86f31 (FR-03): save_settings() writes the draft of the Settings
+screen: services/settings.py validates it and names the changes, and
+config_writer.apply_many writes them once, under the draft's revision and,
+with a role change, while no engine run is in progress.
 """
 
 from __future__ import annotations
@@ -172,6 +177,7 @@ from services import approvals as approvals_service
 from services import git as git_service  # change-4ada53af (FR-05, FR-06)
 from services import config_writer  # change-b5ecda1f (FR-03 to FR-05)
 from services import items as items_service
+from services import settings as settings_service  # change-3da86f31 (FR-03)
 from services import tasks as tasks_service  # change-af917615 (FR-04)
 from services import writer
 
@@ -838,6 +844,56 @@ class ChatService:
         self._windows.clear()
         config = await asyncio.to_thread(self.providers.config)
         return {"model": key, "window_entry": self._window_entry(config, parts[1])}
+
+    async def save_settings(self, body: Any) -> dict[str, Any]:
+        """
+        POST /api/settings/ {revision, values} (change-3da86f31, FR-03): the
+        whole draft, validated together and written once, or nothing.
+        Returns the new view with saved (False when nothing differed).
+        Raises SettingsError: 400 for another shape or invalid values, 409
+        for a file that changed since revision (changed), a refused layout
+        or a role change while an engine run is in progress.
+        """
+        def refuse(status: int, field: str, message: str, changed: bool = False) -> None:
+            raise settings_service.SettingsError(status, [{"field": field, "message": message}], changed)
+
+        if not isinstance(body, dict) or set(body) != {"revision", "values"}:
+            refuse(400, "values", "the request must hold exactly revision and values")
+        revision, draft = body["revision"], body["values"]
+        if not isinstance(revision, str):
+            refuse(400, "revision", "revision: must be a text")
+        manifest = await asyncio.to_thread(self.manifest)
+        now = await asyncio.to_thread(settings_service.view, self.project_root, manifest)
+        if now["revision"] != revision:
+            refuse(409, "revision", config_writer.REVISED, changed=True)
+        if now["error"]:
+            refuse(409, "values", now["error"])
+        values, locked = now["values"], now["locked"]
+        errors = settings_service.shape_errors(values, draft)
+        if errors:
+            raise settings_service.SettingsError(400, errors)
+        listing = await self.models()
+        errors = await asyncio.to_thread(settings_service.validate, manifest, values, locked, draft, listing)
+        if errors:
+            raise settings_service.SettingsError(400, errors)
+        changes = settings_service.changes(values, draft, now["defaults"], locked)
+        if not changes:
+            return {**now, "saved": False}
+        # the engine's roles are fixed during a run; other settings apply to the next one
+        check = self._refuse_running if any(c["kind"] == "role" for c in changes) else None
+        try:
+            if check is not None:
+                await asyncio.to_thread(check)
+            await asyncio.to_thread(config_writer.apply_many, self.project_root, changes, check, revision)
+        except RequestError as e:
+            refuse(e.status, "roles", e.message)
+        except config_writer.ConfigWriteError as e:
+            raise settings_service.SettingsError(
+                e.status, [{"field": settings_service.field_of(x["key"]), "message": x["message"]}
+                           for x in e.errors], e.changed) from None
+        self.providers.invalidate()
+        self._windows.clear()
+        return {**await asyncio.to_thread(settings_service.view, self.project_root, manifest), "saved": True}
 
     async def load_model(self, key: Any, action: str) -> dict[str, Any]:
         """

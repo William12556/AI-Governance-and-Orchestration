@@ -61,6 +61,7 @@ def test_t10_routes(server, fixture_root):
                        ("audits", "Audits", 70),  # change-af917615 FR-08
                        ("logs", "Logs", 80),  # change-c33c9452 (operator decision 2026-12-19)
                        ("git", "Git", 90),  # change-4ada53af (operator decision 2026-12-19)
+                       ("settings", "Settings", 100),  # change-3da86f31 (FR-03)
                        ("help", "Help", 110)]  # change-9d647a8e (FR-03)
 
     status, ctype, body = got["/api/dashboard/"]
