@@ -1527,6 +1527,10 @@ async def run_phase(
     # worker never writes engine signal files.
     _offered = {t["function"]["name"] for t in tools}
     _protected = S.signal_files(state_dir) if is_worker_phase else frozenset()
+    # change-9dac8a16 (FR-02): nor audit records, also when writable_paths hold
+    # them. A run without a write scope (free text) is left out: an existing
+    # test (A3 of change-6a18c2a1) expects that it writes there.
+    _records = S.record_folders(project_root) if is_worker_phase and write_scope is not None else frozenset()
 
     # Build real tool name list and inject into recipe system prompt
     tool_list = format_tool_signatures(tools)
@@ -1730,7 +1734,8 @@ async def run_phase(
                     log.warning("tool refused tool=%s phase=%s reason=%s",
                                 tc["name"], phase_label or "-", _refusal)
                 # F4 / change-bdc6820f: pre-dispatch write scope validation (FR-05-01, FR-05-04)
-                _violation = (S.check(tc["name"], tc["arguments"], project_root, write_scope, _protected)
+                _violation = (S.check(tc["name"], tc["arguments"], project_root, write_scope, _protected,
+                                      _records)
                               if project_root and not _refusal else None)
                 _scope_err = _violation.message if _violation else None
                 if _violation:

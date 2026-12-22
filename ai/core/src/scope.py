@@ -23,6 +23,9 @@ change-a5bd4fe1 (audit-caab2052 L-02): a write path that cannot be resolved is
 refused.
 change-f7120c1b (FR-02): STOP and STOPPED.md are signal files, so the worker
 can neither write nor delete them; the engine and engine_control still do.
+change-9dac8a16 (FR-02; audit-6a18c2a1 O-01): the worker cannot write in the
+folder of the audit records (AUDIT_FOLDER) that the orchestrator passes to
+check(), except files that the T03 deliverables name.
 """
 
 from __future__ import annotations
@@ -176,6 +179,21 @@ def signal_files(state_dir: str) -> frozenset[str]:
     return frozenset(_real(os.path.join(state_dir, f)).casefold() for f in SIGNAL_FILES)
 
 
+# change-9dac8a16 (FR-02): the audit records below the project root. The engine
+# archives reports there and the GUI records dispositions; neither uses check().
+AUDIT_FOLDER = "ai/workspace/audit"
+
+
+def record_folders(project_root: str) -> frozenset[str]:
+    """
+    change-9dac8a16 (FR-02): the audit folder of the project as check() takes
+    it, case-folded: its place below the project root and, when it or a folder
+    above it is a link, the folder it leads to.
+    """
+    place = os.path.join(_real(project_root), *AUDIT_FOLDER.split("/"))
+    return frozenset({place.casefold(), _real(place).casefold()})
+
+
 def _real(path: str) -> str:
     """Absolute path with symlinks resolved (L-02)."""
     return os.path.realpath(os.path.abspath(path))
@@ -225,13 +243,17 @@ class Violation:
 
 def check(tool_name: str, arguments: dict, project_root: str,
           write_scope: WriteScope | None = None,
-          protected: frozenset[str] = frozenset()) -> Violation | None:
+          protected: frozenset[str] = frozenset(),
+          records: frozenset[str] = frozenset()) -> Violation | None:
     """
     Pre-dispatch check of one tool call. None when allowed or not a write tool.
     Every path a call touches is checked (change-d1f4a83b N2), including the
     source and destination of a move. protected holds resolved paths no write
     may touch (engine signal files, change-82dbf16a H-01). A write call with no
     recognised path argument is refused (M-01).
+    change-9dac8a16 (FR-02): records holds case-folded folders (record_folders)
+    in which no write may land unless write_scope names the exact file; a
+    folder that is or holds one can be created, and nothing else.
     """
     if not is_write_tool(tool_name):
         return None
@@ -263,4 +285,11 @@ def check(tool_name: str, arguments: dict, project_root: str,
             return Violation(target, "outside the declared scope",
                              f"write outside the declared scope: {target}; "
                              f"allowed: {write_scope.describe()}")
+        in_records = any(_within(folded, r) and folded != r for r in records)
+        holds_records = any(_within(r, folded) for r in records)
+        if (in_records and not (write_scope is not None and resolved in write_scope.files)
+                or holds_records and tool_name not in DIRECTORY_TOOLS):
+            return Violation(target, "audit records",
+                             f"write refused: {target} belongs to the audit records; "
+                             f"only the engine and the GUI write there")
     return None
