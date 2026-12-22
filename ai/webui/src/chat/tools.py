@@ -41,11 +41,13 @@ from __future__ import annotations
 import asyncio
 import copy
 import json
+import os
 from pathlib import Path
 from typing import Any, Callable
 
 from providers import ConfigError, validate_timeout
 from services import items as items_service
+from services import logs as logs_service
 
 from chat import proposals, reviews
 
@@ -211,6 +213,21 @@ def guide_files(project_root: str | Path, manifest: Any) -> dict[str, Path]:
                 continue
             out[entry.name] = entry
     return out
+
+
+def guide_text(path: Path) -> str | None:
+    """
+    The text of a guide of guide_files, or None when it is no regular file any
+    more, for example a link put in its place after the discovery
+    (change-a0ffeb1d, FR-01; audit-250201d5 F-02). Used by read_guide here and
+    by services/help.py. OSError when it cannot be read otherwise.
+    """
+    try:
+        fd = logs_service.open_plain(path)
+    except logs_service.NotPlainError:
+        return None
+    with os.fdopen(fd, encoding="utf-8", errors="replace") as f:
+        return f.read()
 
 
 class ToolSet:
@@ -412,9 +429,10 @@ class ToolSet:
     def _read_guide(self, name: Any) -> str:
         # only an exact listed name; no path is ever built from the argument
         path = self.guides.get(name) if isinstance(name, str) else None
-        if path is None:
+        text = guide_text(path) if path is not None else None  # change-a0ffeb1d (FR-01)
+        if text is None:
             return f"Error: unknown guide {name!r}; available: {', '.join(self.guides)}"
-        return path.read_text(encoding="utf-8", errors="replace")
+        return text
 
     def _propose(self, arguments: dict) -> str:
         """

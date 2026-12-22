@@ -36,14 +36,24 @@ contains a backslash is listed in errors and not used; paths are split on
 change-3da86f31 (FR-02): readable_problem() and admitting_root() are the
 rules of one readable path and of one log pattern, shared with the draft of
 the Settings screen (services/settings.py).
+
+change-a0ffeb1d (FR-01; audit-6a770fc6 F-01, F-02): a root (a readable path,
+ai/, the state folder, loop.log_archive_dir) admits files only when no
+component below the project root is a symbolic link (plain_folder);
+otherwise it is named in errors. The project root itself may be reached
+through a link. read() opens the file with open_plain and checks the
+containment again afterwards, so a file or folder replaced between the check
+and the open is not read (KeyError, as for an unlisted path).
 """
 
 from __future__ import annotations
 
 import datetime
+import errno
 import glob
 import os
 import re
+import stat
 from pathlib import Path
 from typing import Any
 
@@ -52,7 +62,64 @@ from services import tests as tests_service
 
 ENGINE_GLOB = "engine_*.LOG"
 MAX_BYTES = 262144
+LINKED = "is or passes through a symbolic link"  # change-a0ffeb1d (FR-01)
 _GLOB_CHARS = re.compile(r"[*?\[]")
+
+
+class NotPlainError(OSError):
+    """change-a0ffeb1d (FR-01): the path is a link, no regular file, or was replaced while it was opened."""
+
+
+def open_plain(path: str | Path) -> int:
+    """
+    A read-only descriptor of the regular file path (change-a0ffeb1d, FR-01),
+    for the logs and the guides. A link is not followed (O_NOFOLLOW where the
+    platform has it) and a FIFO does not block. The entry is compared before
+    and after the open with the descriptor (device and inode), which also
+    covers a platform without O_NOFOLLOW. NotPlainError otherwise.
+    """
+    before = os.lstat(path)
+    if not stat.S_ISREG(before.st_mode):
+        raise NotPlainError(errno.ELOOP, "not a regular file", str(path))
+    flags = os.O_RDONLY
+    for name in ("O_NOFOLLOW", "O_NONBLOCK", "O_CLOEXEC", "O_BINARY"):
+        flags |= getattr(os, name, 0)
+    try:
+        fd = os.open(path, flags)
+    except OSError as e:
+        if e.errno == errno.ELOOP:
+            raise NotPlainError(errno.ELOOP, "not a regular file", str(path)) from None
+        raise
+    try:
+        opened, after = os.fstat(fd), os.lstat(path)
+        if not stat.S_ISREG(opened.st_mode) or not (
+                os.path.samestat(before, opened) and os.path.samestat(after, opened)):
+            raise NotPlainError(errno.ELOOP, "replaced while it was opened", str(path))
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
+
+
+def plain_folder(project_root: str | Path, path: str | Path) -> tuple[Path | None, str | None]:
+    """
+    (path as <project root>/<relative path>, None) when no component of path
+    below the project root is a link, so its real path is the real project
+    root joined with its lexical path; else (None, the reason)
+    (change-a0ffeb1d, FR-01). path may not exist.
+    """
+    root = Path(os.path.abspath(project_root))
+    try:
+        real_root, real = root.resolve(), (root / path).resolve()
+        lexical = Path(os.path.normpath(root / path))
+        # the project root may be written in another way (/tmp and /private/tmp on macOS)
+        base = next((b for b in reversed([lexical, *lexical.parents]) if b == root or b.resolve() == real_root), None)
+    except (OSError, RuntimeError):
+        return None, LINKED
+    if base is None:
+        return None, "outside the project"
+    rel = lexical.relative_to(base)
+    return (root / rel, None) if real == real_root / rel else (None, LINKED)
 
 
 def _iso(ts: float) -> str:
@@ -95,8 +162,12 @@ def readable_root(value: str) -> str:
     return "/".join(_segments(value))
 
 
-def readable_roots(webui: dict[str, Any]) -> tuple[list[str], list[str]]:
-    """(valid webui.readable_paths as 'a/b' without a trailing slash, errors) (change-c33c9452 FR-04)."""
+def readable_roots(webui: dict[str, Any], project_root: str | Path | None = None) -> tuple[list[str], list[str]]:
+    """
+    (valid webui.readable_paths as 'a/b' without a trailing slash, errors)
+    (change-c33c9452 FR-04). With project_root, an entry that is or passes
+    through a link is an error too (change-a0ffeb1d, FR-01).
+    """
     value = webui.get("readable_paths")
     if value is None:
         return [], []
@@ -106,6 +177,8 @@ def readable_roots(webui: dict[str, Any]) -> tuple[list[str], list[str]]:
     errors: list[str] = []
     for entry in value:
         problem = readable_problem(entry)
+        if problem is None and project_root is not None:
+            _, problem = plain_folder(project_root, readable_root(entry))
         if problem is not None:
             errors.append(f"webui.readable_paths: {entry}: {problem}")
             continue
@@ -204,30 +277,39 @@ def _scan(project_root: str | Path) -> tuple[list[dict[str, Any]], list[str], di
             found[entry["path"]] = entry
             admits[entry["path"]] = admit
 
-    folders = [paths.state_dir(root)]
+    # change-a0ffeb1d (FR-01): a folder that is or passes through a link admits nothing
+    folders: list[Path] = []
+    state, problem = plain_folder(root, paths.state_dir(root))
+    if state is not None:
+        folders.append(state)
+    elif problem == LINKED:
+        errors.append(f"loop.state_dir: {paths.state_dir_rel(root / paths.CONFIG_REL)}: {problem}")
     archive = loop.get("log_archive_dir")
     if isinstance(archive, str) and archive.strip():
         # the engine resolves it against its working folder, the project root (orchestrator.py)
-        folder = root / os.path.expanduser(archive)
-        if folder.is_dir() and not _inside(real_root, folder):
-            errors.append(f"loop.log_archive_dir: {archive}: outside the project")
-        else:
+        folder, problem = plain_folder(root, os.path.expanduser(archive))
+        if folder is not None:
             folders.append(folder)
+        elif problem == LINKED or (root / os.path.expanduser(archive)).is_dir():
+            errors.append(f"loop.log_archive_dir: {archive}: {problem}")
     for folder in folders:
-        if not folder.is_dir() or not _inside(real_root, folder):
+        if not folder.is_dir():
             continue
         admit = _real(folder)
         for path in sorted(folder.glob(ENGINE_GLOB)):
             add(path, "engine", admit)
 
-    roots, root_errors = readable_roots(webui)
+    roots, root_errors = readable_roots(webui, root)
     errors.extend(root_errors)
     patterns = webui.get("log_patterns")
     if patterns is not None and not isinstance(patterns, list):
         errors.append("webui.log_patterns: must be a list")
         patterns = []
+    linked_ai = plain_folder(root, "ai")[1]
     for pattern in patterns or []:
         admitter, problem = admitting_root(pattern, roots)
+        if problem is None and admitter == "ai" and linked_ai is not None:
+            problem = f"ai/ {linked_ai}"
         if problem is not None:
             errors.append(f"webui.log_patterns: {pattern}: {problem}")
             continue
@@ -266,6 +348,8 @@ def read(project_root: str | Path, path: str, offset: int = 0, max_bytes: int = 
     files(). A file smaller than offset is read from 0 with reset True.
     change-6a770fc6 FR-02: the opened file is checked again against the
     root that admitted it, and its resolved path is opened.
+    change-a0ffeb1d (FR-01): a file or folder replaced meanwhile, by a link
+    or by another file, is a KeyError; its content is not returned.
     """
     if not isinstance(path, str):
         raise KeyError(path)
@@ -278,7 +362,13 @@ def read(project_root: str | Path, path: str, offset: int = 0, max_bytes: int = 
     if full is None or real_root is None or not _inside(real_root, full) or not _admitted(admit, full):
         raise KeyError(path)
     offset = max(0, int(offset))
-    with open(full, "rb") as f:
+    try:
+        fd = open_plain(full)
+    except NotPlainError:
+        raise KeyError(path) from None
+    with os.fdopen(fd, "rb") as f:
+        if _real(full) != full or not _admitted(admit, full):  # a folder on the way is a link now
+            raise KeyError(path)
         size = os.fstat(f.fileno()).st_size
         reset = offset > size
         if reset:

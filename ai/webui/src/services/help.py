@@ -22,7 +22,7 @@ from typing import Any
 
 import yaml
 
-from chat.tools import guide_files
+from chat.tools import guide_files, guide_text
 
 CATALOGUE = Path(__file__).resolve().parent.parent / "help-catalogue.yaml"
 SCREEN_KEYS = ("title", "purpose", "anchor")
@@ -97,13 +97,17 @@ def help_texts(project_root: str | Path, manifest: Any) -> dict[str, Any]:
 def read_guide(project_root: str | Path, manifest: Any, name: Any) -> str:
     """
     The Markdown text of one guide (change-9d647a8e FR-01). name must equal a
-    discovered guide's file name; anything else (a path, '../x') is 404.
+    discovered guide's file name; anything else (a path, '../x') is 404, and
+    so is a guide replaced by a link after the discovery (change-a0ffeb1d, FR-01).
     """
     found = guides(project_root, manifest)
     path = found.get(name) if isinstance(name, str) else None
     if path is None:
         raise HelpError(f"unknown guide {name!r}", 404)
     try:
-        return path.read_text(encoding="utf-8", errors="replace")
+        text = guide_text(path)
     except OSError as e:
         raise HelpError(f"guide {name} cannot be read: {e}", 500) from e
+    if text is None:
+        raise HelpError(f"unknown guide {name!r}", 404)
+    return text

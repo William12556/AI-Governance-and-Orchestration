@@ -652,7 +652,7 @@ def readable(project_root: str | Path) -> list[str]:
     from services import logs
     config = binding.read_config(project_root)
     webui = config.get("webui") if isinstance(config.get("webui"), dict) else {}
-    return logs.readable_roots(webui)[0]
+    return logs.readable_roots(webui, project_root)[0]  # change-a0ffeb1d (FR-01): no linked path
 
 
 def _below(rel: str, roots: list[str]) -> bool:
