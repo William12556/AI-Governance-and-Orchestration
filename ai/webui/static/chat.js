@@ -159,6 +159,9 @@
   reply opens in Documents (a revision: its target document). While the
   operator has typed text on the screen (api.typed) or interacts, the panel
   stays and a line below the card points to its 'Show in Documents' button.
+  change-3a3db5d6 (FR-07): app.js sets the tips of this region from the help
+  catalogue (chat.<label slug>); a control whose label changes has a data-tip.
+  Only a title that names a reason or a full name is set here.
   Copyright (c) 2026 William Watson. MIT License.
 */
 
@@ -323,11 +326,11 @@ export function initChat(api) {
     loadList();
   });
   archivedToggle.setAttribute('aria-pressed', 'false');
-  archivedToggle.title = 'List the archived sessions';
   sessHead.append(el('strong', '', 'Sessions'), button('New session', 'b sm', newSession), archivedToggle);
   sessPane.append(sessHead, search, list);
 
   const listToggle = button('', 'b sm', () => { prefs.listOpen = !prefs.listOpen; savePrefs(prefs); applyList(); });
+  listToggle.dataset.tip = 'chat.session-list';  // change-3a3db5d6 (FR-07): the label changes
   const title = el('strong', 'ctitle');
   const status = el('span', 'cstat muted');
   const headActions = el('span', 'cact');  // change-d94195f2 (FR-05): Archive, Restore, Delete permanently
@@ -346,6 +349,7 @@ export function initChat(api) {
   const profileSel = el('select');
   profileSel.setAttribute('aria-label', 'Profile');
   const ctxUse = el('span', 'ring', '');
+  ctxUse.dataset.tip = 'chat.context-use';  // change-3a3db5d6 (FR-07)
   const send = button('Send', 'b sm p', () => sendClicked());
   // change-94f50b11 (FR-08): the model list again, with the providers built again
   const refreshModels = busyButton('Refresh models', 'b sm', async () => {
@@ -357,7 +361,6 @@ export function initChat(api) {
     requestDraw();
     refreshContext();
   });
-  refreshModels.title = 'List the models of every provider again';
   const composerErr = el('div', 'err small');
   const tool = el('div', 'ctool');
   tool.append(modelSel, refreshModels, profileSel, ctxUse, send);
@@ -562,7 +565,6 @@ export function initChat(api) {
     try {
       const use = await get(`/api/chat/context?session=${encodeURIComponent(state.current)}&model=${encodeURIComponent(key)}`);
       ctxUse.textContent = `${use.estimate.toLocaleString('en')} / ${use.window.toLocaleString('en')} tokens`;
-      ctxUse.title = 'Estimated context use of the next request (characters / 4) and the model’s context window';
     } catch {
       ctxUse.textContent = '';
     }
@@ -739,6 +741,7 @@ export function initChat(api) {
         showComposerError(`Copy: ${err.message}`);
       }
     });
+    b.dataset.tip = 'chat.copy';  // change-3a3db5d6 (FR-07): the label changes to 'Copied'
     return b;
   }
 
@@ -776,7 +779,6 @@ export function initChat(api) {
         openSession('project');
       }));
     });
-    b.title = 'Hide the session from the list';
     return b;
   }
 
@@ -785,7 +787,6 @@ export function initChat(api) {
       await post(`/api/chat/sessions/${encodeURIComponent(s.id)}/archive`, { archived: false });
       await loadSession();
     }));
-    b.title = 'Show the session in the list again';
     return b;
   }
 
@@ -797,7 +798,6 @@ export function initChat(api) {
         openSession('project');
       }));
     });
-    b.title = 'Delete the session file';
     return b;
   }
 
@@ -996,6 +996,7 @@ export function initChat(api) {
     const b = el('button', 'link');
     b.type = 'button';
     b.append(el('code', 'small', path));
+    b.dataset.tip = 'chat.doc-link';  // change-3a3db5d6 (FR-07)
     b.addEventListener('click', () => open('docs', { path }));
     return b;
   }

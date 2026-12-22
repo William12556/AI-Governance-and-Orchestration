@@ -29,6 +29,9 @@
   change-250201d5 (FR-03; audit-9d647a8e O-01): api.openSession(id, focus)
   also opens an existing session by its id ('item-<8 hex>', 'new-<8 hex>';
   'project' as before): chat.openItem recognises the session id and opens it.
+  change-3a3db5d6 (FR-07): the title bar and the chat region get their tips in
+  the same way, with the ids shell.<...> and chat.<...>; 'Show tips' acts on
+  both at once.
   change-3a3db5d6 (FR-04): a screen module may export badge(api), which gives
   null or {text, alert, label}: the mark of its navigation button. All modules
   are asked at the start, and BADGE_DELAY ms after a state or activity event or
@@ -231,7 +234,8 @@ function kindOf(node) {
   return '';
 }
 
-/* The tip text of one element of screen (null: the navigation) */
+/* The tip text of one element of screen (null: the navigation; change-3a3db5d6 FR-07: 'shell' the title
+   bar, 'chat' the chat region) */
 function tipFor(node, screen) {
   if (node.dataset.tip) return tipText(node.dataset.tip);
   if (!screen) return '';
@@ -244,14 +248,19 @@ function tipFor(node, screen) {
   return '';
 }
 
+const tipTexts = new WeakMap();  // change-3a3db5d6 (FR-07): node -> the catalogue text set as its title
+
 function applyTips(container, screen) {
   if (!container) return;
   for (const node of container.querySelectorAll('[data-tip], button, select, input, textarea')) {
-    if (node.dataset.tipSet === undefined && node.hasAttribute('title')) continue;  // the screen's own title
+    // change-3a3db5d6 (FR-07): a title set since, such as why a control is disabled, is the control's own
+    if (node.dataset.tipSet !== undefined && node.title !== tipTexts.get(node)) delete node.dataset.tipSet;
+    if (node.dataset.tipSet === undefined && node.title) continue;  // the screen's own title
     const text = tipsOn ? tipFor(node, screen) : '';
     if (text) {
       node.title = text;
       node.dataset.tipSet = '1';
+      tipTexts.set(node, text);
     } else if (node.dataset.tipSet !== undefined) {
       node.removeAttribute('title');
       delete node.dataset.tipSet;
@@ -262,6 +271,8 @@ function applyTips(container, screen) {
 function refreshTips() {
   applyTips($('nav'), null);
   applyTips($('main'), active);
+  applyTips(document.querySelector('header'), 'shell');  // change-3a3db5d6 (FR-07)
+  applyTips($('chat'), 'chat');
 }
 
 function setTips(on) {
@@ -291,6 +302,21 @@ const observer = new MutationObserver(() => {
   });
 });
 observer.observe($('main'), { childList: true, subtree: true });
+
+/* change-3a3db5d6 (FR-07): the chat region, at most every CHAT_TIPS_MS, because a streamed reply
+   changes it with every part */
+const CHAT_TIPS_MS = 250;
+let chatTimer = null;
+let chatAt = -Infinity;
+const chatObserver = new MutationObserver(() => {
+  if (chatTimer !== null) return;
+  chatTimer = setTimeout(() => {
+    chatTimer = null;
+    chatAt = performance.now();
+    applyTips($('chat'), 'chat');
+  }, Math.max(0, chatAt + CHAT_TIPS_MS - performance.now()));
+});
+chatObserver.observe($('chat'), { childList: true, subtree: true });
 
 /* ---------- typed text of the active screen (change-3a3db5d6 FR-05) ---------- */
 const TEXT_INPUTS = ['', 'text', 'number', 'password', 'email', 'url', 'tel'];

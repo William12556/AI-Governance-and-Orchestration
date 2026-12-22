@@ -10,6 +10,8 @@
 #   characters joined by '-'); <screen>.<input kind> (checkbox, select,
 #   search, text, textarea). Ids stage.<id>, status.<name> and doc.<kind>
 #   take their text from the governance model's manifest help.
+#   change-3a3db5d6 (FR-07): the title bar uses shell.<...> and the chat region
+#   chat.<...> in the same way.
 # change-6a18c2a1 (FR-01): entries of the Task register and Audits screens.
 # change-3da86f31 (FR-07): entries of the Settings screen.
 # change-9dac8a16 (FR-09): provider.state-*, the status of a provider.
@@ -65,6 +67,72 @@ controls:
   # shell.* and chat.*, the title bar and the chat region (FR-07).
   # shell
   shell.help: "Opens the Help screen at this screen's section of the web GUI guide."
+  shell.over-under: "Places the chat below the screen."
+  shell.side-by-side: "Places the chat beside the screen."
+  shell.split: "Drag to resize the chat region."
+  # chat: the sessions, the composer and the messages
+  chat.chatToggle: "Shows or hides the chat region; its session stays open."
+  chat.settings: "Opens the chat settings: profiles, models, and the tools and tool rounds of the session."
+  chat.new-session: "Opens a new planner session for a work item that does not exist yet."
+  chat.archived: "Lists the archived sessions instead of the others."
+  chat.search-sessions: "Lists only the sessions whose title or UUID contains this text."
+  chat.session-list: "Shows or hides the list of sessions."
+  chat.archive: "Hides this session from the list; it can be restored."
+  chat.restore: "Shows this session in the list again."
+  chat.delete-permanently: "Deletes this session's file; this cannot be undone."
+  chat.message: "Your message to the planner. Enter sends, Shift+Enter adds a line."
+  chat.model: "The planner model of this session."
+  chat.refresh-models: "Lists the models of every provider again."
+  chat.profile: "The profile of this session: its system prompt and sampling values."
+  chat.context-use: "Estimated context use of the next request (characters / 4) and the model's context window."
+  chat.send: "Sends your message to the planner."
+  chat.copy: "Copies this text to the clipboard."
+  chat.edit: "Puts this message back into the input and removes it and what follows from the session."
+  chat.delete: "Deletes this message and its reply, or this reply, from the session."
+  chat.regenerate: "Asks the planner for the last reply again, with the selected model and profile."
+  # chat: proposal and review cards
+  chat.accept: "Accepts the proposal; the GUI checks it again and then carries it out."
+  chat.reject: "Rejects the proposal with a reason for the planner."
+  chat.rejection-reason: "Why you reject the proposal; the planner receives it."
+  chat.send-rejection: "Rejects the proposal and sends your reason to the planner."
+  chat.cancel: "Closes this field without a change."
+  chat.edit-message: "Edits the proposed commit message before you accept it."
+  chat.commit-message: "The commit message, in Conventional Commits form."
+  chat.save-message: "Saves your commit message in the proposal; nothing is committed yet."
+  chat.show-in-documents: "Opens the proposal in the Documents screen, a revision beside its document."
+  chat.doc-link: "Opens the document in the Documents screen."
+  chat.approve: "Records your approval of this stage with approve.py, for the documents as they are now."
+  chat.commit-and-approve: "Commits the documents of this stage with this message, then records your approval."
+  chat.commit-documents-then-approve: "Asks the planner for a commit message for this stage's documents; you approve after the commit."
+  # chat: the settings drawer
+  chat.close: "Closes the chat settings."
+  chat.tab-profile: "The profiles: system prompt and sampling values."
+  chat.tab-model: "The models of the planner, the worker and the reviewer."
+  chat.tab-chat: "The tools the planner may use and the tool round limit of this session."
+  chat.profile-to-edit: "The profile shown below."
+  chat.new-profile-name: "The name of a new project profile."
+  chat.add: "Adds a profile with this name to the project."
+  chat.profile-name: "The name of this profile."
+  chat.system-prompt: "The system prompt that this profile sends; empty sends none."
+  chat.save-profile: "Saves the prompt and the sampling values shown."
+  chat.rename: "Gives the profile the name entered above."
+  chat.delete-profile: "Deletes this profile; its sessions return to the default profile."
+  chat.temperature: "How varied the replies are, 0 to 2; empty: the provider's default."
+  chat.top-p: "The share of likely words the model chooses from, 0 to 1; empty: the provider's default."
+  chat.presence-penalty: "Favours subjects not yet mentioned, -2 to 2; empty: the provider's default."
+  chat.frequency-penalty: "Discourages repeated words, -2 to 2; empty: the provider's default."
+  chat.max-tokens: "The most tokens of one reply; empty: the provider's default."
+  chat.use-as-default-for-new-sessions: "Makes this model the default of new planner sessions."
+  chat.worker-model: "The model that carries out a task in the engine's loop."
+  chat.reviewer-model: "The model that checks the worker's result."
+  chat.save-role: "Writes this role's model to ai/config.yaml."
+  chat.load: "Loads this model into oMLX."
+  chat.unload: "Removes this model from the memory of oMLX."
+  chat.context-window-fallback: "The model's context window in tokens, used when the provider names none."
+  chat.save-window: "Writes this context window to ai/config.yaml."
+  chat.clear-window: "Removes this context window from ai/config.yaml."
+  chat.tool-round-limit: "How often the planner may call tools before it must answer, 1 to 32."
+  chat.save-rounds: "Saves the tool round limit of this session."
   # dashboard
   dashboard.engine-card: "The engine's state. Select the card to open the Engine screen."
   dashboard.git-card: "Changed files and commits not pushed. Select the card to open the Git screen."

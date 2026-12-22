@@ -8,17 +8,20 @@ fetch() answers from GETS (longest matching path); an unknown path is an error.
 FR-04  the badges of the navigation
 FR-05  a new document proposal opens in Documents
 FR-06  Write with planner through the real chat
+FR-07  the tips of the title bar and the chat region
 """
 
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 from pathlib import Path
 
 import pytest
 
+from services import help as help_service
 from webui_support import REPO
 
 STATIC = REPO / "ai" / "webui" / "static"
@@ -161,7 +164,7 @@ document.body.append(
   make('header', {}, make('span', { id: 'model' }), make('strong', { id: 'project' }), make('span', { id: 'address' }),
     make('span', { id: 'layoutSeg' }, make('button', { type: 'button', 'data-layout': 'stack' }, 'Over/under'), make('button', { type: 'button', 'data-layout': 'side' }, 'Side by side'))),
   make('nav', { id: 'nav' }), make('main', { id: 'main' }),
-  make('aside', { id: 'chat' }, make('div', { id: 'split', title: 'Drag to resize' }),
+  make('aside', { id: 'chat' }, make('div', { id: 'split', 'data-tip': 'shell.split' }),
     make('div', { class: 'chead' }, make('h2', {}, 'Chat'), make('button', { type: 'button', class: 'b sm', id: 'chatToggle' })), make('div', { id: 'chatBody' })));
 
 /* the server: GETS by the longest matching path; a function answers itself */
@@ -466,3 +469,142 @@ out.sent = posts; out.cleared = $('main').querySelectorAll('.err').map(n => n.te
     path, body = out["sent"][1]
     assert path == "/api/chat/sessions/item-aaaaaaa1/messages"
     assert body["content"] == "Draft the change document for this work item with propose_document." and out["cleared"] == []
+
+
+# --- G13 (FR-07): the tips of the title bar and the chat region ---
+
+HELP = {"manifest": {}, "gui": help_service.load_catalogue(), "guides": []}
+CONTROLS = {**HELP["gui"]["controls"]}
+TIPS_JS = r"""
+const REGION = 'button, select, input, textarea';
+const controls = () => [document.querySelector('header'), $('chat')].flatMap(n => n.querySelectorAll(REGION));
+const name = n => n.dataset.tip || n.getAttribute('aria-label') || n.textContent || n.id || n.closest('label')?.textContent || n.tagName;
+/* [name, title, set from the catalogue] of every control */
+const titles = () => controls().map(n => [name(n), n.title, n.dataset.tipSet !== undefined]);
+const passes = () => counted.length;
+const counted = [];
+const query = $('chat').querySelectorAll;
+$('chat').querySelectorAll = sel => { if (sel.startsWith('[data-tip]')) counted.push(performance.now()); return query.call($('chat'), sel); };
+"""
+MODEL = {"provider": "omlx", "kind": "omlx", "endpoint": "local", "key_source": "none", "model": "m", "window": 1000,
+         "window_source": "default", "window_entry": 5, "context": None, "roles": []}
+LISTED = {"providers": [{"name": "omlx", "kind": "omlx", "usable": True, "models": ["m"], "checked": "2026-12-22T10:00:00+00:00"}],
+          "planner": "omlx/m", "notice": None}
+PROFILES = {"profiles": [{"name": "Default", "kind": "default", "read_only": True, "prompt": None, "sampling": {}},
+                         {"name": "Mine", "kind": "project", "read_only": False, "prompt": "p", "sampling": {}}],
+            "default": "Default", "accepted": {}}
+
+
+def message(n: int, role: str) -> dict:
+    return {"id": f"e-{n}", "type": "message", "role": role, "content": f"text {n}"}
+
+
+def card(n: int, **fields) -> dict:
+    return {"id": f"e-{n}", "type": "proposal", "proposal": {"id": f"p-{n}", "uuid": None, "state": "pending", "fields": {}, "groups": {}, **fields}}
+
+
+def review(n: int, **fields) -> dict:
+    return {"id": f"e-{n}", "type": "review", "review": {"id": f"r-{n}", "uuid": "aaaaaaa1", "stage": "change", "state": "open",
+                                                         "documents": [{"path": "ws/a.md", "committed": False}], "findings": [], **fields}}
+
+
+EVERY_CARD = [message(1, "user"), message(2, "assistant"), card(3, kind="document", op="create", doc="issue"),
+              card(4, kind="commit", paths=["a"], message="docs: x"), card(5, kind="task", fields={"item": "i"}),
+              card(6, kind="dispositions", fields={"report": "r"}), card(7, kind="audit-index", fields={"target": "t"}),
+              review(8, planner=False), review(9), {"id": "e-10", "type": "summary", "text": "s", "time": "2026-12-22T10:00:00+00:00"}]
+
+
+def tip_gets(load: str = "unloaded", **session) -> dict:
+    entry = {**PROJECT, "id": "item-aaaaaaa1", "kind": "item", "uuid": "aaaaaaa1", "title": "Alpha", **session}
+    gets = shell_gets(**{"/api/help/": HELP, "/api/chat/models": LISTED, "/api/chat/profiles": PROFILES, "/api/items/activity": {},
+                         "/api/chat/context": {"estimate": 1, "window": 1000}, "/api/chat/model": {**MODEL, "load": {"state": load}},
+                         "/api/chat/roles": {"roles": {"worker": {"provider": "omlx", "model": "m"}, "reviewer": None},
+                                             "planner_default": "omlx/x", "engine_running": False, "source": "roles"},
+                         "/api/chat/tools": {"tools": [], "max_rounds": 8},
+                         "/api/chat/sessions/item-aaaaaaa1": {"session": entry, "events": EVERY_CARD, "warnings": [], "reply": None}})
+    gets["/api/chat/sessions"] = {"sessions": [PROJECT, entry]}
+    return gets
+
+
+OPEN_ITEM = """
+$('chatBody').querySelectorAll('button').find(b => b.textContent.startsWith('Alpha')).click(); await tick(320);
+"""
+DRAWER = r"""
+buttonIn('chat', 'Settings').click(); await tick(320); out.states.push(titles());
+for (const label of ['Model', 'Chat']) {
+  $('chat').querySelectorAll('.cdrawer button').find(b => b.textContent === label).click(); await tick(320); out.states.push(titles());
+}
+$('chat').querySelectorAll('.cdrawer button').find(b => b.textContent === 'Profile').click();
+const pick = $('chat').querySelectorAll('.cdrawer select')[0]; await tick();
+const edit = $('chat').querySelectorAll('.cdrawer select')[0]; edit.value = 'Mine'; edit.dispatch('change'); await tick(320); out.states.push(titles());
+"""
+
+
+@pytest.mark.parametrize("load, archived", [("unloaded", False), ("loaded", False), ("unloaded", True)])
+def test_g13_every_control_has_a_tip(tmp_path, load, archived):
+    out = shell(tmp_path, tip_gets(load, archived=archived), TIPS_JS + "out.states = [titles()];" + OPEN_ITEM + "out.states.push(titles());" + DRAWER, {"work": RENDER})
+    texts = set(CONTROLS.values())
+    own_titles = {"Project", "Alpha"}
+    bare = {(name, title) for state in out["states"] for name, title, _ in state if title not in texts | own_titles}
+    assert not bare, sorted(bare)
+    seen = {title for state in out["states"] for _, title, _ in state}
+    used = {k for k, text in CONTROLS.items() if text in seen and k.startswith(("chat.", "shell."))}
+    if archived:
+        assert {"chat.restore", "chat.delete-permanently", "chat.copy"} <= used and "chat.archive" not in used
+    else:
+        assert {"chat.archive", "chat.accept", "chat.approve", "chat.regenerate", "chat.commit-and-approve", "chat.commit-documents-then-approve",
+                "chat.show-in-documents", "chat.doc-link", "chat.edit-message", "chat.max-tokens", "chat.save-role",
+                "chat.unload" if load == "loaded" else "chat.load", "chat.delete-profile", "chat.save-rounds", "shell.over-under",
+                "shell.side-by-side"} <= used
+
+
+def test_g13_the_switch_acts_at_once(tmp_path):
+    out = shell(tmp_path, tip_gets(), TIPS_JS + OPEN_ITEM + r"""
+const split = $('split');
+out.on = [split.title, titles().filter(t => t[2]).length > 20];
+globalThis.screenApi.setTips(false);
+out.off = [split.title, titles().filter(t => t[2] || t[1]).map(t => t[1])];
+buttonIn('chat', 'Settings').click(); await tick(320);
+out.drawn = titles().filter(t => t[2]).length;
+globalThis.screenApi.setTips(true);
+out.again = [split.title, titles().filter(t => !t[1]).length];
+""", {"work": RENDER.replace("{ api", "{ globalThis.screenApi = api; api", 1)})
+    text = CONTROLS["shell.split"]
+    assert out == {"on": [text, True], "off": ["", ["Project", "Alpha"]], "drawn": 0, "again": [text, 0]}
+
+
+def test_g13_an_own_reason_stays(tmp_path):
+    gets = tip_gets(model="omlx/gone")
+    out = shell(tmp_path, gets, TIPS_JS + OPEN_ITEM + r"""
+const send = buttonIn('chat', 'Send rejection'), again = buttonIn('chat', 'Regenerate');
+const reasons = () => [send.title, again.title, send.disabled, again.disabled];
+out.first = reasons(); globalThis.screenApi.setTips(false); out.off = reasons(); globalThis.screenApi.setTips(true); out.on = reasons();
+const copy = buttonIn('chat', 'Copy'); out.copy = copy.title;
+copy.title = 'Set by the control'; globalThis.screenApi.setTips(true); out.own = copy.title;
+globalThis.screenApi.setTips(false); out.kept = copy.title;
+""", {"work": RENDER.replace("{ api", "{ globalThis.screenApi = api; api", 1)})
+    first = out["first"]
+    assert all(t.startswith("The session's model is unavailable: ") for t in first[:2]) and first[2:] == [True, True]
+    assert out["off"] == out["on"] == first
+    assert out["copy"] == CONTROLS["chat.copy"] and out["own"] == out["kept"] == "Set by the control"
+
+
+def test_g13_a_streamed_reply_is_processed_at_most_every_250_ms(tmp_path):
+    out = shell(tmp_path, tip_gets(), TIPS_JS + r"""
+await tick(300); counted.length = 0;
+const from = performance.now();
+for (let n = 0; n < 200; n += 1) { emit('chat.delta', { session: 'project', reply: 'r-1', kind: 'text', text: 'part ' }); await tick(4); }
+out.lasted = performance.now() - from; await tick(300);
+out.passes = counted.length; out.gaps = counted.slice(1).map((t, i) => t - counted[i]);
+""", {"work": RENDER})
+    assert 2 <= out["passes"] <= out["lasted"] / 250 + 2
+    assert min(out["gaps"]) >= 245  # a timer may fire a little early
+
+
+def test_g13_every_tip_id_of_the_chat_is_in_the_catalogue():
+    index = (STATIC / "index.html").read_text(encoding="utf-8")
+    ids = set(re.findall(r'data-tip="([^"]+)"', index))
+    for file in ("chat.js", "chat-settings.js"):
+        ids |= set(re.findall(r"'(chat\.[a-z][a-z-]*)'", (STATIC / file).read_text(encoding="utf-8")))
+    ids -= {"chat.delta", "chat.message", "chat.js"}  # server events
+    assert {"shell.split", "chat.copy", "chat.tab-model"} <= ids and ids <= set(CONTROLS)
