@@ -85,7 +85,7 @@ export async function render(api) {
     }
     redraw();
     const box = root.querySelector('.diff');  // the history lies below the diff card
-    if (box) box.scrollIntoView({ block: 'nearest' });
+    if (box) box.parentElement.scrollIntoView({ block: 'start' });
   }
 
   async function refresh() {
