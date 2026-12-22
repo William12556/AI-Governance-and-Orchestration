@@ -25,6 +25,7 @@ from webui_support import PORT, REPO, TOKEN, headers, with_client
 
 from manifest import load_manifest, locate_manifest
 from services import help as help_service
+from services import items as items_service
 
 WEBUI = REPO / "ai" / "webui"
 STATIC = WEBUI / "static"
@@ -594,3 +595,35 @@ for (const n of walk(element)) if (n.dataset && n.dataset.proposal) {
         "p-4": ["Audit index: project · auditor: omlx/big", "p-4"],
         "p-5": ["Proposal: create issue", "new work item · p-5"],
         "p-6": ["Proposal: create change", f"Work item {UUID} · p-6"]}
+
+
+# --- P9 (FR-06): a name carries the whole UUID ---
+
+WHOLE = [f"{UUID}.md", f"audit-{UUID}", f"audit-{UUID}-report.md", f"x{UUID}y", f"ai/workspace/prompt/prompt-{UUID}-t.md"]
+PARTS = [f"audit-0{UUID}-report.md", f"audit-{UUID}0-report.md", f"a{UUID}", f"{UUID}F-x.md", "audit-bbbbbbb-2.md", ""]
+
+
+def test_p9_names_uuid():
+    assert [n for n in WHOLE if not items_service.names_uuid(n, UUID)] == []
+    assert [n for n in PARTS if items_service.names_uuid(n, UUID)] == []
+    assert not items_service.names_uuid(None, UUID) and not items_service.names_uuid("x", "")
+    for name in WHOLE:
+        assert items_service.names_item({"task_ref": None, "task_file": name}, UUID), name
+    for name in PARTS:
+        assert not items_service.names_item({"task_ref": name, "task_file": name}, UUID), name
+
+
+def test_p9_activity_lists_only_the_items_own_runs_and_reports(tmp_path, monkeypatch):
+    root = Path(fx.build(tmp_path / "proj", MANIFEST))
+    folder = root / "ai" / "workspace" / "audit"
+    (folder / "closed").mkdir(parents=True, exist_ok=True)
+    for name in (f"audit-{UUID}-report.md", f"audit-{UUID}00000000-report.md", f"closed/audit-{UUID}-report-2.md",
+                 f"closed/audit-0{UUID}-report.md"):
+        (folder / name).write_text("# Audit\n", encoding="utf-8")
+    runs = [{"id": str(n), "task": task, "started": None, "outcome": "SHIPPED"}
+            for n, task in enumerate([f"prompt-{UUID}-x.md", f"prompt-{UUID}aa-x.md", f"prompt-cc{UUID}-x.md", None])]
+    monkeypatch.setattr(items_service.engine_control, "runs", lambda _root: runs)
+    found = items_service.item_activity(root, UUID)
+    assert [r["id"] for r in found["runs"]] == ["0"]
+    assert {Path(a["path"]).name for a in found["audits"] if "report" in a["path"]} == {
+        f"audit-{UUID}-report.md", f"audit-{UUID}-report-2.md"}

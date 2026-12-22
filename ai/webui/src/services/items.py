@@ -43,6 +43,7 @@ from __future__ import annotations
 
 import datetime
 import os
+import re
 import subprocess
 import time
 from pathlib import Path
@@ -205,11 +206,20 @@ def _next_action(manifest, item, approvals: list[str] | None = None) -> dict[str
 APPROVAL_ENTRIES = ("operator approval", "the approval does not match")
 
 
+def names_uuid(name: Any, uuid: str) -> bool:
+    """
+    change-a4efecdd (FR-06): True when name (a file name, a path or a run's
+    task) carries the whole uuid: no hexadecimal digit stands on either side.
+    """
+    return bool(isinstance(name, str) and uuid
+                and re.search(rf"(?<![0-9a-fA-F]){re.escape(uuid)}(?![0-9a-fA-F])", name))
+
+
 def names_item(engine: dict[str, Any] | None, uuid: str) -> bool:
     """True when the engine state's task_ref or task_file names the UUID (change-6e97d1c0 amendment 1)."""
     if not engine:
         return False
-    return any(isinstance(engine.get(key), str) and uuid in engine[key] for key in ("task_ref", "task_file"))
+    return any(names_uuid(engine.get(key), uuid) for key in ("task_ref", "task_file"))
 
 
 def approval_stages(manifest, item, closed: bool = False,
@@ -376,7 +386,7 @@ def _audits(project_root: str | Path, uuid: str) -> list[dict[str, Any]]:
         if not folder.is_dir():
             continue
         for f in sorted(folder.iterdir()):
-            if f.is_file() and f.suffix == ".md" and uuid in f.name:
+            if f.is_file() and f.suffix == ".md" and names_uuid(f.name, uuid):
                 rel = f"{AUDIT_REL}/{sub}/{f.name}" if sub else f"{AUDIT_REL}/{f.name}"
                 out.append({"path": rel, "status": status})
     return out
@@ -393,7 +403,7 @@ def item_activity(project_root: str | Path, uuid: str) -> dict[str, Any]:
     """
     from services import tests as tests_service  # imported on use: the items module loads as before
     runs = [{"id": r.get("id"), "date": r.get("started"), "result": r.get("outcome")}
-            for r in engine_control.runs(project_root) if uuid in str(r.get("task") or "")]
+            for r in engine_control.runs(project_root) if names_uuid(r.get("task"), uuid)]
     tests = []
     for t in tests_service.runs(project_root, uuid):
         counts = t.get("counts") or {}
