@@ -190,17 +190,9 @@ def _choice(values: list[str]) -> dict:
     return {"type": "string", "enum": values} if values else {"type": "string"}
 
 
-def guide_files(project_root: str | Path, manifest: Any) -> dict[str, Path]:
-    """
-    name -> path of the .md guides in ai/governance/<model>/doc/, ai/engine/doc/
-    and ai/webui/doc/, in that order; the first file of a name wins.
-    change-9d647a8e (FR-03): ai/webui/doc/ added (the web GUI guide, DEP-08).
-    change-250201d5 (FR-02; audit-9d647a8e F-02): an entry is listed only when
-    it is not a symlink, is a regular file and its resolved path lies inside
-    the resolved guide folder (the folder itself may be a link); other entries
-    are neither listed nor served.
-    """
-    out: dict[str, Path] = {}
+def _guides(project_root: str | Path, manifest: Any) -> dict[str, tuple[Path, Path]]:
+    """name -> (guide folder as configured, resolved guide folder), by the rules of guide_files."""
+    out: dict[str, tuple[Path, Path]] = {}
     root = Path(project_root) / "ai"
     for folder in (Path(manifest.model_dir) / "doc", root / "engine" / "doc", root / "webui" / "doc"):
         if not folder.is_dir():
@@ -211,22 +203,48 @@ def guide_files(project_root: str | Path, manifest: Any) -> dict[str, Path]:
                 continue
             if not entry.resolve().is_relative_to(base):  # change-250201d5 (FR-02)
                 continue
-            out[entry.name] = entry
+            out[entry.name] = (folder, base)
     return out
+
+
+def guide_files(project_root: str | Path, manifest: Any) -> dict[str, Path]:
+    """
+    name -> path of the .md guides in ai/governance/<model>/doc/, ai/engine/doc/
+    and ai/webui/doc/, in that order; the first file of a name wins.
+    change-9d647a8e (FR-03): ai/webui/doc/ added (the web GUI guide, DEP-08).
+    change-250201d5 (FR-02; audit-9d647a8e F-02): an entry is listed only when
+    it is not a symlink, is a regular file and its resolved path lies inside
+    the resolved guide folder (the folder itself may be a link); other entries
+    are neither listed nor served.
+    """
+    return {name: folder / name for name, (folder, _) in _guides(project_root, manifest).items()}
+
+
+def guide_sources(project_root: str | Path, manifest: Any) -> dict[str, Path]:
+    """
+    change-9dac8a16 (FR-03; audit-a0ffeb1d O-04): the guides of guide_files,
+    each below the resolved guide folder, for guide_text, which so finds a
+    folder that is replaced by a link after the discovery.
+    """
+    return {name: base / name for name, (_, base) in _guides(project_root, manifest).items()}
 
 
 def guide_text(path: Path) -> str | None:
     """
-    The text of a guide of guide_files, or None when it is no regular file any
+    The text of a guide of guide_sources, or None when it is no regular file any
     more, for example a link put in its place after the discovery
     (change-a0ffeb1d, FR-01; audit-250201d5 F-02). Used by read_guide here and
     by services/help.py. OSError when it cannot be read otherwise.
+    change-9dac8a16 (FR-03; audit-a0ffeb1d O-04): None too when the real path
+    differs from path after the open: a folder on the way is a link now.
     """
     try:
         fd = logs_service.open_plain(path)
     except logs_service.NotPlainError:
         return None
     with os.fdopen(fd, encoding="utf-8", errors="replace") as f:
+        if os.path.realpath(path) != str(path):
+            return None
         return f.read()
 
 
@@ -242,7 +260,7 @@ class ToolSet:
         self.hub = hub
         self.record = record  # change-22173e83: stores a valid proposal in the session; returns its id
         self.assess = assess  # change-6e97d1c0: records an assessment in the session; returns the result text
-        self.guides = guide_files(project_root, manifest)
+        self.guides = guide_sources(project_root, manifest)
         self.kinds = sorted(manifest.documents)
         self.offered: list[dict] = []
         if mcp_client is not None:

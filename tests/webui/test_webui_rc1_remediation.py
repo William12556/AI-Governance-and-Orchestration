@@ -9,19 +9,29 @@ no model, no engine process.
 
 from __future__ import annotations
 
+import asyncio
 import json
+import os
 from pathlib import Path
 
 import pytest
 
-from chat import proposals
+from chat import proposals, tools
 from chat_support import StubProvider, text_reply, tool_reply
 from services import audits as audits_service
+from services import git as git_service
+from services import help as help_service
 from services import tasks as tasks_service
+from services import trace as trace_service
 from test_webui_audits import ENGINE_REL, T08_REL, chat_app, post, wait_idle
 from test_webui_audits import root as audit_root  # noqa: F401 - fixture
-from test_webui_hardening_services import MANIFEST, write
-from webui_support import with_client
+from test_webui_engine_screen import app_and_routes  # noqa: F401 - fixture
+from test_webui_engine_screen import root as engine_root  # noqa: F401 - fixture
+from test_webui_git import repos, sh  # noqa: F401 - fixture
+from test_webui_hardening_services import MANIFEST, before_open, engine_app, guides, write  # noqa: F401 - fixtures
+from test_webui_trace import CLOSED, ITEM, TRACE, render, seed, served, session_file  # noqa: F401 - fixture
+from test_webui_trace import root as trace_root  # noqa: F401 - fixture
+from webui_support import PORT, TOKEN, headers, with_client
 
 OUTSIDE = "text of a file outside the project"
 
@@ -247,3 +257,190 @@ def test_r4_task_rows_of_an_id_with_a_bar(server, audit_root):  # noqa: F811
     row = next(r for r in tasks_service.read(root).rows if r.cells[1] == "First")
     assert row.cells[3] == f"{Path(T08_REL).name} a \\| b"
     assert audits_service.report(root, T08_REL)["open"] == []
+
+
+@pytest.fixture
+def root(request) -> Path:
+    """The project of the imported fixtures 'served' (trace) and 'app_and_routes' (engine)."""
+    return request.getfixturevalue("trace_root" if "served" in request.fixturenames else "engine_root")
+
+
+# --- R6 (FR-03; audit-a0ffeb1d O-03): the Engine screen follows no link ---
+
+LOG = "engine_20261222-1{:05d}.LOG"
+LINE = "2026-12-22 10:00:00,000 INFO "
+
+
+@pytest.fixture
+def outside(tmp_path_factory) -> Path:
+    folder = tmp_path_factory.mktemp("outside")
+    (folder / "x.LOG").write_text(f"{LINE}engine task={OUTSIDE}\n")
+    (folder / LOG.format(9)).write_text(f"{LINE}engine task={OUTSIDE}\n")
+    return folder
+
+
+def test_r6_engine_routes_show_nothing_of_a_target(engine_app, outside):  # noqa: F811
+    root, app = engine_app
+    state = root / "ai" / "state"
+    write(root, f"ai/state/{LOG.format(1)}", f"{LINE}engine task=one\n")
+    for name in (LOG.format(9), "BLOCKED.md", "context-budget.md"):
+        (state / name).symlink_to(outside / "x.LOG")
+
+    async def go(client):
+        out = []
+        for path in ("runs", f"runs/{LOG.format(1)[:-4]}", f"runs/{LOG.format(9)[:-4]}", ""):
+            r = await client.get(f"/api/engine/{path}", headers=headers())
+            out.append((r.status, await r.text()))
+        return out
+
+    answers = with_client(app, go)
+    assert [s for s, _ in answers] == [200, 200, 404, 200]
+    assert not any(OUTSIDE in text for _, text in answers)
+    assert [r["task"] for r in json.loads(answers[0][1])["runs"]] == ["one"]
+    status = json.loads(answers[3][1])
+    assert status["current_run"] == LOG.format(1)[:-4] and status["budget"]["status"] == "unknown"
+    assert status["engine"]["blocked_detail"] == "(not a regular file; not read)"
+
+
+def follower_of(root: Path, routes: dict) -> tuple:
+    published: list = []
+    follower = routes["LogFollower"](lambda: root / "ai" / "state", lambda t, d: published.append(d), root)
+    follower.poll_once()
+    return follower, published
+
+
+@pytest.mark.parametrize("how", ["log", "folder", "file"])
+def test_r6_the_follower_reads_through_no_link(engine_app, app_and_routes, monkeypatch, outside, how):  # noqa: F811
+    root, routes = engine_app[0], app_and_routes[1]
+    state = root / "ai" / "state"
+    follower, published = follower_of(root, routes)
+    log = write(root, f"ai/state/{LOG.format(9)}", "first\n")
+    follower.poll_once()
+    assert [d["lines"] for d in published] == [["first"]]
+    if how == "log":
+        log.unlink()
+        log.symlink_to(outside / "x.LOG")
+    elif how == "folder":
+        state.rename(root / "ai" / "moved")
+        state.symlink_to(outside)
+    else:  # replaced after it was chosen, directly before the open
+        def change() -> None:
+            log.unlink()
+            log.symlink_to(outside / "x.LOG")
+        before_open(monkeypatch, log, change)
+    for _ in range(3):
+        follower.poll_once()
+    assert len(published) == 1
+    if how == "log":  # a regular log beside the link is followed
+        write(root, f"ai/state/{LOG.format(1)}", "regular\n")
+        follower.poll_once()
+        assert published[-1]["lines"] == ["regular"]
+
+
+def test_r6_the_folder_replaced_during_the_read(engine_app, app_and_routes, monkeypatch, outside):  # noqa: F811
+    root, routes = engine_app[0], app_and_routes[1]
+    state = root / "ai" / "state"
+    follower, published = follower_of(root, routes)
+    log = write(root, f"ai/state/{LOG.format(9)}", "first\n")
+    monkeypatch.setitem(routes, "current_log", lambda *a: log)
+    state.rename(root / "ai" / "moved")
+    state.symlink_to(outside)
+    follower.poll_once()
+    assert published == []
+
+
+# --- R7 (FR-03; audit-a0ffeb1d F-02): the diff of an untracked link ---
+
+def test_r7_diff_of_untracked_links(repos, outside):  # noqa: F811
+    work, _ = repos
+    for name, target in [("to-file", outside / "x.LOG"), ("to-folder", outside), ("to-nothing", "../none here")]:
+        (work / name).symlink_to(target)
+        assert git_service.diff(work, name) == f"new symbolic link {name} -> {target}"
+    write(work, "new.txt", "one\ntwo\n")
+    assert git_service.diff(work, "new.txt").splitlines() == ["new file new.txt", "+one", "+two"]
+
+
+@pytest.mark.parametrize("how", ["link", "fifo", "folder"])
+def test_r7_a_file_replaced_before_the_open(repos, outside, monkeypatch, how):  # noqa: F811
+    work, _ = repos
+    path = write(work, "sub/x.LOG", "own text\n")
+
+    def change() -> None:
+        path.unlink()
+        if how == "folder":
+            path.parent.rmdir()
+            path.parent.symlink_to(outside)
+        elif how == "link":
+            path.symlink_to(outside / "x.LOG")
+        else:
+            os.mkfifo(path)
+
+    before_open(monkeypatch, path, change)
+    assert git_service.diff(work, "sub/x.LOG") == "new file sub/x.LOG: not a regular file; not shown."
+
+
+# --- R8 (FR-03; audit-a0ffeb1d O-04): a guide folder replaced by a link ---
+
+def test_r8_guide_folder_replaced_after_the_discovery(guides, server, monkeypatch, outside):  # noqa: F811
+    folder = guides / "ai" / "webui" / "doc"
+    (outside / "guide-a.md").write_text(OUTSIDE)
+    toolset = tools.ToolSet(guides, MANIFEST)
+    found = tools.guide_sources(guides, MANIFEST)
+    assert asyncio.run(toolset.dispatch("read_guide", {"name": "guide-a.md"})) == "# A\n"
+    folder.rename(folder.parent / "moved")
+    folder.symlink_to(outside)
+    assert asyncio.run(toolset.dispatch("read_guide", {"name": "guide-a.md"})).startswith("Error: unknown guide")
+    monkeypatch.setattr(help_service, "guide_sources", lambda *a: dict(found))
+
+    async def go(client):
+        r = await client.get("/api/help/guide?name=guide-a.md", headers=headers())
+        return r.status, await r.text()
+
+    status, text = with_client(server.create_app(guides, TOKEN, PORT), go)
+    assert status == 404 and OUTSIDE not in text
+
+
+def test_r8_guide_folder_that_is_a_link_at_the_discovery(guides, outside):  # noqa: F811
+    folder = guides / "ai" / "engine" / "doc"
+    folder.parent.mkdir()
+    (outside / "guide-b.md").write_text("# B\n")
+    folder.symlink_to(outside)
+    assert help_service.read_guide(guides, MANIFEST, "guide-b.md") == "# B\n"
+    paths = help_service.help_texts(guides, MANIFEST)["paths"]
+    assert paths["guide-b.md"] == "ai/engine/doc/guide-b.md" and paths["guide-a.md"] == "ai/webui/doc/guide-a.md"
+
+
+# --- R9 (FR-03; audit-3da86f31 O-02): the trace folder as a link ---
+
+@pytest.mark.parametrize("inside", [True, False])
+@pytest.mark.parametrize("linked", [TRACE, "ai/workspace"])
+def test_r9_no_rendering_through_a_link(served, outside, linked, inside):  # noqa: F811
+    _, svc, root, _ = served
+    seed(svc.store, ITEM)
+    place, target = root / linked, root / "ai" / "moved" if inside else outside / "moved"
+    if place.exists():
+        place.rename(target)
+    else:
+        target.mkdir()
+    place.symlink_to(target)
+    before = sorted(p.relative_to(target) for p in target.rglob("*"))
+    got = render(svc, session=ITEM)
+    assert got["rendered"] == [] and len(got["refused"]) == 1
+    assert f"{TRACE} is or passes through a symbolic link; the session is kept" in str(got["refused"][0])
+    assert sorted(p.relative_to(target) for p in target.rglob("*")) == before
+    assert session_file(root, ITEM).is_file() and svc.store.get(ITEM) is not None
+
+
+def test_r9_headers_are_not_read_through_a_link(served, outside):  # noqa: F811
+    _, svc, root, _ = served
+    seed(svc.store, ITEM)
+    render(svc, session=ITEM)
+    path = root / TRACE / f"session-{CLOSED}.md"
+    assert trace_service.uuid_of(root, ITEM) == CLOSED
+    path.rename(outside / path.name)
+    path.symlink_to(outside / path.name)
+    assert trace_service.uuid_of(root, ITEM) is None
+    path.unlink()
+    (root / TRACE).rmdir()
+    (root / TRACE).symlink_to(outside)
+    assert trace_service.uuid_of(root, ITEM) is None

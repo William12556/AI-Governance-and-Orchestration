@@ -25,6 +25,7 @@ Created: 2026 October 23
 - `mcp_client.py`: connects to the MCP servers and dispatches tool calls;
 - `parser.py`: parses tool calls written in a model's text;
 - `paths.py`: gives the state folder (`loop.state_dir`, else `ai/state`);
+- `plainfiles.py`: opens files without following symbolic links and tells whether a folder of the project is or passes through one;
 - `providers.py`: the model providers with complete and streamed answers, and the role bindings of `ai/config.yaml`;
 - `scope.py`: tells write tools from read-only ones and checks the worker's write scope;
 - `stages.py`: derives the stage of each work item from its documents and the committed approvals.
@@ -56,6 +57,7 @@ Their requirements are in `requirements.txt`. Tests that use `ai/core/` alone ar
 | 1.4 | 2026-12-03 | §1.0: `engine_control.py` and `docs.py` (change-1577d969) |
 | 1.5 | 2026-12-06 | §1.0: `atomic.py` and `providers.stream()` (change-e534ddb0) |
 | 1.6 | 2026-12-22 | §1.0: every module of `src/`, `engine_control.py` with start, stop, runs and liveness (change-a4efecdd FR-07) |
+| 1.7 | 2026-12-22 | §1.0: `plainfiles.py` (change-9dac8a16 FR-03, after change-a4efecdd) |
 
 ---
 

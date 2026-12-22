@@ -6,7 +6,9 @@ write() renders one session to ai/workspace/trace/session-<uuid>.md; a further
 session of the same work item gets session-<uuid>.2.md, .3.md and so on. A
 file whose header names the same session id and the same created time is
 replaced: it is an earlier rendering that was interrupted. The names match
-neither pattern of linter.py, so no checker reads the quoted text.
+neither pattern of linter.py, so no checker reads the quoted text. Neither
+write() nor uuid_of() follows a symbolic link: not of the trace folder, a
+folder above it or a file in it (change-9dac8a16, FR-03).
 
 What is written: the visible events (sessions.visible_events) with time and
 speaker. Messages with their content and tool calls, proposals and reviews
@@ -30,6 +32,7 @@ from __future__ import annotations
 
 import datetime
 import json
+import os
 import re
 from pathlib import Path
 from typing import Any
@@ -38,6 +41,7 @@ import yaml
 
 from atomic import write_atomic
 from chat import proposals, reviews
+from plainfiles import LINKED, open_below, plain_folder  # change-9dac8a16 (FR-03)
 from services import writer
 
 TRACE_REL = "ai/workspace/trace"
@@ -226,11 +230,11 @@ def footer_of(manifest: Any) -> str:
 
 # --- files ---
 
-def header(path: Path) -> dict[str, str]:
+def header(project_root: str | Path, path: Path) -> dict[str, str]:
     """The Session, Work item and Created cells of a rendered file, as written; {} when it is not one."""
     out: dict[str, str] = {}
     try:
-        with open(path, encoding="utf-8") as f:
+        with os.fdopen(open_below(project_root, path), encoding="utf-8") as f:  # change-9dac8a16 (FR-03)
             for line in f:
                 line = line.rstrip("\n")
                 if line == CONVERSATION:
@@ -244,19 +248,22 @@ def header(path: Path) -> dict[str, str]:
 
 
 def _files(project_root: str | Path) -> list[Path]:
-    """The rendered files of the trace folder, in the order of their names' uuid and number."""
-    folder = Path(project_root) / TRACE_REL
-    if not folder.is_dir():
+    """
+    The rendered files of the trace folder, in the order of their names' uuid
+    and number; none through a link (change-9dac8a16, FR-03).
+    """
+    folder = plain_folder(project_root, TRACE_REL)[0]
+    if folder is None or not folder.is_dir():
         return []
     found = [(m[1], int(m[2] or 1), f) for f in folder.iterdir()
-             if (m := FILE_NAME.match(f.name)) and f.is_file()]
+             if (m := FILE_NAME.match(f.name)) and f.is_file() and not f.is_symlink()]
     return [f for _, _, f in sorted(found, key=lambda x: x[:2])]
 
 
 def uuid_of(project_root: str | Path, session_id: str) -> str | None:
     """The work item of a rendered session, from the headers of trace/session-*.md; None when there is none."""
     for path in _files(project_root):
-        found = header(path)
+        found = header(project_root, path)
         if session_id and found.get("Session") == session_id and FILE_NAME.match(path.name)[1] == found.get("Work item"):
             return found["Work item"]
     return None
@@ -267,7 +274,7 @@ def _path_for(project_root: str | Path, entry: dict) -> Path:
     uuid = entry["uuid"]
     same = {"Session": entry["id"], "Work item": uuid, "Created": _plain(entry.get("created"))}
     for path in _files(project_root):
-        if FILE_NAME.match(path.name)[1] == uuid and header(path) == same:
+        if FILE_NAME.match(path.name)[1] == uuid and header(project_root, path) == same:
             return path
     folder, number = Path(project_root) / TRACE_REL, 1
     while True:
@@ -283,18 +290,22 @@ def write(project_root: str | Path, manifest: Any, entry: dict, events: list[dic
     Render the session, write it with write_atomic, read it back and compare.
     Returns the project-relative path; TraceError when any step fails.
     """
+    if plain_folder(project_root, TRACE_REL)[0] is None:  # change-9dac8a16 (FR-03; audit-3da86f31 O-02)
+        raise TraceError(f"{TRACE_REL} {LINKED}; the session is kept")
+    project_root = Path(os.path.abspath(project_root))
     footer = footer_of(manifest)
     try:
         text = render(entry, events, day or datetime.date.today(), footer, skipped)
     except Exception as e:  # noqa: BLE001 - an event of an unexpected shape keeps the session
         raise TraceError(f"the session could not be rendered ({type(e).__name__}: {e}); it is kept") from e
     path = _path_for(project_root, entry)
-    rel = path.relative_to(Path(project_root)).as_posix()
+    rel = path.relative_to(project_root).as_posix()
     data = text.encode("utf-8")
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         write_atomic(path, data)
-        written = path.read_bytes()
+        with os.fdopen(open_below(project_root, path), "rb") as f:
+            written = f.read()
     except OSError as e:
         raise TraceError(f"{rel} could not be written: {e.strerror or e}; the session is kept") from e
     if written != data:

@@ -24,7 +24,9 @@ command is run (FR-12-06).
                         'git status --porcelain=v1 -z --untracked-files=all'
     diff(path)          'git diff HEAD -- <path>' for a tracked file; the
                         content of an untracked file as added lines; at most
-                        MAX_DIFF bytes, else a size notice
+                        MAX_DIFF bytes, else a size notice. An untracked
+                        symbolic link gives its target as stored and nothing
+                        of the file there (change-9dac8a16, FR-03)
     diff_stat(paths)    'git diff --stat HEAD -- <paths>' plus one line per
                         untracked path (the 'Draft message with planner' text)
     commit(paths, message, trailer=None)
@@ -62,6 +64,7 @@ import subprocess
 from pathlib import Path
 from typing import Any, Callable
 
+import plainfiles  # change-9dac8a16 (FR-03)
 from services import writer
 
 TIMEOUT = 60.0
@@ -233,10 +236,15 @@ def diff(project_root: str | Path, path: str) -> str:
     if f["status"] == "??" or (f["status"] == "A" and not _has_head(top)):
         target = top / f["path"]
         try:
-            size = target.stat().st_size
-            if size > MAX_DIFF:
-                return f"{f['path']}: new file of {size} bytes, larger than {MAX_DIFF // 1024} KB; not shown."
-            data = target.read_bytes()
+            if target.is_symlink():  # change-9dac8a16 (FR-03; audit-a0ffeb1d F-02)
+                return f"new symbolic link {f['path']} -> {os.readlink(target)}"
+            with os.fdopen(plainfiles.open_below(top, target), "rb") as fh:
+                size = os.fstat(fh.fileno()).st_size
+                if size > MAX_DIFF:
+                    return f"{f['path']}: new file of {size} bytes, larger than {MAX_DIFF // 1024} KB; not shown."
+                data = fh.read()
+        except plainfiles.NotPlainError:
+            return f"new file {f['path']}: not a regular file; not shown."
         except OSError as e:
             raise GitError(f"{f['path']}: {e.strerror or e}") from e
         if b"\0" in data:

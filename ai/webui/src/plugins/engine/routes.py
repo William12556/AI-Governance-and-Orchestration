@@ -41,6 +41,8 @@ interval, each line once. Lines present when the follower first sees a file
 are not published (the screen reads them with GET /runs/{id}). The follower
 also reaps the processes this plugin started, so a finished run is not seen
 as live. It runs from the application's start to its cleanup.
+change-9dac8a16 (FR-03): a log that is a link, and every log when the state
+folder is or passes through a link, is not followed.
 
 The process handles of runs started here are kept in _PROCS (pid → Popen).
 Runs started elsewhere (engine-mcp, a terminal, an earlier GUI) are shown
@@ -51,6 +53,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import os
 import re
 import subprocess
 import sys
@@ -60,6 +63,7 @@ from typing import Any, Callable
 from aiohttp import web
 
 import engine_control
+import plainfiles  # change-9dac8a16 (FR-03)
 from chat import binding
 from manifest import ManifestError
 from services import items as items_service
@@ -101,11 +105,17 @@ def _error(message: str, status: int, field: str | None = None) -> web.Response:
     return web.json_response(body, status=status)
 
 
-def current_log(state_dir: Path) -> Path | None:
-    """The newest engine_*.LOG of the state folder, or None."""
+def current_log(state_dir: Path, project_root: Path | None = None) -> Path | None:
+    """
+    The newest engine_*.LOG of the state folder, or None. change-9dac8a16
+    (FR-03): no link, and with project_root none when the state folder is or
+    passes through one (the rule of engine_control.runs).
+    """
+    if project_root is not None and plainfiles.plain_folder(project_root, state_dir)[0] is None:
+        return None
     try:
-        names = sorted((p for p in state_dir.iterdir() if _LOG_NAME.match(p.name) and p.is_file()),
-                       key=lambda p: p.name)
+        names = sorted((p for p in state_dir.iterdir()
+                        if _LOG_NAME.match(p.name) and p.is_file() and not p.is_symlink()), key=lambda p: p.name)
     except OSError:
         return None
     return names[-1] if names else None
@@ -159,7 +169,7 @@ def status(project_root: Path, manifest, work: dict[str, Any], state_dir: Path) 
         if loop.id in ids:
             before = ids[:ids.index(loop.id)]
     accept = manifest.next_approval_stage(loop.id)
-    log = current_log(state_dir)
+    log = current_log(state_dir, project_root)
     config = binding.read_config(project_root)
     loop_cfg = config.get("loop") if isinstance(config.get("loop"), dict) else {}
     rt = manifest.run_types.get("loop", {})
@@ -189,28 +199,37 @@ def status(project_root: Path, manifest, work: dict[str, Any], state_dir: Path) 
 class LogFollower:
     """Publishes new lines of the current engine log as engine.log events (module docstring)."""
 
-    def __init__(self, state_dir: Callable[[], Path], publish: Callable[[str, Any], None]) -> None:
+    def __init__(self, state_dir: Callable[[], Path], publish: Callable[[str, Any], None],
+                 project_root: Path | None = None) -> None:
         self.state_dir = state_dir
+        self.project_root = project_root  # change-9dac8a16 (FR-03)
         self.publish = publish
         self.seen: dict[str, tuple[int, int]] = {}   # path → (byte offset, line count)
         self.primed = False
 
+    def _read(self, log: Path, offset: int) -> bytes | None:
+        """The bytes of log from offset, None when it cannot be read as a regular file (change-9dac8a16, FR-03)."""
+        try:
+            fd = (plainfiles.open_plain(log) if self.project_root is None
+                  else plainfiles.open_below(self.project_root, log))
+            with os.fdopen(fd, "rb") as fh:
+                fh.seek(offset)
+                return fh.read()
+        except OSError:
+            return None
+
     def poll_once(self) -> None:
         reap()
-        log = current_log(self.state_dir())
+        log = current_log(self.state_dir(), self.project_root)
         if log is None:
             self.primed = True
             return
         key = str(log)
-        try:
-            size = log.stat().st_size
-        except OSError:
-            return
         if key not in self.seen:
             if not self.primed:
                 # present before the follower started: published lines start at its end
-                with contextlib.suppress(OSError):
-                    data = log.read_bytes()
+                data = self._read(log, 0)
+                if data is not None:
                     end = data.rfind(b"\n") + 1
                     self.seen[key] = (end, data[:end].count(b"\n"))
                 self.primed = True
@@ -218,13 +237,8 @@ class LogFollower:
             self.seen[key] = (0, 0)
         self.primed = True
         offset, count = self.seen[key]
-        if size <= offset:
-            return
-        try:
-            with open(log, "rb") as fh:
-                fh.seek(offset)
-                chunk = fh.read(size - offset)
-        except OSError:
+        chunk = self._read(log, offset)
+        if not chunk:
             return
         end = chunk.rfind(b"\n") + 1
         if end == 0:
@@ -263,7 +277,7 @@ def register(app: web.Application, ctx) -> None:
     """Add the engine routes under /api/engine/ (module docstring)."""
     root = Path(ctx.project_root)
     tasks: set[asyncio.Task] = set()
-    follower = LogFollower(ctx.state_dir, ctx.publish)
+    follower = LogFollower(ctx.state_dir, ctx.publish, root)
 
     def keep(task: asyncio.Task) -> asyncio.Task:
         tasks.add(task)

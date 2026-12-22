@@ -47,7 +47,12 @@ Engine log formats read here (orchestrator.py; format
 - stop:      'engine stopped by request at iteration <i> phase <phase>'
 - end:       'engine end rc=<n>'
 
-This module imports no other framework component (ai/core/README.md §2.0).
+change-9dac8a16 (FR-03; audit-a0ffeb1d O-03): run logs, the state texts and
+the context budget are read through plainfiles, so no symbolic link in the
+state folder or the archive shows a file outside them.
+
+This module imports no other framework component (ai/core/README.md §2.0),
+only the core modules atomic, paths and plainfiles.
 """
 
 from __future__ import annotations
@@ -67,6 +72,7 @@ import yaml
 
 import atomic
 import paths
+import plainfiles  # change-9dac8a16 (FR-03)
 
 # change-1577d969: engine-mcp's list of state files reported by engine_status
 STATE_FILES = [
@@ -105,6 +111,7 @@ class EngineError(Exception):
 
 RUN_RECORD = "run.json"
 BUDGET_FILE = "context-budget.md"
+NOT_READ = "(not a regular file; not read)"  # change-9dac8a16 (FR-03): shown for a linked state file
 
 
 def present_state_files(state_dir: str | os.PathLike) -> list[str]:
@@ -146,9 +153,30 @@ def pid_alive(pid: int) -> bool:
     return True
 
 
+def _read_plain(path: Path) -> str:
+    """
+    change-9dac8a16 (FR-03): the text of a state file through open_plain. The
+    engine replaces these files while it runs; a file replaced by another
+    regular file during the open is opened again.
+    """
+    for attempt in range(5):
+        try:
+            fd = plainfiles.open_plain(path)
+        except plainfiles.NotPlainError:
+            if attempt == 4 or path.is_symlink() or not path.is_file():
+                raise
+            continue
+        with os.fdopen(fd, "rb") as fh:
+            return fh.read().decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
+    raise AssertionError("not reached")
+
+
 def _read_text(path: Path) -> str | None:
+    """The stripped text of a state file; None without one; NOT_READ for a link (change-9dac8a16, FR-03)."""
     try:
-        return path.read_text(encoding="utf-8", errors="replace").strip() if path.exists() else None
+        return _read_plain(path).strip() if path.exists() else None
+    except plainfiles.NotPlainError:
+        return NOT_READ if path.is_symlink() else None
     except Exception:  # noqa: BLE001
         return None
 
@@ -272,7 +300,8 @@ def read_budget(state_dir: str | os.PathLike) -> dict[str, Any]:
     """
     The context budget of context-budget.md.
 
-    No file → present false, status unknown. An unreadable file → unknown.
+    No file → present false, status unknown. An unreadable file, or a link
+    (change-9dac8a16, FR-03) → unknown.
     No initial-load percentage (a static report) → ok without a percentage.
     Otherwise abort when initial ≥ abort, warn when initial ≥ warn, else ok.
     """
@@ -280,7 +309,7 @@ def read_budget(state_dir: str | os.PathLike) -> dict[str, Any]:
     if not path.exists():
         return {"present": False, "status": "unknown", "initial_pct": None}
     try:
-        text = path.read_text(encoding="utf-8", errors="replace")
+        text = _read_plain(path)
     except Exception:  # noqa: BLE001
         return {"present": True, "status": "unknown", "initial_pct": None}
 
@@ -620,15 +649,26 @@ def _archive_dir(root: Path) -> Path | None:
 
 
 def _log_files(root: Path) -> dict[str, Path]:
-    """Engine logs by file name: the state folder's copy wins over the archive's."""
+    """
+    Engine logs by file name: the state folder's copy wins over the archive's.
+    change-9dac8a16 (FR-03): a folder that is or passes through a link, or
+    lies outside the project, and an entry that is a link give nothing.
+    """
     found: dict[str, Path] = {}
-    for folder in (_archive_dir(root), paths.state_dir(root)):
+    for configured in (_archive_dir(root), paths.state_dir(root)):
+        folder = plainfiles.plain_folder(root, configured)[0] if configured is not None else None
         if folder is None or not folder.is_dir():
             continue
         for path in folder.iterdir():
-            if _LOG_NAME.match(path.name) and path.is_file():
+            if _LOG_NAME.match(path.name) and path.is_file() and not path.is_symlink():
                 found[path.name] = path
     return found
+
+
+def _read_log(root: Path, path: Path) -> bytes:
+    """The bytes of a listed log (change-9dac8a16, FR-03). NotPlainError when a link stands there now."""
+    with os.fdopen(plainfiles.open_below(root, path), "rb") as fh:
+        return fh.read()
 
 
 def _model(binding: str) -> str:
@@ -636,12 +676,12 @@ def _model(binding: str) -> str:
     return binding.split(":", 1)[1] if ":" in binding else binding
 
 
-def _summarise(path: Path, live: bool, stopped: str | None) -> dict:
+def _summarise(root: Path, path: Path, live: bool, stopped: str | None) -> dict:
     m = _LOG_NAME.match(path.name)
     started = datetime.datetime.strptime(m.group(1) + m.group(2), "%Y%m%d%H%M%S").isoformat()
     try:
-        text = path.read_text(encoding="utf-8", errors="replace")
-    except OSError:
+        text = _read_log(root, path).decode("utf-8", errors="replace")
+    except OSError:  # replaced meanwhile too (change-9dac8a16, FR-03)
         text = ""
     mode = task = run_type = None
     models = None
@@ -699,6 +739,7 @@ def runs(project_root: str | os.PathLike,
     root = Path(project_root).expanduser().resolve()
     state_dir = paths.state_dir(root)
     state = engine_state(state_dir, pid_alive=pid_alive)
+    state_dir = plainfiles.plain_folder(root, state_dir)[0]  # as _log_files names it (change-9dac8a16, FR-03)
     files = _log_files(root)
     names = sorted(files, reverse=True)
     current = next((n for n in names if files[n].parent == state_dir), None)
@@ -707,14 +748,15 @@ def runs(project_root: str | os.PathLike,
         is_current = name == current
         live = is_current and state["status"] == "running"
         stopped = state.get("stopped") if is_current and state["status"] == "stopped" else None
-        out.append(_summarise(files[name], live, stopped))
+        out.append(_summarise(root, files[name], live, stopped))
     return out
 
 
 def run_log(project_root: str | os.PathLike, run_id: str, tail: int | None = None) -> str:
     """
     change-4ada53af (FR-02): the text of one engine log listed by runs()
-    (its last tail lines when tail is given). An id not listed: KeyError.
+    (its last tail lines when tail is given). An id not listed, or a log
+    replaced or removed meanwhile (change-9dac8a16, FR-03): KeyError.
     """
     root = Path(project_root).expanduser().resolve()
     files = _log_files(root)
@@ -722,7 +764,11 @@ def run_log(project_root: str | os.PathLike, run_id: str, tail: int | None = Non
     if path is None or not _LOG_NAME.match(path.name):
         raise KeyError(run_id)
     # change-a0ffeb1d (FR-05): read_text would turn a lone carriage return into a line end
-    text = path.read_bytes().decode("utf-8", errors="replace").replace("\r\n", "\n")
+    try:
+        data = _read_log(root, path)
+    except (plainfiles.NotPlainError, FileNotFoundError):  # change-9dac8a16 (FR-03)
+        raise KeyError(run_id) from None
+    text = data.decode("utf-8", errors="replace").replace("\r\n", "\n")
     if tail is not None:
         lines = log_lines(text)
         text = "\n".join(lines[-tail:]) + ("\n" if lines else "") if tail > 0 else ""
