@@ -5,7 +5,7 @@ change_info:
   id: "change-6a18c2a1"
   title: "Remediation of change-af917615: help catalogue, forged or hidden audit findings, audit run write scope, auditor model, read-only register"
   date: "2026-12-22"
-  status: "proposed"
+  status: "approved"
   priority: "high"
   iteration: 1
   coupled_docs:
@@ -111,6 +111,9 @@ version_history:
   - version: "1.0"
     date: "2026-12-22"
     changes: ["Initial change record"]
+  - version: "1.1"
+    date: "2026-12-22"
+    changes: ["Approved by the operator"]
 
 metadata:
   copyright: "Copyright (c) 2026 William Watson. MIT License."
