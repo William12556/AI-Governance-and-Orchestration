@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -761,6 +762,130 @@ out.failed = panel();
     assert "file line" not in got["commit"]
     assert got["selected"] == ["click sel", "click"] and got["reselected"] == ["click", "click sel"]
     assert "Commit: gone" in got["failed"]
+
+
+# --- H14 to H17 (FR-05): log offsets, the test runner, targets, line numbers ---
+
+def test_h14_offset(server, root):
+    config(root, webui={"log_patterns": ["ai/state/*.LOG"]})
+    write(root, "ai/state/x.LOG", "0123456789abcdef\n")
+    app = server.create_app(root, TOKEN, PORT)
+
+    async def go(client):
+        out = {}
+        for offset in ("²", "٣", "-1", "12"):
+            r = await client.get("/api/logs/read", params={"path": "ai/state/x.LOG", "offset": offset}, headers=headers())
+            out[offset] = (r.status, await r.json())
+        return out
+
+    got = with_client(app, go)
+    assert [got[o][0] for o in ("²", "٣", "-1", "12")] == [400, 400, 400, 200]
+    assert got["²"][1]["field"] == "offset"
+
+
+def _runner_project(root: Path, monkeypatch, code: str) -> tuple[tests_service.Runner, list]:
+    """A runner whose target 't' runs code with this interpreter, and its published events with their time."""
+    monkeypatch.setattr(tests_service, "engine_running", lambda _root: False)
+    write(root, "job.py", code)
+    config(root, webui={"python": sys.executable, "test_targets": [
+        {"name": "t", "run": "{python} -u job.py", "levels": ["targeted"]}]})
+    events: list = []
+    return tests_service.Runner(root, lambda t, d: events.append((time.monotonic(), d))), events
+
+
+def test_h14_the_last_line_before_a_quiet_time_is_published(root, monkeypatch):
+    runner, events = _runner_project(root, monkeypatch,
+                                     "import time\nprint('one')\nprint('two')\ntime.sleep(1.5)\nprint('end')\n")
+    record = asyncio.run(runner.run(None, "t", "targeted", []))
+    assert record["status"] == "pass"
+    at = {line: when for when, d in events for line in d["lines"]}
+    assert at["two"] - at["one"] <= 2 * tests_service.PUBLISH_INTERVAL + 0.2  # 0.2 s: scheduling on a busy machine
+    assert at["end"] - at["two"] > 0.8
+    lines = [line for _, d in events for line in d["lines"]]
+    assert lines[1:] == ["one", "two", "end"] and not any(d["lines"] == [] and "ended" not in d for _, d in events)
+
+
+def test_h15_first_record_cannot_be_written(server, root, monkeypatch):
+    _runner_project(root, monkeypatch, "print('1 passed')\n")
+    app = server.create_app(root, TOKEN, PORT)
+    real = tests_service.write_atomic
+
+    async def go(client):
+        body = {"uuid": None, "target": "t", "level": "targeted", "targets": []}
+
+        def full(*_a, **_k):
+            raise OSError(28, "No space left on device")
+        monkeypatch.setattr(tests_service, "write_atomic", full)
+        failed = await _post(client, "/api/tests/run", body)
+        active = tests_service.run_in_progress(root)
+        monkeypatch.setattr(tests_service, "write_atomic", real)
+        return failed, active, await _post(client, "/api/tests/run", body)
+
+    failed, active, second = with_client(app, go)
+    assert failed == (500, {"error": "the record of the test run cannot be written: No space left on device"})
+    assert active is False and second[0] == 200
+
+
+def test_h15_output_is_bounded_and_counts_are_right(root, monkeypatch):
+    runner, events = _runner_project(root, monkeypatch, "print('2 failed, 3 passed in 1s')\n"
+                                     "for i in range(5000):\n    print('line', i)\n")
+    record = asyncio.run(runner.run(None, "t", "targeted", []))
+    assert record["counts"] == {"passed": 3, "failed": 2, "errors": 0, "skipped": 0}
+    assert len(runner.output) == len(record["output"]) == tests_service.OUTPUT_KEEP
+    assert record["output"][-1] == "line 4999" and record["output"][0] == "line 3000"
+    assert sum(len(d["lines"]) for _, d in events) == 5002  # the command, the summary, 5000 lines
+
+
+@pytest.mark.parametrize("target, problem", [
+    ("tests/a.py::T::t[x y]", None), ("tests/a.py::t; rm -rf x", None), ("tests/a.py", None),
+    ("tests/a.py::", "followed by a test name"), ("tests/a.py::t\x07", "control characters"),
+    ("tests/a.py::t\nu", "control characters"), ("-x::t", "must not start with '-'"), ("@x::t", "must not start with @"),
+    ("../a.py::t", "must not contain '..'"), ("/a.py::t", "relative to the project"), ("tests::t", "needs a file"),
+    ("tests/b.py::t", "not found"), ("::t", "needs a file"),
+])
+def test_h16_targets_inside_a_file(root, target, problem):
+    write(root, "tests/a.py")
+    if problem is not None:
+        with pytest.raises(tests_service.TestRunError, match=re.escape(problem)) as e:
+            tests_service.validate_targets(root, [target])
+        assert e.value.status == 400 and e.value.field == "targets"
+        return
+    checked = tests_service.validate_targets(root, [target])
+    assert checked == [target]
+    argv = tests_service.commands(tests_service.BUILTIN, "py", checked)["run"]
+    assert argv == ["py", "-m", "pytest", "-q", target]
+
+
+ODD = ["plain", "bar 1\rbar 2", "form\x0cfeed", "sep\u2028arated\x85next", "windows\r", "last"]
+
+
+def test_h17_one_line_number(engine_app, app_and_routes):  # noqa: F811
+    root, app = engine_app
+    routes = app_and_routes[1]
+    log = write(root, "ai/state/engine_20261222-100000.LOG", "")
+    log.write_bytes("".join(line + "\n" for line in ODD).encode("utf-8"))
+    published: list = []
+    follower = routes["LogFollower"](lambda: root / "ai" / "state", lambda t, d: published.append(d))
+    follower.poll_once()
+    with open(log, "ab") as fh:
+        fh.write("".join(f"new {line}\n" for line in ODD).encode("utf-8"))
+    follower.poll_once()
+    with open(log, "ab") as fh:
+        fh.write(b"end\n")
+    follower.poll_once()
+
+    async def go(client):
+        return await (await client.get(f"/api/engine/runs/{log.stem}", headers=headers())).json()
+
+    stored = with_client(app, go)
+    numbered = dict(enumerate(stored["log"], stored["from"]))
+    live = {d["from"] + n: line for d in published for n, line in enumerate(d["lines"])}
+    assert sorted(live) == list(range(len(ODD), 2 * len(ODD) + 1))
+    assert live == {n: line for n, line in numbered.items() if n >= len(ODD)}
+    assert stored["log"][:len(ODD)] == [line.removesuffix("\r") for line in ODD]
+    tail = engine_control.run_log(root, log.stem, tail=2)
+    assert tail == "new last\nend\n"
+    assert engine_control.run_log(root, log.stem, tail=len(ODD)).startswith("new bar 1\rbar 2\n")
 
 
 # --- H20 (FR-07): the engine logger between tests ---

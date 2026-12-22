@@ -48,12 +48,20 @@ and gives status error with the message '<step>: <ExceptionType>: <first
 line>'; the remaining steps are not run. A run starts with status running
 and becomes pass only when every step completed with exit 0. A targets
 entry starting with '@' is refused like one starting with '-' (FR-03).
+
+change-a0ffeb1d (FR-05): pending lines are also published by a timer every
+PUBLISH_INTERVAL s, so the last line before a quiet time does not wait. The
+first record is written before the run is active; when that fails, the
+runner stays free and the start answers 500 with the reason. The runner
+keeps the last OUTPUT_KEEP lines only; counts follow every line. A targets
+entry may name a test inside a file: '<path>::<name>'.
 """
 
 from __future__ import annotations
 
 import asyncio
 import codecs
+import collections
 import contextlib
 import datetime
 import json
@@ -64,6 +72,7 @@ import shlex
 import signal
 import sys
 import time
+import unicodedata
 import weakref
 from pathlib import Path
 from typing import Any, Callable
@@ -230,6 +239,9 @@ def validate_targets(project_root: str | Path, value: Any) -> list[str]:
     The targets list of a run (change-c33c9452 FR-02): relative paths inside
     the project that exist, with no '..' segment and no leading '-' or
     '@' (change-6a770fc6 FR-03: pytest reads arguments from an '@' file).
+    '<path>::<name>' (change-a0ffeb1d FR-05): the part before the first '::'
+    follows these rules and is a file; the rest is not empty and has no
+    control character.
     Raises TestRunError(400, field targets) otherwise.
     """
     if value is None:
@@ -250,11 +262,17 @@ def validate_targets(project_root: str | Path, value: Any) -> list[str]:
             raise TestRunError(f"targets: {t}: must be a path relative to the project", 400, "targets")
         if ".." in re.split(r"[\\/]", t):
             raise TestRunError(f"targets: {t}: must not contain '..'", 400, "targets")
-        full = (root / t).resolve()
+        name, node, test = t.partition("::")  # change-a0ffeb1d (FR-05)
+        if node and (not test or any(unicodedata.category(c) == "Cc" for c in test)):
+            raise TestRunError(f"targets: {t!r}: '::' must be followed by a test name without control characters",
+                               400, "targets")
+        full = (root / name).resolve()
         if full != root and root not in full.parents:
             raise TestRunError(f"targets: {t}: outside the project", 400, "targets")
         if not full.exists():
             raise TestRunError(f"targets: {t}: not found", 400, "targets")
+        if node and not full.is_file():
+            raise TestRunError(f"targets: {t}: '::' needs a file before it", 400, "targets")
         out.append(t)
     return out
 
@@ -488,7 +506,8 @@ class Runner:
         self.project_root = Path(project_root)
         self.publish = publish
         self.record: dict[str, Any] | None = None
-        self.output: list[str] = []
+        self.output: collections.deque[str] = collections.deque(maxlen=OUTPUT_KEEP)  # change-a0ffeb1d (FR-05)
+        self.counts: dict[str, int] | None = None
         self.task: asyncio.Task | None = None
         self._proc: asyncio.subprocess.Process | None = None
         self._cancelled = False
@@ -500,7 +519,7 @@ class Runner:
         """The running record with its output so far, or None."""
         if self.record is None or self.record.get("ended") is not None:
             return None
-        return dict(self.record, output=list(self.output[-OUTPUT_KEEP:]))
+        return dict(self.record, output=list(self.output))
 
     def active_id(self) -> str | None:
         active = self.active
@@ -539,8 +558,12 @@ class Runner:
                   "counts": None, "message": None, "output": []}
         if only:
             record["kind"] = only
-        self.record, self.output, self._pending, self._cancelled = record, [], [], False
-        _write_record(self.project_root, record)
+        try:  # change-a0ffeb1d (FR-05): before the run is active, so a failure leaves the runner free
+            _write_record(self.project_root, record)
+        except OSError as e:
+            raise TestRunError(f"the record of the test run cannot be written: {e.strerror or e}", 500) from e
+        self.record, self._pending, self._cancelled, self.counts = record, [], False, None
+        self.output = collections.deque(maxlen=OUTPUT_KEEP)
         self.task = asyncio.create_task(self._run(record, steps, target["timeout_seconds"]))
         return dict(record)
 
@@ -574,6 +597,7 @@ class Runner:
 
     def _line(self, record: dict[str, Any], line: str) -> None:
         self.output.append(line)
+        self.counts = parse_counts([line]) or self.counts  # change-a0ffeb1d (FR-05): the last summary line
         self._pending.append(line)
         now = time.monotonic()
         if now - self._last_publish >= PUBLISH_INTERVAL:
@@ -584,6 +608,13 @@ class Runner:
             self.publish("tests.output", {"run": record["id"], "lines": self._pending, **extra})
             self._pending = []
             self._last_publish = time.monotonic()
+
+    async def _tick(self, record: dict[str, Any]) -> None:
+        """change-a0ffeb1d (FR-05): publishes pending lines while a command is quiet; ended by _run."""
+        while True:
+            await asyncio.sleep(PUBLISH_INTERVAL)
+            with contextlib.suppress(Exception):  # the next line, or the end, meets the failure again
+                self._flush(record)
 
     async def _pump(self, record: dict[str, Any], proc: asyncio.subprocess.Process) -> None:
         """Publish proc's output in chunks, split into lines by the runner (change-6a770fc6 FR-01)."""
@@ -642,6 +673,7 @@ class Runner:
         """
         status = "running"
         current = steps[0] if steps else "run"
+        ticker = asyncio.create_task(self._tick(record))  # change-a0ffeb1d (FR-05)
         try:
             for step in steps:
                 argv = record["commands"].get(step)
@@ -686,6 +718,7 @@ class Runner:
             with contextlib.suppress(Exception):
                 self._line(record, record["message"])
         finally:
+            ticker.cancel()
             if status == "running":  # change-6a770fc6 FR-01: never pass without completion
                 status = "error"
                 escaped = sys.exc_info()[1]  # an exception that is neither Exception nor a cancel
@@ -693,8 +726,8 @@ class Runner:
                                      else f"{current}: ended without a result")
             record["status"] = status
             record["ended"] = _now()
-            record["counts"] = parse_counts(self.output)
-            record["output"] = self.output[-OUTPUT_KEEP:]
+            record["counts"] = self.counts
+            record["output"] = list(self.output)
             with contextlib.suppress(OSError):
                 _write_record(self.project_root, record)
             self._flush(record, ended=True, status=status)

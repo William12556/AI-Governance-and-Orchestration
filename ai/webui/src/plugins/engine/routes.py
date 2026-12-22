@@ -229,7 +229,8 @@ class LogFollower:
         end = chunk.rfind(b"\n") + 1
         if end == 0:
             return
-        lines = chunk[:end].decode("utf-8", errors="replace").splitlines()
+        # change-a0ffeb1d (FR-05): as many lines as line feeds, the unit of count
+        lines = engine_control.log_lines(chunk[:end].decode("utf-8", errors="replace"))
         self.seen[key] = (offset + end, count + len(lines))
         self.publish("engine.log", {"run": log.stem, "lines": lines, "from": count})
 
@@ -307,7 +308,7 @@ def register(app: web.Application, ctx) -> None:
             if run is None:
                 return None
             text = engine_control.run_log(root, run_id)
-            lines = text.splitlines()
+            lines = engine_control.log_lines(text)  # change-a0ffeb1d (FR-05)
             return {"run": run, "gates": engine_control.parse_gates(text), "log": lines[-LOG_TAIL:],
                     "from": max(0, len(lines) - LOG_TAIL)}
         try:

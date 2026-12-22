@@ -558,6 +558,18 @@ _RECIPE = re.compile(r"recipe set: (\S+)")
 _END = re.compile(r"^engine end rc=(-?\d+)")
 
 
+def log_lines(text: str) -> list[str]:
+    """
+    change-a0ffeb1d (FR-05): the lines of an engine log, split at line feeds
+    only (a trailing carriage return removed), so that a line has one number
+    in the live log and in the stored run whatever characters it contains.
+    """
+    lines = text.split("\n")
+    if not lines[-1]:
+        lines.pop()
+    return [line.removesuffix("\r") for line in lines]
+
+
 def _messages(log_text: str):
     """The message part of each log line that has the engine's line prefix."""
     for line in log_text.splitlines():
@@ -709,8 +721,9 @@ def run_log(project_root: str | os.PathLike, run_id: str, tail: int | None = Non
     path = files.get(f"{run_id}.LOG")
     if path is None or not _LOG_NAME.match(path.name):
         raise KeyError(run_id)
-    text = path.read_text(encoding="utf-8", errors="replace")
+    # change-a0ffeb1d (FR-05): read_text would turn a lone carriage return into a line end
+    text = path.read_bytes().decode("utf-8", errors="replace").replace("\r\n", "\n")
     if tail is not None:
-        lines = text.splitlines()
+        lines = log_lines(text)
         text = "\n".join(lines[-tail:]) + ("\n" if lines else "") if tail > 0 else ""
     return text

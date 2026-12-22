@@ -61,7 +61,7 @@ def register(app: web.Application, ctx) -> None:
     async def read(request: web.Request) -> web.Response:
         path = request.query.get("path", "")
         raw = request.query.get("offset", "0") or "0"
-        if not raw.isdigit():
+        if not (raw.isascii() and raw.isdigit()):  # change-a0ffeb1d (FR-05): '²' is a digit to str, not to int
             return _error("offset: must be a non-negative integer", 400, "offset")
         try:
             body = await asyncio.to_thread(logs_service.read, root, path, int(raw))
