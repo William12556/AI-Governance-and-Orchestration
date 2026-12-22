@@ -143,6 +143,11 @@ session with task_row that creates a work item writes the new UUID into
 that row and sets the linked status under the same writer lock hold as the
 document write (no second row). Proposals of the kinds task, dispositions
 and audit-index cannot be edited (400); they are accepted or rejected.
+
+change-6a18c2a1 (FR-05; audit-af917615 F-06): the operator's audit start is
+recorded in its session as audit_request {target, model} before the request
+is sent. An audit-index proposal of that session for the same target gets
+that model, whatever the planner passed; a successful accept clears it.
 """
 
 from __future__ import annotations
@@ -913,13 +918,16 @@ class ChatService:
 
     async def start(self, session_id: str, content: Any, model: str | None = None,
                     profile: str | None = None, origin: str | None = None,
-                    review: str | None = None) -> str:
+                    review: str | None = None, settings: dict | None = None) -> str:
         """
         Validate, append the user message and start the reply. Returns the
         reply id. origin (change-81d5b289, FR-07 (c)): recorded on the
         message event when given ('review' for the review request).
         change-4ada53af (FR-06): review, the r-id of a commit-first request,
         recorded on the message event when given.
+        change-6a18c2a1 (FR-05): settings, recorded in a settings event and
+        the index entry directly before the message, once the session is
+        claimed for this reply; a refused request records nothing.
         """
         if not isinstance(content, str) or not content.strip():
             raise RequestError(400, "content: must be a non-empty string", "content")
@@ -933,6 +941,9 @@ class ChatService:
                 event["origin"] = origin
             if review:
                 event["review"] = review  # change-4ada53af (FR-06)
+            if settings:  # change-6a18c2a1 (FR-05)
+                self.store.create(session_id, profile=chosen.name, model=event["model"])
+                self.store.update(session_id, settings)
             self.store.append(session_id, event)
 
         return await self._begin(session_id, model, profile, prepare)
@@ -1108,8 +1119,12 @@ class ChatService:
         The record callable of a reply's ToolSet: stores a valid proposal in the session.
         change-4ada53af (FR-06): a commit proposal made in reply to a
         commit-first request carries the request's review id.
+        change-6a18c2a1 (FR-05): an audit-index proposal for the target of the
+        session's audit_request carries the operator's auditor model.
         """
         def record(proposal: dict) -> str:
+            if proposal.get("kind") == proposals.AUDIT_INDEX_KIND:
+                proposal = self._with_auditor(session_id, proposal)
             if proposal.get("kind") == proposals.COMMIT_KIND:
                 events, _ = self.store.visible(session_id)
                 request = next((e for e in reversed(events) if _is_user(e)), None)
@@ -1117,6 +1132,25 @@ class ChatService:
                     proposal = {**proposal, "review": request["review"]}
             return proposals.record(self.store, session_id, proposal)
         return record
+
+    def _audit_request(self, session_id: str, target: Any) -> dict | None:
+        """change-6a18c2a1 (FR-05): the session's audit_request when it is for target, else None."""
+        request = (self.store.get(session_id) or {}).get("audit_request")
+        return request if isinstance(request, dict) and request.get("target") == target else None
+
+    def _with_auditor(self, session_id: str, proposal: dict) -> dict:
+        """
+        change-6a18c2a1 (FR-05): an audit-index proposal with the model of the
+        operator's audit start for its target (None: the reviewer role's
+        model), also in the fields the card shows; without such a start the
+        proposal keeps its own validated model.
+        """
+        request = self._audit_request(session_id, proposal.get("target"))
+        if request is None:
+            return proposal
+        model = request.get("model")
+        fields = {k: v for k, v in proposal["fields"].items() if k != "model"}
+        return {**proposal, "model": model, "fields": {**fields, "model": model} if model else fields}
 
     @staticmethod
     def _proposal_id(proposal_id: Any) -> str:
@@ -1249,6 +1283,9 @@ class ChatService:
         else:
             raise RequestError(422, f"proposal {proposal_id}: kind {kind} cannot be accepted here")
         proposals.decide(self.store, session_id, proposal_id, "accepted", path=path)
+        # change-6a18c2a1 (FR-05): the audit runs, so the start is answered
+        if kind == proposals.AUDIT_INDEX_KIND and self._audit_request(session_id, raw.get("target")) is not None:
+            self.store.update(session_id, {"audit_request": None})
         return {"path": path, "kind": kind, "result": result, "view": self.view(session_id, fresh=True)}
 
     def _accept_task(self, raw: dict, manifest: Any) -> dict:
@@ -1377,7 +1414,9 @@ class ChatService:
         runs, when the target item is paused or when audit-index.md is left
         in the state folder; else the target's session (the Project session
         for 'project') is asked for the audit index with propose_audit_index.
-        Returns send()'s result.
+        Returns send()'s result. change-6a18c2a1 (FR-05): the start is
+        recorded as the session's audit_request, so the chosen model does not
+        depend on the planner passing it.
         """
         from services import audits as audits_service
         target = audits_service.check_target(target)
@@ -1396,7 +1435,8 @@ class ChatService:
                 raise audits_service.AuditError(409, refusal, "target")
             return audits_service.index_request(self.project_root, manifest, target, model)
         text = await asyncio.to_thread(check)
-        return await self.send(sessions.PROJECT if target == "project" else target, text)
+        return await self.send(sessions.PROJECT if target == "project" else target, text,
+                               {"audit_request": {"target": target, "model": model}})
 
     def _accept_audit_index(self, raw: dict, manifest: Any) -> dict:
         """
@@ -1441,6 +1481,8 @@ class ChatService:
         session's model and profile. For a new session the model and profile
         are checked before the session is created. Returns {session, title,
         uuid, kind, reply}. RequestError as start() and open_item() give.
+        change-6a18c2a1 (FR-05): the settings of an existing session are
+        recorded by start().
         """
         if target == "new":
             profile, binding_ = await asyncio.to_thread(self.defaults)
@@ -1455,7 +1497,7 @@ class ChatService:
             entry = await asyncio.to_thread(self.entry, sessions.PROJECT)
         else:
             entry, _ = await asyncio.to_thread(self.open_item, target)
-        reply = await self.start(entry["id"], text)
+        reply = await self.start(entry["id"], text, settings=settings if target != "new" else None)
         entry = await asyncio.to_thread(self.entry, entry["id"]) or entry
         return {"session": entry["id"], "title": entry.get("title"), "uuid": entry.get("uuid"),
                 "kind": entry.get("kind"), "reply": reply}

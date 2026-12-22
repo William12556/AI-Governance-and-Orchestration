@@ -71,6 +71,13 @@ change-d94195f2 (operator request R-07, design §9.1 v1.19):
     remove(id)   deletes <id>.jsonl and the index entry of an archived
                  session (FR-02): the one exception to NFR-05
 
+change-6a18c2a1 (FR-05; audit-af917615 F-06):
+
+    {type: settings, audit_request: {target, model} | null, time}
+                 the operator's ad-hoc audit start in this session (model
+                 null: the reviewer role's model), until its audit index is
+                 accepted; kept by an index rebuild
+
 change-dc05ba17 (FR-02; audit-d94195f2 O-02): ID_PATTERN and UUID_PATTERN end
 with \\Z instead of $, so an id with a trailing newline is not valid.
 """
@@ -100,8 +107,9 @@ EVENT_ID_TYPES = ("message", "error")      # change-fba779c0 (FR-01): events tha
 HIDDEN_TYPES = ("delete", "settings")      # change-fba779c0 (FR-02): never shown or sent
 # change-fba779c0 (FR-06): recorded by update(); uuid: change-22173e83; model and profile:
 # change-b93e1a9b (FR-07, a regenerate with another model or profile); archived:
-# change-d94195f2 (FR-01, archive and restore)
-SETTING_KEYS = ("custom", "max_rounds", "uuid", "model", "profile", "archived")
+# change-d94195f2 (FR-01, archive and restore); audit_request: change-6a18c2a1
+# (FR-05, the operator's ad-hoc audit start)
+SETTING_KEYS = ("custom", "max_rounds", "uuid", "model", "profile", "archived", "audit_request")
 
 
 def new_title() -> str:

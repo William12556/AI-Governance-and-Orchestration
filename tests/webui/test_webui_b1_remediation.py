@@ -18,10 +18,11 @@ from pathlib import Path
 
 import pytest
 
-from test_webui_audits import (A, ENGINE_ID, ENGINE_REL, ENGINE_REPORT, T08_REL, T08_REPORT,  # noqa: F401
-                               root, view_of)
+from chat_support import StubProvider, text_reply, tool_reply
+from test_webui_audits import (A, ENGINE_REL, ENGINE_REPORT, T08_REL, T08_REPORT, FakeProc, aroot,  # noqa: F401
+                               chat_app, post, root, stub_popen, view_of, wait_idle)
 from test_webui_c2_remediation import BUSY_JS, DOM_JS
-from webui_support import REPO
+from webui_support import REPO, headers, with_client
 
 from scope import DISPOSITIONS_MARKER
 from services import audits
@@ -367,3 +368,125 @@ def test_a7_recorded_block_is_no_finding(root):  # noqa: F811
     audits.dispose(root, ENGINE_REL, "F-1", "none", "- Severity: high")
     audits.dispose(root, ENGINE_REL, "F-2", "none", "Severity: high")
     assert [f["id"] for f in view_of(root, ENGINE_REL)["findings"]] == ["F-1", "F-2"]
+
+
+# --- A8 (FR-05): the operator's auditor model ---
+
+def index_call(target: str = "project", **more) -> list:
+    """The stub planner's two replies: propose_audit_index, then a text."""
+    return [tool_reply("propose_audit_index", {"target": target, "items": ["src/a.py"], **more}),
+            text_reply("Proposed.")]
+
+
+def last_proposal(svc, session: str) -> dict:
+    return [e["proposal"] for e in svc.view(session, fresh=True)["events"] if e.get("type") == "proposal"][-1]
+
+
+@pytest.mark.parametrize("rebuild", [False, True], ids=["index", "rebuilt"])
+@pytest.mark.parametrize("target, session", [("project", "project"), (A, f"item-{A}")], ids=["project", "item"])
+@pytest.mark.parametrize("passed", [{}, {"model": "planner-choice"}], ids=["omitted", "other"])
+def test_a8_chosen_model_runs(server, aroot, monkeypatch, passed, target, session, rebuild):  # noqa: F811
+    calls = []
+    stub_popen(monkeypatch, lambda cmd, **kw: calls.append(cmd) or FakeProc())
+    app, svc = chat_app(server, aroot, StubProvider(script=index_call(target, **passed)))
+    request = {"target": target, "model": "big-model"}
+
+    async def go(client):
+        if rebuild:  # between the start and the proposal
+            offered = svc._with_auditor
+
+            def with_auditor(session_id, proposal):
+                (svc.store.folder / "index.json").unlink()
+                assert svc.store.get(session_id)["audit_request"] == request
+                return offered(session_id, proposal)
+            monkeypatch.setattr(svc, "_with_auditor", with_auditor)
+        out = await svc.audit_start(target, "big-model")
+        assert out["session"] == session
+        assert svc.store.get(session)["audit_request"] == request
+        await wait_idle(svc)
+        proposal = last_proposal(svc, session)
+        accept = await post(client, f"/api/proposals/{proposal['id']}/accept", {"session": session})
+        return proposal, accept
+
+    proposal, (status, body) = with_client(app, go)
+    assert proposal["model"] == "big-model" == proposal["fields"]["model"]
+    assert status == 200, body
+    assert body["result"]["model"] == "big-model"
+    assert calls[0][calls[0].index("--worker-model") + 1] == "big-model"
+    assert calls[0][calls[0].index("--reviewer-model") + 1] == "big-model"
+    assert "audit_request" not in svc.store.get(session)
+    assert "audit_request" not in next(e for e in svc.store.rebuild_index() if e["id"] == session)
+
+
+def test_a8_request_is_recorded_before_the_message(server, aroot):  # noqa: F811
+    app, svc = chat_app(server, aroot)
+
+    async def go(client):
+        await svc.audit_start("project")
+        await wait_idle(svc)
+
+    with_client(app, go)
+    events, _ = svc.store.read_events("project")
+    kinds = [(e["type"], e.get("audit_request")) for e in events]
+    assert kinds[0] == ("settings", {"target": "project", "model": None}) and kinds[1][0] == "message"
+
+
+def test_a8_no_model_chosen_drops_the_planners(server, aroot):  # noqa: F811
+    app, svc = chat_app(server, aroot, StubProvider(script=index_call(model="planner-choice")))
+
+    async def go(client):
+        await svc.audit_start("project")
+        await wait_idle(svc)
+
+    with_client(app, go)
+    proposal = last_proposal(svc, "project")
+    assert proposal["model"] is None and "model" not in proposal["fields"]
+
+
+def test_a8_other_target_keeps_its_own_model(server, aroot, monkeypatch):  # noqa: F811
+    stub_popen(monkeypatch, lambda cmd, **kw: FakeProc())
+    app, svc = chat_app(server, aroot, StubProvider(script=index_call(A, model="planner-choice")))
+
+    async def go(client):
+        await svc.audit_start("project", "big-model")
+        await wait_idle(svc)
+        proposal = last_proposal(svc, "project")
+        return proposal, await post(client, f"/api/proposals/{proposal['id']}/accept", {"session": "project"})
+
+    proposal, (status, body) = with_client(app, go)
+    assert proposal["target"] == A and proposal["model"] == "planner-choice" == proposal["fields"]["model"]
+    assert status == 200 and body["result"]["model"] == "planner-choice"
+    # the project's audit start is not answered by the other target's index
+    assert svc.store.get("project")["audit_request"] == {"target": "project", "model": "big-model"}
+
+
+def test_a8_failed_accept_keeps_the_request(server, aroot, monkeypatch):  # noqa: F811
+    def broken(cmd, **kw):
+        raise OSError("no python")
+
+    stub_popen(monkeypatch, broken)
+    app, svc = chat_app(server, aroot, StubProvider(script=index_call()))
+
+    async def go(client):
+        await svc.audit_start("project", "big-model")
+        await wait_idle(svc)
+        pid = last_proposal(svc, "project")["id"]
+        return await post(client, f"/api/proposals/{pid}/accept", {"session": "project"})
+
+    assert with_client(app, go)[0] == 409
+    assert svc.store.get("project")["audit_request"]["model"] == "big-model"
+
+
+def test_a8_refused_start_records_nothing(server, aroot):  # noqa: F811
+    app, svc = chat_app(server, aroot)
+
+    async def go(client):
+        await svc.audit_start("project", "big-model")
+        await wait_idle(svc)
+        svc.running["project"] = "busy"
+        with pytest.raises(Exception, match="a reply is running"):
+            await svc.audit_start("project", "other-model")
+        svc.running.clear()
+
+    with_client(app, go)
+    assert svc.store.get("project")["audit_request"]["model"] == "big-model"
