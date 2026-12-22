@@ -68,10 +68,6 @@ test.txt
 *.pdf
 project_information.md
 
-# Generated monitoring output — overwritten every scan cycle
-overwatch.html
-ai/dashboard-alerts.md
-
 # Claude Code local settings (P01 §1.2.2)
 .claude/settings.local.json
 

@@ -1,5 +1,5 @@
 """RC1 hardening part 2 of the web GUI: screens, guides and documents
-(change-a4efecdd; prompt-a4efecdd P1 to P9, P11 and P12; P10 is in
+(change-a4efecdd; prompt-a4efecdd P1 to P9 and P11 to P13; P10 is in
 tests/engine/test_propagate_merge_blobs.py).
 
 The screens and chat.js run under Node with the stub DOM of
@@ -719,3 +719,148 @@ await change('9002', 'r5'); api = makeApi(); await render(api); await tick(); ou
     shown = ["Saved. Please check:Roles: worker: provider far: xWeb GUI: framework path: y"]
     assert got["saved"] == got["sameFile"] == shown and got["otherTab"] == got["savedAgain"] == 1
     assert got["edited"] == [] and not any("Please check" in a for a in got["loaded"] + got["opened"])
+
+
+# --- P11 (FR-07): version histories and the former monitor ---
+
+# the rows as they stood before change-9d647a8e (56a3fe5^), as text: a clone may lack the history
+RESTORED = [
+    ("ai/governance/software-engineering/governance.md",
+     "| 11.0 | 2026-09-25 | Layout and terminology migration (change-5bcd46ad): governance model at ai/gov"
+     "ernance/software-engineering/; ai/ael/ → ai/engine/; project configuration ai/ael/config.yaml → ai/c"
+     "onfig.yaml; state ai/state/ralph/ → ai/state/; terms AEL → engine, Ralph Loop → loop, RALPH-BLOCKED."
+     "md → BLOCKED.md, .ralph-complete/.ralph-timeout → .complete/.timeout, target_profile ael → engine (l"
+     "egacy value accepted); ael-mcp → engine-mcp in ai/engine/mcp/; govwatch retired (overwatch remains)."
+     " P10.6 layout and ownership updated. Breaking: downstream projects run bin/migrate-layout.sh, then b"
+     "in/propagate.sh --allow-major. |"),
+    ("ai/governance/software-engineering/governance.md",
+     "| 12.5 | 2026-10-23 | P10.6: framework source organised by component; ai/src/ replaced by ai/webui/ "
+     "(Overwatch) and ai/core/ (reserved) (change-14cf601f). Non-breaking. |"),
+    ("CLAUDE.md",
+     "| 0.9 | 2026-10-23 | Component layout: ai/src/ → ai/webui/, ai/core/ added to layout; overwatch inst"
+     "all, test and docstring paths updated (change-14cf601f) |"),
+    ("README.md",
+     "| 4.1 | 2026-09-29 | Review corrections: leading blank line removed; scope sentence (D-01, D-02); pl"
+     "anner client wording matches §2.2; Node.js requirement; web interface wording; engine-mcp and overwa"
+     "tch documentation rows |"),
+    ("docs/guide-orchestration.md",
+     "| 1.1 | 2026-09-25 | change-5bcd46ad: engine and governance paths; terms AEL → engine, Ralph Loop → "
+     "loop, ael-mcp → engine-mcp; §5.0 govwatch replaced by overwatch |"),
+    ("docs/guide-orchestration.md",
+     "| 1.4 | 2026-10-01 | Overwatch phase label: Loop execution (audit-14e05e35 M-03, change-82dbf16a) |"),
+    ("docs/guide-orchestration.md",
+     "| 1.6 | 2026-10-23 | Overwatch command path: ai/src/overwatch.py → ai/webui/src/overwatch.py (change"
+     "-14cf601f) |"),
+    ("docs/claude/primer.md",
+     "| 0.15 | 2026-09-25 | Synced with governance v11.0 (change-5bcd46ad): paths under ai/governance/soft"
+     "ware-engineering/ and ai/engine/; terms AEL → engine, Ralph Loop → loop, ael-mcp → engine-mcp; §2.2 "
+     "govwatch replaced by overwatch |"),
+    ("docs/claude/primer.md",
+     "| 0.20 | 2026-10-23 | Overwatch command path: ai/src/overwatch.py → ai/webui/src/overwatch.py (chang"
+     "e-14cf601f) |"),
+    ("ai/governance/software-engineering/primer.md",
+     "| 0.15 | 2026-09-25 | Synced with governance v11.0 (change-5bcd46ad): paths under ai/governance/soft"
+     "ware-engineering/ and ai/engine/; terms AEL → engine, Ralph Loop → loop, ael-mcp → engine-mcp; §2.2 "
+     "govwatch replaced by overwatch |"),
+    ("ai/governance/software-engineering/primer.md",
+     "| 0.20 | 2026-10-23 | Overwatch command path: ai/src/overwatch.py → ai/webui/src/overwatch.py (chang"
+     "e-14cf601f) |"),
+]
+
+
+@pytest.mark.parametrize("rel,row", RESTORED, ids=[f"{r[0]}-{r[1].split(' ')[1]}" for r in RESTORED])
+def test_p11_the_history_rows_stand_as_before_the_removal(rel, row):
+    text = (REPO / rel).read_text(encoding="utf-8")
+    history = text[text.index("\n## Version History"):].splitlines()
+    version = row.split(" | ")[0] + " | "
+    assert [line for line in history if line.startswith(version)] == [row]
+
+
+@pytest.mark.parametrize("rel", sorted({r[0] for r in RESTORED}))
+def test_p11_the_name_stands_in_the_version_history_only(rel):
+    body, _, history = (REPO / rel).read_text(encoding="utf-8").partition("\n## Version History\n")
+    assert "overwatch" not in body.lower()
+    assert "overwatch" in history.lower()
+
+
+def test_p11_gitignore_has_no_entry_of_the_former_monitor():
+    text = (REPO / ".gitignore").read_text(encoding="utf-8").lower()
+    assert "overwatch" not in text and "dashboard-alerts" not in text and "monitoring" not in text
+
+
+# --- P12 (FR-07): guides and component documents ---
+
+GUIDE = WEBUI / "doc" / "guide-webui.md"
+OPERATIONS = REPO / "ai" / "engine" / "doc" / "guide-engine-operations.md"
+
+
+def _part(path: Path, start: str) -> str:
+    """The text of the section or subsection whose heading line is start."""
+    text = path.read_text(encoding="utf-8")
+    rest = text[text.index(f"\n{start}\n") + len(start) + 2:]
+    level = start.split(" ")[0]
+    end = re.search(rf"^#{{2,{len(level)}}} ", rest, re.M)
+    return rest[:end.start()] if end else rest
+
+
+@pytest.mark.parametrize("path", [GUIDE, OPERATIONS, REPO / "ai" / "core" / "README.md", PLUGINS / "README.md",
+                                  REPO / "docs" / "guide-install.md"], ids=lambda p: f"{p.parent.name}-{p.name}")
+def test_p12_layout_and_anchors(path):
+    text = path.read_text(encoding="utf-8")
+    slugs = [re.sub(r"[^\w\s-]", "", h.lower()).replace(" ", "-") for h in re.findall(r"^#{2,3} (.+)$", text, re.M)]
+    links = re.findall(r"\]\(#([^)]+)\)", text)
+    assert links and not [a for a in links if a not in slugs]
+    toc = _part(path, "## Table of Contents")
+    sections = [re.sub(r"[^\w\s-]", "", h.lower()).replace(" ", "-") for h in re.findall(r"^## (.+)$", text, re.M)]
+    listed = [a for a in re.findall(r"\]\(#([^)]+)\)", toc) if a in sections]
+    assert listed == [a for a in sections if a != "table-of-contents"]
+    versions = [tuple(map(int, v.split("."))) for v in re.findall(r"^\| (\d+\.\d+) \| \d{4}-", text, re.M)]
+    assert versions == sorted(set(versions))
+    assert "change-a4efecdd" in text.splitlines()[max(i for i, line in enumerate(text.splitlines())
+                                                      if re.match(r"\| \d+\.\d+ \| \d{4}-", line))]
+
+
+def test_p12_the_web_gui_guide_describes_delivered_screens():
+    text = GUIDE.read_text(encoding="utf-8")
+    assert "until then" not in text and "as designed" not in text
+    audits = _part(GUIDE, "## 10.0 Audits")
+    for words in ("moves the report and its index", "Only dispositions recorded by the GUI count",
+                  "writes in the engine state only"):
+        assert words in audits, words
+    assert "audit-index.md" in _part(GUIDE, "## 8.0 Engine")
+    assert "`<path>::<name>`" in _part(GUIDE, "## 9.0 Tests")
+    assert "Select a commit to see its message and diff" in _part(GUIDE, "## 12.0 Git")
+    assert "Saved. Please check:" in _part(GUIDE, "## 13.0 Settings")
+    assert "is or passes through a symbolic link" in _part(GUIDE, "## 17.0 Troubleshooting")
+
+
+def test_p12_the_reset_list_equals_the_engines():
+    source = (REPO / "ai" / "engine" / "src" / "orchestrator.py").read_text(encoding="utf-8")
+    listed = source[source.index("_RESET_FILES = ["):]
+    listed = listed[:listed.index("\n]")]
+    record = re.search(r'^_RUN_RECORD = "([^"]+)"', source, re.M).group(1)
+    files = [record if name == "_RUN_RECORD" else name.strip('"')
+             for name in re.findall(r'^    ("[^"]+"|_RUN_RECORD),', listed, re.M)]
+    sentence = next(line for line in _part(OPERATIONS, "### 2.3 Reset behaviour").splitlines()
+                    if line.startswith("`--mode reset` removes"))
+    assert re.findall(r"`([^`]+)`", sentence)[1:] == files
+
+
+def test_p12_the_core_readme_names_every_module():
+    purpose = _part(REPO / "ai" / "core" / "README.md", "## 1.0 Purpose")
+    modules = sorted(p.name for p in (REPO / "ai" / "core" / "src").glob("*.py"))
+    assert re.findall(r"^- `([a-z_]+\.py)`: ", purpose, re.M) == modules
+    control = next(line for line in purpose.splitlines() if line.startswith("- `engine_control.py`"))
+    assert all(word in control for word in ("starts", "stops", "runs", "alive"))
+
+
+def test_p12_the_plugin_table_has_every_route():
+    rows = {m.group(1): m.group(0) for m in
+            re.finditer(r"^\| `([a-z]+)` \| .*$", _part(PLUGINS / "README.md", "## 4.0 Core Plugins"), re.M)}
+    assert sorted(rows) == sorted(p.parent.name for p in PLUGINS.glob("*/plugin.yaml"))
+    for plugin, row in rows.items():
+        source = (PLUGINS / plugin / "routes.py").read_text(encoding="utf-8")
+        cell = row.split(" | ")[3]
+        named = [re.sub(rf"^/api/{plugin}|\?.*$", "", path)
+                 for path in re.findall(r"`(?:GET |POST )?(/[^`]*)`", cell)]
+        assert sorted(named) == sorted(re.findall(r'add_(?:get|post)\("([^"]+)"', source)), plugin

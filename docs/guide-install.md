@@ -86,6 +86,8 @@ The script never deletes a file. Target files absent from the source (or of a di
 
 The script creates the `ai/workspace/` folders that the governance model's `manifest.yaml` declares and the target lacks. They are listed in the preview (`create       workspace/<folder>/`) and created after the confirmation, also when no framework file differs. `workspace_folders` is read as a block list or as a flow list on one line.
 
+A project that used the former read-only monitor (removed with governance v12.19) deletes two leftovers by hand, because they lie outside `ai/`: the HTML page the monitor generated in the project root, named after the monitor, and the two `.gitignore` entries for that page and for `ai/dashboard-alerts.md`.
+
 ### 3.4 Migrate a Project from the Pre-5bcd46ad Layout
 
 A downstream project still in the old layout (`ai/ael/`, `ai/governance.md`) is migrated once before propagation:
@@ -129,6 +131,7 @@ Archives `ai/`, creates a GitHub release, and attaches the tarball as a release 
 | 0.13 | 2026-11-03 | Internal links changed from Obsidian anchor syntax to GitHub heading anchors; Table of Contents formatted as a bulleted list |
 | 0.14 | 2026-11-14 | §3.3: workspace folders listed in the preview and created after the confirmation; flow-style `workspace_folders` on one line (change-541f5c58) |
 | 0.15 | 2026-12-21 | §3.3: `dashboard-alerts.md` no longer a declared project file; `approvals.yaml` and `chat/` listed (change-9d647a8e, FR-05) |
+| 0.16 | 2026-12-22 | §3.3: leftovers of the former monitor outside `ai/` are deleted by hand (change-a4efecdd FR-07) |
 
 ---
 

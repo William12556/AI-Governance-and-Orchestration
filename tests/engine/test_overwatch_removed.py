@@ -5,7 +5,7 @@ that it is gone. H1: no module, route or start-up; propagate.sh relocates a
 downstream copy of the module as 'retired framework file' (framework history)
 and keeps a downstream dashboard-alerts.md's content (relocated as project
 content, never deleted). H2: governance.md 12.19 and no mention left in the
-files of FR-05.
+files of FR-05, outside their version histories (change-a4efecdd, FR-07).
 """
 
 from __future__ import annotations
@@ -165,4 +165,8 @@ def test_h2_governance_version_12_19():
 
 @pytest.mark.parametrize("rel", FR05_FILES)
 def test_h2_no_mention_in_fr05_files(rel):
-    assert NAME not in (REPO / rel).read_text().lower(), rel
+    """change-a4efecdd (FR-07): a version history keeps the name; the text outside it does not have it."""
+    text = (REPO / rel).read_text()
+    if rel.endswith(".md"):
+        text = re.sub(r"^## (?:\d+\.0 )?Version History$.*?(?=^---$|\Z)", "", text, flags=re.M | re.S)
+    assert NAME not in text.lower(), rel

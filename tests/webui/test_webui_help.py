@@ -337,7 +337,8 @@ def test_h8_web_gui_guide_sections_and_examples():
     for later in ("## 7.0 Task Register", "## 10.0 Audits", "## 13.0 Settings"):
         part = text[text.index(later):]
         part = part[:part.index("[Return to Table of Contents]")]
-        assert "as designed" in part and "batch B" in part, later
+        # change-a4efecdd (FR-07): the three screens are delivered
+        assert not [t for t in ("as designed", "until then", "batch B") if t in part], later
 
 
 def test_h8_testing_guide_topics():

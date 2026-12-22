@@ -62,7 +62,9 @@ The worker may write `work-summary.txt`, `work-complete.txt` and `BLOCKED.md` on
 
 ### 2.3 Reset behaviour
 
-`--mode reset` removes all standard state files except `engine_*.LOG` and `context-budget.md`. Audit files (`audit-index.md`, `audit-report.md`, `audit-uml.md`) are also preserved — archive them to `ai/workspace/audit/` before resetting. After an audit run ends with SHIP the engine copies the index and the report there itself, as `audit-<uuid>-index.md` and `audit-<uuid>-report.md`; when an archive for that UUID exists, the new pair takes the suffix `-2`, `-3`, … and nothing is overwritten (change-d4f527e7).
+`--mode reset` removes these files from the state folder: `task.md`, `iteration.txt`, `work-summary.txt`, `work-complete.txt`, `review-result.txt`, `review-feedback.txt`, `.complete`, `.timeout`, `BLOCKED.md`, `audit-index.md`, `audit-report.md`, `run.json`, `STOP` and `STOPPED.md`.
+
+Every other file stays, among them the `engine_*.LOG` files, `context-budget.md` and `audit-uml.md`. The audit index and report are removed: copy them to `ai/workspace/audit/` before resetting when the audit run did not end with SHIP. After an audit run ends with SHIP the engine copies the index and the report there itself, as `audit-<uuid>-index.md` and `audit-<uuid>-report.md`; when an archive for that UUID exists, the new pair takes the suffix `-2`, `-3`, … and nothing is overwritten (change-d4f527e7).
 
 [Return to Table of Contents](#table-of-contents)
 
@@ -383,6 +385,7 @@ Related refusals (change-82dbf16a): `write refused: … is or contains an engine
 | 1.37 | 2026-12-16 | §3.0 and §6.5: context-window order, provider's live value first, default 32,768 (change-0ba10345) |
 | 1.38 | 2026-12-19 | §2.1: `STOP` and `STOPPED.md`; §5.0: exit code 4, stopped on request (change-4ada53af) |
 | 1.39 | 2026-12-21 | §2.1 `run.json`: the engine status reader is the web GUI and engine-mcp; the former monitor is removed (change-9d647a8e, FR-05) |
+| 1.40 | 2026-12-22 | §2.3: the files that Reset removes, as the engine lists them; the audit index and report are among them (change-a4efecdd FR-07) |
 
 ---
 

@@ -104,9 +104,9 @@ A work item is one unit of governed work, identified by an 8-hex UUID that every
   - The stage table lists each stage of the item's path with its owner, its evidence document or gates, its state and its actions: **Open** a document, **Write with planner** (opens the item's session) for a missing document, **Review and approve** when a stage waits for your approval, **Start run** or **Open engine** for the loop stage.
   - **Documents:** every document of the item with its status; a path opens it in Documents.
   - **Anomalies:** inconsistencies the stage report found.
-  - **Engine runs:** the item's runs with date and result; a run opens the Engine screen, whose run history lists it.
-  - **Audit reports:** reports in `ai/workspace/audit/` and `closed/` whose file name carries the UUID; a report opens in Documents (in the Audits screen once it exists).
-  - **Test runs:** the item's test runs with date and counts; a run opens the Tests screen.
+  - **Engine runs:** the item's runs with date and result; a run opens in the Engine screen with its gates and log.
+  - **Audit reports:** reports in `ai/workspace/audit/` and `closed/` whose file name carries the UUID; a report opens in Audits, an audit index in Documents.
+  - **Test runs:** the item's test runs with date and counts; a run opens in the Tests screen with its output.
 
 **Review and approve** opens a review card in the item's planner session. The planner assesses the evidence; you approve on the card, which records the approval with `approve.py`. Nothing is approved in the Work items screen itself.
 
@@ -131,13 +131,15 @@ The Documents screen lists the governance documents of the kinds the governance 
 
 ## 7.0 Task Register
 
-This section describes the Task register screen as designed (design-7d400678 §7.6, §10.2). The screen is delivered with batch B1 of release candidate 1; until then `ai/task.md` is edited by the planner or by hand.
+The Task register lists the project's planned and open work, the rows of `ai/task.md`.
 
-- The table has the columns of `ai/task.md` (ID, Item, Status, References) and an **Actions** column that is not written to the file.
+- The table has the columns of `ai/task.md` (ID, Item, Status, References) and an **Actions** column that is not written to the file. The UUID of a work item opens its details in Work items.
 - Facts are set automatically: a new row starts as `Open — not raised`; a row whose work item is in progress is `Active`; a row is removed when its work item is accepted.
-- Decisions are actions offered only where the governance model allows them: **Plan**, **Defer**, **Park**, **Drop**, **Start work item** and **Resume**. Defer, Park and Drop ask for a reason.
+- Decisions are actions offered only where the governance model allows them: **Plan**, **Defer**, **Park**, **Drop**, **Start work item** and **Resume**. Defer, Park and Drop ask for a reason; Drop removes the row after a confirmation.
+- **Start work item** opens a new planner session for the row. The row is linked to the work item when you accept the first document that session proposes.
 - A deferred or parked work item cannot be run by the engine; its documents can still be written and approved.
-- **Add** takes a row in your own words; **Ask planner to word it** asks the planner for a proposal.
+- **Add** takes a row in your own words; **Ask planner to word it** asks the planner for a proposal, which you accept in the chat.
+- Without task register rules in the governance model the table is read-only.
 
 [Return to Table of Contents](#table-of-contents)
 
@@ -148,6 +150,7 @@ This section describes the Task register screen as designed (design-7d400678 §7
 - **Status:** the engine's state, the task and iteration of the current run.
 - **Start run:** choose a work item whose loop stage is ready (paused items are not offered) and, if needed, worker and reviewer models for this run only; the defaults come from Settings. **Start run** starts the loop as a separate process.
 - **Stop** asks the run to stop at its next check point; after 60 seconds without stopping it is ended. **Reset** clears the engine state (`orchestrator.py --mode reset`); it is not offered while a run is in progress.
+- **Left-over audit index:** when `audit-index.md` of an earlier audit is still in the engine state, a note next to the buttons says that a run now uses the audit recipes, and **Start run** asks first. Use **Reset** before a normal run.
 - **Outcome:** on SHIP, **Review and accept** opens the acceptance review in the item's planner session and **Review changes in git** opens the Git screen. On BLOCKED, the content of `BLOCKED.md` is shown with **Return to stage** and the stage to return to.
 - **Gate table:** one row per iteration, one column per gate. The columns are the gates of the governance model's loop stage in manifest order, then any other gate found in the log. A gate line that cannot be read is shown as unknown.
 - **Log:** the run log, live, filtered by **All**, **Worker**, **Reviewer** or **Gates**; **Follow** keeps the newest line in view.
@@ -164,8 +167,9 @@ The operator testing guide `ai/governance/<name>/doc/guide-testing.md` explains 
 
 - **Work item** selects the item whose tests are shown. Five steps are shown: test plan (T04), test code, run, result (T05) and outcome.
 - **Write test plan with planner** asks the planner for a T04 proposal.
-- **Target**, **Level** and **Targets** (test paths, one per line, prefilled from the item's prompt for a targeted run) define a run; **Run tests** runs the target's prepare, run and collect commands, **Cancel** stops it. A run is refused while an engine run is in progress.
-- The output streams below the form. After a run: **Propose result document (T05)**, and after a failure **Create issue with planner** and **Ask planner about the failures**.
+- **Target**, **Level** and **Targets** (test paths, one per line, prefilled from the item's prompt for a targeted run) define a run. A line may name one test by its node id, `<path>::<name>`, for example `tests/test_export.py::test_space`.
+- **Run tests** runs the target's prepare, run and collect commands, **Cancel** stops it. A run is refused while an engine run is in progress.
+- The output streams below the form; the newest 5000 lines are shown, and the first line counts the earlier ones. After a run: **Propose result document (T05)**, and after a failure **Create issue with planner** and **Ask planner about the failures**.
 - **Test runs** lists the item's runs with target, level, status and counts. After a passing run, **Next level** selects the following validation level.
 
 [Return to Table of Contents](#table-of-contents)
@@ -174,13 +178,14 @@ The operator testing guide `ai/governance/<name>/doc/guide-testing.md` explains 
 
 ## 10.0 Audits
 
-This section describes the Audits screen as designed (design-7d400678 §7.9). The screen is delivered with batch B1 of release candidate 1; until then audit reports are read in Documents and in `ai/workspace/audit/`.
+The Audits screen lists the audit reports of `ai/workspace/audit/` and its `closed/` folder and records your decision on each finding.
 
-- The reports list shows class (verification or ad-hoc), target, status and the number of findings.
-- Each finding shows its severity, origin and text and receives one disposition: create an issue with the planner, add to the task register, or no action with a reason.
+- **Start ad-hoc audit** takes a target (the whole project or a work item) and an auditor model. The planner proposes the audit index in the target's session; when you accept it, the audit runs as an engine run. The run writes in the engine state only; when it ends with SHIP, the engine copies its index and report to `ai/workspace/audit/`. The button is disabled while the engine is busy.
+- The reports table shows class, target, status and the number of findings by severity. Select a report to see its findings.
+- Each finding shows its severity, origin, location and text and receives one disposition: **Create issue with planner**, **Add to task register**, or **No action** with a reason.
+- Only dispositions recorded by the GUI count. A dispositions block that was written into a report in another way is ignored, and a notice above the findings says so.
 - **Ask planner about this audit** returns suggested dispositions, applied together after you accept them.
-- **Close audit** is offered when every finding has a disposition; it moves the report to `closed/`.
-- **Start audit** takes a target (the project or a work item) and an auditor model; the planner proposes the audit index, and on Accept the audit runs as an engine run.
+- **Close audit** is offered when every finding has a disposition; it moves the report and its index to `closed/`.
 
 [Return to Table of Contents](#table-of-contents)
 
@@ -189,7 +194,8 @@ This section describes the Audits screen as designed (design-7d400678 §7.9). Th
 ## 11.0 Logs
 
 - The file list holds the engine logs and the files matching `webui.log_patterns` within the readable paths.
-- **Filter lines** shows only the lines containing the text; **Follow** keeps the newest lines in view as the file grows.
+- The newest 10000 lines of a file are kept; the first line counts the earlier ones.
+- **Filter lines** shows only the kept lines containing the text; **Follow** keeps the newest lines in view as the file grows.
 - **Collect from** `<target>` runs a test target's collect command, for example to fetch logs from a device.
 - **Ask planner about these lines** sends the filtered lines (at most 200) to the session chosen next to it: the Project session or a work item's session.
 
@@ -202,7 +208,7 @@ This section describes the Audits screen as designed (design-7d400678 §7.9). Th
 - Changes are grouped by work item, from the UUID in each path; other files form their own group. Select a file to see its diff.
 - Tick the files to commit, write a message in Conventional Commits form or use **Draft message with planner**, then **Commit**. Only the ticked files are committed.
 - **Fetch** updates the counts of commits ahead and behind; **Push** pushes the branch. A rejected push offers **Pull (rebase), then push**; a rebase stopped on a conflict offers **Continue rebase, then push** after you resolved the files, or **Abort rebase**.
-- The history lists recent commits with the work item chips of their paths. The GUI runs no branch commands.
+- The history lists recent commits; chips mark approvals, commits from the remote and commits not pushed. Select a commit to see its message and diff in the diff card; selecting a file shows that file's diff again. The GUI runs no branch commands.
 
 [Return to Table of Contents](#table-of-contents)
 
@@ -210,7 +216,7 @@ This section describes the Audits screen as designed (design-7d400678 §7.9). Th
 
 ## 13.0 Settings
 
-This screen shows and edits the project's settings in `ai/config.yaml`. It was delivered with batch B2 of release candidate 1, as designed (design-7d400678 §7.11). `ai/config.yaml` can still be edited by hand.
+This screen shows and edits the project's settings in `ai/config.yaml`. `ai/config.yaml` can still be edited by hand.
 
 **Draft and Save**
 
@@ -322,6 +328,7 @@ Typical messages to the planner, in the session named:
 | Start run is not offered for an item | The item's loop stage is not ready (a document or approval is missing), the item is paused in the task register, or a run is in progress. The Dashboard's Waiting for you and the item's next action name the missing step. |
 | Run tests is disabled | An engine run is in progress, or another test run is running. |
 | A stage stays awaiting approval after you approved | The approval was recorded for other file contents; a later edit reset it. Open Review and approve again. |
+| Logs reports a readable path, the log archive or a file as "is or passes through a symbolic link" | Links are not followed. Name the real folder in Settings, tab Access, or replace the link by the folder. |
 | Push is rejected | The upstream has new commits. Use Pull (rebase), then push; resolve conflicts and continue. |
 | Tips do not appear | Tips are switched off in the Help screen, or the help texts could not be loaded (see the browser's console). |
 
@@ -335,6 +342,7 @@ Typical messages to the planner, in the session named:
 |---|---|---|
 | 1.0 | 2026-12-21 | Initial document (change-9d647a8e FR-04; requirements-7d400678 DEP-08; dev/task.md R-08) |
 | 1.1 | 2026-12-22 | §13.0: the delivered Settings screen; §3.0: tips switch in both places (change-3da86f31 FR-07) |
+| 1.2 | 2026-12-22 | §5.0, §7.0, §10.0: the delivered screens; §8.0: left-over audit index; §9.0: node id as target; §9.0, §11.0: line limits; §12.0: diff of a commit; §13.0: unchanged roles, planner and framework path; §17.0: links (change-a4efecdd FR-07, FR-02, FR-04, FR-09) |
 
 ---
 

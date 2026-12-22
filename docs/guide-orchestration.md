@@ -141,12 +141,12 @@ Setup instructions: P10.8 in `ai/governance/software-engineering/governance.md`
 | Version | Date | Description |
 |---|---|---|
 | 1.0 | 2026-06-18 | Initial document; content relocated from README.md Orchestration section |
-| 1.1 | 2026-09-25 | change-5bcd46ad: engine and governance paths; terms AEL → engine, Ralph Loop → loop, ael-mcp → engine-mcp; §5.0 govwatch replaced by the former monitor |
+| 1.1 | 2026-09-25 | change-5bcd46ad: engine and governance paths; terms AEL → engine, Ralph Loop → loop, ael-mcp → engine-mcp; §5.0 govwatch replaced by overwatch |
 | 1.2 | 2026-10-01 | engine-mcp: work_status; tracked prompt tasks only (change-793992ae) |
 | 1.3 | 2026-10-01 | Terminology: Strategic Domain → planner, Tactical Domain → worker and reviewer (change-155cc014) |
-| 1.4 | 2026-10-01 | Monitor phase label: Loop execution (audit-14e05e35 M-03, change-82dbf16a) |
+| 1.4 | 2026-10-01 | Overwatch phase label: Loop execution (audit-14e05e35 M-03, change-82dbf16a) |
 | 1.5 | 2026-10-01 | State files: review-result.txt not read (change-82dbf16a iteration 2, audit-14e05e35 follow-up, F-06) |
-| 1.6 | 2026-10-23 | Monitor command path: ai/src/ → ai/webui/src/ (change-14cf601f) |
+| 1.6 | 2026-10-23 | Overwatch command path: ai/src/overwatch.py → ai/webui/src/overwatch.py (change-14cf601f) |
 | 1.7 | 2026-11-03 | Internal links changed from Obsidian anchor syntax to GitHub heading anchors; Table of Contents formatted as a bulleted list |
 | 1.8 | 2026-11-14 | §1.0 `context` row: context-window configuration as built; model directory path and `config.json` removed (report-53b0e016 F-02; change-d42e64a9, change-86c958dd) |
 | 1.9 | 2026-12-16 | §1.0 `context` row: the provider's live context window first (change-0ba10345) |

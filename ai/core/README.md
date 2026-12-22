@@ -16,7 +16,20 @@ Created: 2026 October 23
 
 `ai/core/` holds code shared between framework components (`ai/engine/`, `ai/webui/`). Code moves here only when more than one component needs it.
 
-Since change-3ea20c48 (2026-12-03), `src/` holds `providers.py`, `mcp_client.py`, `manifest.py`, `stages.py`, `parser.py` and `scope.py`, moved from `ai/engine/src/` for the web GUI (`design-7d400678` §13.0). Since change-12dc7ae4, `paths.py` holds the state folder rule (`loop.state_dir`, else `ai/state`), used by `engine-mcp` and the web GUI; its tests are in `tests/core/`. Since change-1577d969, `engine_control.py` holds the read-only engine status (run record `run.json`, context budget, state files), used by `engine-mcp` and the web GUI, and `docs.py` reads a document's first YAML block and title; their tests are in `tests/core/`. Since change-e534ddb0, `providers.py` also offers streamed completions (`stream()`) for the web GUI's planner chat, and `atomic.py` writes a file atomically (temporary file in the same folder, then replace); the engine keeps its own write helpers for now. Their requirements are in `requirements.txt`. Their tests are in `tests/engine/`, because they also exercise the engine; `tests/core/` is for tests that use `ai/core/` alone.
+`src/` holds these modules:
+
+- `atomic.py`: writes a file atomically (temporary file in the same folder, then replace);
+- `docs.py`: reads a document's first YAML block and its title;
+- `engine_control.py`: starts, stops and resets the engine, tells whether a run is alive, lists its runs with their gates and logs, and reads the engine status and context budget;
+- `manifest.py`: finds, loads and validates the governance model's manifest;
+- `mcp_client.py`: connects to the MCP servers and dispatches tool calls;
+- `parser.py`: parses tool calls written in a model's text;
+- `paths.py`: gives the state folder (`loop.state_dir`, else `ai/state`);
+- `providers.py`: the model providers with complete and streamed answers, and the role bindings of `ai/config.yaml`;
+- `scope.py`: tells write tools from read-only ones and checks the worker's write scope;
+- `stages.py`: derives the stage of each work item from its documents and the committed approvals.
+
+Their requirements are in `requirements.txt`. Tests that use `ai/core/` alone are in `tests/core/`; tests that also exercise the engine are in `tests/engine/`. The engine keeps its own atomic write helpers for now.
 
 [Return to Table of Contents](#table-of-contents)
 
@@ -42,6 +55,7 @@ Since change-3ea20c48 (2026-12-03), `src/` holds `providers.py`, `mcp_client.py`
 | 1.3 | 2026-12-03 | §1.0: `paths.py` (change-12dc7ae4) |
 | 1.4 | 2026-12-03 | §1.0: `engine_control.py` and `docs.py` (change-1577d969) |
 | 1.5 | 2026-12-06 | §1.0: `atomic.py` and `providers.stream()` (change-e534ddb0) |
+| 1.6 | 2026-12-22 | §1.0: every module of `src/`, `engine_control.py` with start, stop, runs and liveness (change-a4efecdd FR-07) |
 
 ---
 
