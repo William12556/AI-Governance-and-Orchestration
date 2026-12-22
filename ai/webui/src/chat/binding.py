@@ -30,6 +30,7 @@ writer (FR-02).
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import os
 import threading
@@ -41,7 +42,7 @@ from typing import Any, Callable
 
 import yaml
 
-from providers import ROLES, SAMPLING_KEYS, ConfigError, _log_url, make_provider
+from providers import ROLES, SAMPLING_KEYS, ConfigError, _log_url, _resolve_api_key, make_provider
 
 NO_PLANNER = "No planner model configured (webui.planner in ai/config.yaml)."
 ANTHROPIC_REASON = "not usable: streaming is not supported for kind anthropic (FR-03-02)"
@@ -103,6 +104,25 @@ def providers_config(config: dict) -> dict[str, dict]:
         if "request_timeout_seconds" in omlx_cfg:
             out["omlx"]["request_timeout_seconds"] = omlx_cfg["request_timeout_seconds"]
     return out
+
+
+def configured_keys(config: dict) -> list[str]:
+    """
+    change-9dac8a16 (FR-05): the keys of the configured providers, to take
+    them out of a text: what providers._resolve_api_key gives and, whatever
+    its order, a literal api_key and the value of a set api_key_env. A
+    provider whose key cannot be read is left out without a message. Blocks
+    (the Keychain). ConfigError when providers: is no mapping.
+    """
+    found: list[Any] = []
+    for name, pcfg in providers_config(config).items():
+        if not isinstance(pcfg, dict):
+            continue
+        with contextlib.suppress(Exception):
+            found.append(_resolve_api_key(str(name), pcfg, str(pcfg.get("kind") or ""))[0])
+        env = pcfg.get("api_key_env")
+        found += [pcfg.get("api_key"), os.environ.get(env) if isinstance(env, str) else None]
+    return sorted({str(v).strip() for v in found if v is not None and str(v).strip()})
 
 
 def key_source(config: dict, name: str) -> str:

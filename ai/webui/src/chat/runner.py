@@ -552,12 +552,19 @@ class ChatService:
         stop the others. Returns {rendered: [{session, path}], refused:
         [{session, reason}]}; 400 for another body. A state event of the
         areas chat and workspace follows when a session was rendered.
+        change-9dac8a16 (FR-05): the keys of the configured providers are read
+        once per request and replaced in what is written; 409 when
+        ai/config.yaml cannot be read, so that they are not known.
         """
         one = isinstance(body, dict) and set(body) == {"session"} and sessions.valid_id(body["session"])
         if not one and not (isinstance(body, dict) and set(body) == {"all"} and body["all"] is True):
             raise RequestError(400, "the request must be {session: <id>} or {all: true}")
         manifest = await asyncio.to_thread(self.manifest)
         state = self._item_states()
+        try:
+            keys = await asyncio.to_thread(lambda: binding.configured_keys(self.providers.config()))
+        except ConfigError as e:
+            raise RequestError(409, f"no session was rendered, as its keys cannot be replaced: {e}") from None
 
         def completed() -> list[str]:
             return [e["id"] for e in self.store.entries()
@@ -565,7 +572,7 @@ class ChatService:
 
         def work(entry: dict, events: list[dict], skipped: int) -> str:
             self._check_renderable(entry, events, state)
-            return trace_service.write(self.project_root, manifest, entry, events, skipped)
+            return trace_service.write(self.project_root, manifest, entry, events, skipped, keys=keys)
 
         rendered, refused = [], []
         for session_id in [body["session"]] if one else await asyncio.to_thread(completed):

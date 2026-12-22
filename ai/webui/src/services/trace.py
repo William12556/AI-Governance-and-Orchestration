@@ -21,6 +21,10 @@ longest run of backticks in it; every other text from the session is one
 escaped line (_plain, _code). The document's structure is therefore the
 renderer's alone, and the header can be read back (header).
 
+change-9dac8a16 (FR-05; audit-3da86f31 F-03): the file is committed, so the
+keys of the configured providers are replaced in every text of the session
+before it is rendered (redact). Other secrets typed into the chat are kept.
+
 The caller (SessionStore.render) holds the store's lock and removes the
 session only after write() returned: write() reads the file back and raises
 TraceError when it is not what was rendered.
@@ -35,13 +39,14 @@ import json
 import os
 import re
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterable
 
 import yaml
 
 from atomic import write_atomic
 from chat import proposals, reviews
 from plainfiles import LINKED, open_below, plain_folder  # change-9dac8a16 (FR-03)
+from providers import REDACTED  # change-9dac8a16 (FR-05)
 from services import writer
 
 TRACE_REL = "ai/workspace/trace"
@@ -53,6 +58,9 @@ OPERATOR, PLANNER = "Operator", "Planner"
 FILE_NAME = re.compile(r"^session-([0-9a-f]{8})(?:\.([0-9]+))?\.md\Z")
 _SPECIAL = re.compile(r"([\\`*_\[\]<>|#~&!])")
 _ROW = re.compile(r"^\| (Session|Work item|Created) \| (.*) \|\Z")
+MIN_KEY_CHARS = 8  # change-9dac8a16 (FR-05): a shorter key, such as 'local', is no secret and stays
+# ids, times and the words that decide how an event is rendered: not touched by redact()
+_KEPT = frozenset({"id", "uuid", "time", "created", "last_use", "type", "role", "kind", "state"})
 FOLDED = ("decision", "assessment", "approval", "supersede")  # shown with their proposal or review
 
 
@@ -62,6 +70,49 @@ class TraceError(Exception):
     def __init__(self, message: str) -> None:
         super().__init__(message)
         self.message = message
+
+
+# --- keys (change-9dac8a16, FR-05) ---
+
+def redact(events: list[dict], keys: Iterable[str]) -> list[dict]:
+    """
+    The events (or index entries) with every key of at least MIN_KEY_CHARS
+    characters replaced by REDACTED in every text value, longer keys first,
+    also as JSON writes it. A JSON text (the arguments of a tool call) is read
+    as well, so a key written with other escapes is found too.
+    """
+    forms: list[str] = []
+    for key in sorted((k for k in set(keys) if len(k) >= MIN_KEY_CHARS), key=lambda k: (-len(k), k)):
+        forms += dict.fromkeys([json.dumps(key)[1:-1], json.dumps(key, ensure_ascii=False)[1:-1], key])
+
+    def text(value: str) -> str:
+        for form in forms:
+            value = value.replace(form, REDACTED)
+        return value
+
+    def walk(value: Any, names: bool = False) -> Any:
+        if isinstance(value, str):
+            return text(value)
+        if isinstance(value, dict):
+            return {text(k) if names and isinstance(k, str) else k:
+                    arguments(v) if k == "arguments" and isinstance(v, str) else walk(v, names)
+                    for k, v in value.items()}
+        return [walk(v, names) for v in value] if isinstance(value, list) else value
+
+    def arguments(value: str) -> str:
+        value = text(value)
+        try:
+            data = json.loads(value)
+            clean = walk(data, names=True)
+        except (ValueError, RecursionError):
+            return value
+        return value if clean == data else json.dumps(clean, ensure_ascii=False)
+
+    def record(value: dict) -> dict:
+        return {k: v if k in _KEPT else record(v) if k in ("proposal", "review") and isinstance(v, dict) else walk(v)
+                for k, v in value.items()}
+
+    return [record(e) for e in events] if forms else events
 
 
 # --- text ---
@@ -285,16 +336,18 @@ def _path_for(project_root: str | Path, entry: dict) -> Path:
 
 
 def write(project_root: str | Path, manifest: Any, entry: dict, events: list[dict], skipped: int = 0,
-          day: datetime.date | None = None) -> str:
+          day: datetime.date | None = None, keys: Iterable[str] = ()) -> str:
     """
     Render the session, write it with write_atomic, read it back and compare.
     Returns the project-relative path; TraceError when any step fails.
+    keys: replaced in every text (redact; change-9dac8a16, FR-05).
     """
     if plain_folder(project_root, TRACE_REL)[0] is None:  # change-9dac8a16 (FR-03; audit-3da86f31 O-02)
         raise TraceError(f"{TRACE_REL} {LINKED}; the session is kept")
     project_root = Path(os.path.abspath(project_root))
     footer = footer_of(manifest)
     try:
+        entry, *events = redact([entry, *events], keys)
         text = render(entry, events, day or datetime.date.today(), footer, skipped)
     except Exception as e:  # noqa: BLE001 - an event of an unexpected shape keeps the session
         raise TraceError(f"the session could not be rendered ({type(e).__name__}: {e}); it is kept") from e

@@ -592,7 +592,9 @@ export async function render(api) {
   /* ---------- Stored data ---------- */
   async function renderToTrace(request, question) {
     if (!window.confirm(`${question}\n\nThe session is written to ai/workspace/trace/ and the original is removed. `
-      + 'The planner’s reasoning and the results of tool calls are not kept.')) return;
+      + 'The planner’s reasoning and the results of tool calls are not kept. '
+      // change-9dac8a16 (FR-05)
+      + 'Keys of the configured providers are replaced; other secrets typed into the chat are kept.')) return;
     st.refused = [];
     st.done = '';
     try {

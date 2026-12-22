@@ -22,7 +22,7 @@ import pytest
 import yaml
 
 import providers
-from chat import binding, proposals, tools
+from chat import binding, proposals, reviews, tools
 from chat.runner import RequestError
 from chat_support import StubProvider, text_reply, tool_reply
 from services import audits as audits_service
@@ -36,7 +36,8 @@ from test_webui_engine_screen import app_and_routes  # noqa: F401 - fixture
 from test_webui_engine_screen import root as engine_root  # noqa: F401 - fixture
 from test_webui_git import repos, sh  # noqa: F401 - fixture
 from test_webui_hardening_services import MANIFEST, before_open, engine_app, guides, write  # noqa: F401 - fixtures
-from test_webui_trace import CLOSED, ITEM, TRACE, render, seed, served, session_file  # noqa: F401 - fixture
+from test_webui_settings import needs_node, screen
+from test_webui_trace import CLOSED, ITEM, TRACE, document, render, say, seed, served, session_file  # noqa: F401
 from test_webui_trace import root as trace_root  # noqa: F401 - fixture
 from webui_support import PORT, TOKEN, headers, with_client
 
@@ -534,3 +535,129 @@ def test_r10_an_address_urllib_refuses(served, caplog, base):  # noqa: F811
     assert status == 200 and json.loads(text)["load"]["state"] == "unknown"
     assert error.status == 502 and "not reachable" in str(error.message)
     assert not [t for t in (text, error.message, caplog.text) if SECRET.lower() in t.lower()]
+
+
+# --- R11 (FR-05; audit-3da86f31 F-03): no configured key in a rendered session ---
+
+LITERAL = "dummy-literal-0001"
+ENV_KEY = 'dummy"env\\key-0002'     # JSON writes it with two escapes
+KEYCHAIN = "dummy-keychain-0003"
+LONGER = f"{LITERAL}-longer"         # holds the literal key
+UNUSED = "dummy-unused-0004"         # a literal api_key that a set api_key_env overrides
+KEYS = (LITERAL, ENV_KEY, KEYCHAIN, LONGER, UNUSED)
+LOCAL = "http://127.0.0.1:9/v1"
+PROVIDERS = {
+    "local": {"kind": "omlx", "base_url": LOCAL, "api_key": "local"},
+    "literal": {"kind": "omlx", "base_url": LOCAL, "api_key": LITERAL},
+    "longer": {"kind": "openai_compatible", "base_url": LOCAL, "api_key": LONGER},
+    "environment": {"kind": "openai_compatible", "base_url": LOCAL, "api_key_env": "AIGO_TEST_KEY", "api_key": UNUSED},
+    "keychain": {"kind": "openai_compatible", "base_url": LOCAL, "api_key_keychain": "aigo-test"},
+    "unreadable": {"kind": "openai_compatible", "base_url": LOCAL, "api_key_keychain": "aigo-locked"},
+    "unset": {"kind": "openai_compatible", "base_url": LOCAL, "api_key_env": "AIGO_TEST_UNSET"},
+    "broken": "no mapping"}
+
+
+@pytest.fixture
+def keyed(served, monkeypatch):  # noqa: F811
+    """(svc, root, the names of the Keychain services read): the project with every kind of key."""
+    _, svc, root, _ = served
+    (root / "ai" / "config.yaml").write_text(yaml.safe_dump({"providers": PROVIDERS}))
+    monkeypatch.setenv("AIGO_TEST_KEY", ENV_KEY)
+    monkeypatch.delenv("AIGO_TEST_UNSET", raising=False)
+    read: list[str] = []
+
+    def secret(name, service):
+        read.append(service)
+        if service == "aigo-locked":
+            raise providers.ConfigError(f"providers.{name}.api_key_keychain: no readable Keychain item")
+        return KEYCHAIN
+
+    monkeypatch.setattr(providers, "_keychain_secret", secret)
+    return svc, root, read
+
+
+def test_r11_no_configured_key_in_the_file(keyed, caplog):
+    svc, root, read = keyed
+    caplog.set_level(logging.DEBUG)
+    every = " / ".join(KEYS)
+    store = svc.store
+    store.create(ITEM, title=f"Title with {LITERAL}")
+    say(store, ITEM, "user", f"The keys are {every}; the provider local has the key local.\n```\n{LONGER}\n```")
+    calls = [json.dumps({"path": "a.md", "content": every, ENV_KEY: [ENV_KEY]}),
+             json.dumps({"content": every}, ensure_ascii=False),
+             '{"content": "' + "".join(f"\\u{ord(c):04x}" for c in ENV_KEY) + '"}', f"no JSON {every}"]
+    say(store, ITEM, "assistant", f"I use {ENV_KEY}.",
+        tool_calls=[{"id": f"call-{n}", "name": f"write_{KEYCHAIN}", "arguments": a} for n, a in enumerate(calls)])
+    store.append(ITEM, {"type": "error", "text": f"401 for {KEYCHAIN}"})
+    pid = proposals.record(store, ITEM, document(fields={"title": f"Use {ENV_KEY}", "state": LITERAL},
+                                                 summary=f"Set {UNUSED}"))
+    proposals.decide(store, ITEM, pid, "rejected", reason=f"It names {LONGER}")
+    store.append(ITEM, {"type": "review", "id": "e-0", "review": {
+        "id": "r-1", "uuid": CLOSED, "stage": "prompt", "documents": [], "findings": [], "state": "open"}})
+    store.append(ITEM, {"type": "assessment", "id": "e-1", "review": "r-1", "recommendation": "approve",
+                        "assessment": f"Holds {ENV_KEY}"})
+    reviews.record_approval(store, ITEM, "r-1", "approved", f"approved with {LITERAL}", None)
+    created = store.get(ITEM)["created"]
+    got = render(svc, session=ITEM)
+    assert got["refused"] == [], got
+    text = (root / got["rendered"][0]["path"]).read_text(encoding="utf-8")
+    escaped = [json.dumps(k)[1:-1] for k in KEYS]
+    parts = ["dummy", "0001", "0002", "0003", "0004", "u0064"]  # of any key, in any writing
+    assert not [k for k in (*KEYS, *escaped, *parts) if k in text]
+    assert "-longer" not in text  # the longer key is replaced whole
+    assert "the provider local has the key local." in text
+    assert text.count(providers.REDACTED) >= 5 * 4 + 9
+    head = trace_service.header(root, root / got["rendered"][0]["path"])
+    assert head == {"Session": ITEM, "Work item": CLOSED, "Created": trace_service._plain(created)}
+    assert "| Outcome: approved" not in text and "Approval: approved" in text and "Outcome: rejected" in text
+    assert sorted(read) == ["aigo-locked", "aigo-test"]  # once per request
+    assert not [r for r in caplog.records if any(p in r.getMessage() for p in (*KEYS, *escaped))]
+
+
+def test_r11_keys_are_read_once_for_all_sessions(keyed):
+    svc, root, read = keyed
+    for sid in (ITEM, "new-0000a0a1", "new-0000a0a2"):
+        seed(svc.store, sid, CLOSED)
+        say(svc.store, sid, "user", KEYCHAIN)
+    got = render(svc, all=True)
+    assert len(got["rendered"]) == 3 and sorted(read) == ["aigo-locked", "aigo-test"]
+    assert not [r for r in got["rendered"] if KEYCHAIN in (root / r["path"]).read_text()]
+
+
+def test_r11_an_interrupted_rendering_is_still_recognised(keyed, monkeypatch):
+    svc, root, _ = keyed
+    seed(svc.store, ITEM)
+    svc.store.update(ITEM, {"title": LITERAL})
+    body = session_file(root, ITEM).read_bytes()
+    entry = svc.store.get(ITEM)
+    events, _ = svc.store.visible(ITEM)
+    first = trace_service.write(root, MANIFEST, entry, events, keys=[LITERAL])
+    assert session_file(root, ITEM).read_bytes() == body
+    assert render(svc, session=ITEM)["rendered"][0]["path"] == first
+
+
+@pytest.mark.parametrize("text", ["providers: [\n", f"providers: [{LITERAL}]\n"])
+def test_r11_without_a_readable_configuration_nothing_is_rendered(keyed, text):
+    svc, root, _ = keyed
+    seed(svc.store, ITEM)
+    (root / "ai" / "config.yaml").write_text(text)
+    with pytest.raises(RequestError) as e:
+        render(svc, session=ITEM)
+    assert e.value.status == 409 and LITERAL not in e.value.message
+    assert not (root / TRACE).exists() and session_file(root, ITEM).is_file()
+
+
+NOTE = "Keys of the configured providers are replaced; other secrets typed into the chat are kept."
+
+
+@needs_node
+def test_r11_both_confirmations_say_so(tmp_path):
+    files = [{"path": f"ai/chat/sessions/{ITEM}.jsonl", "size": 1, "last_use": "2026-12-22T10:00:00+01:00",
+              "session": ITEM, "title": "T", "archived": False, "item": {"uuid": CLOSED, "state": "closed"},
+              "can_render": True, "reason": None}]
+    got = screen(tmp_path, r"""
+await click('tab-data'); await tick();
+await click('render'); await click('render-all');
+out.confirms = confirms;
+""", files=files)
+    assert len(got["confirms"]) == 2 and all(NOTE in c for c in got["confirms"])
