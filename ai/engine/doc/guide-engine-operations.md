@@ -66,6 +66,12 @@ The worker may write `work-summary.txt`, `work-complete.txt` and `BLOCKED.md` on
 
 Every other file stays, among them the `engine_*.LOG` files, `context-budget.md` and `audit-uml.md`. The audit index and report are removed: copy them to `ai/workspace/audit/` before resetting when the audit run did not end with SHIP. After an audit run ends with SHIP the engine copies the index and the report there itself, as `audit-<uuid>-index.md` and `audit-<uuid>-report.md`; when an archive for that UUID exists, the new pair takes the suffix `-2`, `-3`, … and nothing is overwritten (change-d4f527e7).
 
+### 2.4 Symbolic links
+
+The engine reads no file of the state folder that is a symbolic link, appends nothing to it and copies it into no archive (change-9981cccd). Such a file counts as absent, and one warning in the log names it. Two files keep their effect without their text: a linked `BLOCKED.md` blocks the run and shows `(not a regular file; not read)`, and a linked `STOP` stops it with the requester `unknown`. A linked `work-summary.txt` is replaced by the list of the observed writes.
+
+The state folder itself may be a link: the engine works in it. When it is, or passes through, a link below the project root, the engine archives nothing from it, neither earlier logs (`loop.log_archive_dir`) nor the audit index and report, and one warning gives the reason. Copy the report by hand before resetting.
+
 [Return to Table of Contents](#table-of-contents)
 
 ---
@@ -139,7 +145,7 @@ For audit runs, set `max_iterations` to at least the number of items in `audit-i
 
 **MCP servers in the log (change-bae631c7):** the engine log records each MCP server connection, a server that failed to connect (the run continues without it) and a tool name offered by two servers (the server connected last keeps the name). The console shows the same lines. Console lines of the engine begin with `[engine]`.
 
-**Keys in error text (change-5e8aea4f):** in error text from a model request or the readiness check, a key from `api_key_env` or `api_key_keychain` appears as `API-KEY-REDACTED` in the run log, the console and `BLOCKED.md`, even when an endpoint echoes it back. Literal keys for `omlx` or a local `base_url` are not secrets and are shown unchanged.
+**Keys in error text (change-5e8aea4f):** in error text from a model request or the readiness check, a key from `api_key_env` or `api_key_keychain` appears as `API-KEY-REDACTED` in the run log, the console and `BLOCKED.md`, even when an endpoint echoes it back. The query, the fragment and the `;` parameters of `base_url` are replaced in the same way, as a whole and each value of four or more characters, also percent-encoded or decoded (change-9981cccd). Literal keys for `omlx` or a local `base_url` are not secrets and are shown unchanged.
 
 **Role-to-model binding (change-53c6f252):** without a `roles:` block, both roles use the `omlx:` block above. With `roles:`, each role names a provider from `providers:` and a model. Provider kinds are `omlx`, `openai_compatible` (for example the Mistral API) and `anthropic`. Remote providers read their key from the variable named in `api_key_env`, set for the engine process only, or on macOS from the Keychain service named in `api_key_keychain`, searched in the user's Keychain search list, normally the login Keychain (change-7d953510). With both, a set variable wins and the Keychain is the fallback. The run log records the source (`key source env:<VAR>` or `key source keychain:<service>`), never the key. A Keychain key never enters the environment, so runs started through engine-mcp `start_engine` need no key variable in the engine-mcp environment. This is not isolation from gate code: tests run by the pytest gate run with your permissions and can read the Keychain item through `/usr/bin/security`, whichever source the engine uses (design-14e05e35 DI-06; audit-7d953510 M-01). Treat a SHIP as unreviewed when the cycle changed test infrastructure. On first use macOS may ask whether `/usr/bin/security` may read the item; answer it from an interactive CLI run first, since an unanswered dialog or a locked Keychain (SSH session: `security unlock-keychain`) stops the run after 10 s. Context windows are resolved per role: the provider's live value first (oMLX `settings.max_context_window`; the Models API's `max_context_length` for `openai_compatible`), then `context.model_context_windows`, then `context.context_window`, then 32,768 tokens (change-0ba10345). `ai/engine/config.template.yaml` holds a commented example. CLI precedence with `roles:`: `--worker-model` / `--reviewer-model`, then `--model`, then `roles.<role>.model`. Without `roles:` (legacy `omlx:` block): `--worker-model` / `--reviewer-model`, then `omlx.worker_model` / `omlx.reviewer_model`, then `--model`, then `omlx.default_model`.
 
@@ -389,6 +395,7 @@ Related refusals (change-82dbf16a): `write refused: … is or contains an engine
 | 1.39 | 2026-12-21 | §2.1 `run.json`: the engine status reader is the web GUI and engine-mcp; the former monitor is removed (change-9d647a8e, FR-05) |
 | 1.40 | 2026-12-22 | §2.3: the files that Reset removes, as the engine lists them; the audit index and report are among them (change-a4efecdd FR-07) |
 | 1.41 | 2026-12-22 | §2.0: the run history reads no archive outside the project; §8.7: the audit folder is protected (change-9dac8a16 FR-02, FR-03, after change-a4efecdd) |
+| 1.42 | 2026-12-23 | §2.4: symbolic links in the state folder are not followed; §3.0: query, fragment and `;` parameters of `base_url` in error text (change-9981cccd FR-01, FR-02) |
 
 ---
 
