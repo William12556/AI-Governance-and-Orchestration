@@ -40,6 +40,7 @@ reproduction:
     - "F-04: mutation V9 (keys in key names of tool arguments are not replaced) survives."
     - "O-01: an ordinary loop run that ships while ai/state/audit-report.md exists is archived as an audit report that no auditor wrote."
     - "FR-17-01 (report-3a3db5d6 §1.0 item 2): the explanations of the task register's keywords are in the GUI's help catalogue (register.status-*), not in the governance model's manifest."
+    - "Test run records (report-ee853b77 v1.0 §6.0 item 1): <state folder>/tests/<id>.json as a link, or a linked folder: the Tests screen shows content of the target."
   frequency: "always"
 
 behavior:
@@ -67,6 +68,9 @@ version_history:
   - version: "1.1"
     date: "2026-12-22"
     changes: ["Open part of FR-17-01 added (operator decision 2026-12-22)"]
+  - version: "1.2"
+    date: "2026-12-23"
+    changes: ["Test run records behind a link added (operator decision 2026-12-23)"]
 
 metadata:
   copyright: "Copyright (c) 2026 William Watson. MIT License."
