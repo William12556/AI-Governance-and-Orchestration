@@ -3,7 +3,8 @@ Findings of audit-ee853b77 against the RC1 gate, engine and core part
 (change-9981cccd FR-01, FR-02; prompt-9981cccd J1, J2, J6 to J8). The web GUI
 part (J1 of the chat, J3 to J5) is in tests/webui/test_webui_rc1_addresses.py.
 
-L1 and L2: findings of audit-9981cccd (change-0c72a526 FR-01; prompt-0c72a526).
+L1 to L3: findings of audit-9981cccd (change-0c72a526 FR-01, FR-02;
+prompt-0c72a526).
 
 No network beyond a stub server on this machine, no model; the keys and
 tokens are dummies.
@@ -385,8 +386,8 @@ def test_j6_the_audit_index(go):
     (go.state / "audit-report.md").write_text("# Findings\n")
     go([say("done")], [say("SHIP")], task="audit 1a2b3c4d")
     go.check("audit-index.md")
-    assert go.rc == 0 and "recipe set: audit" in go.log and len(archived(go.project)) == 1
-    assert archived(go.project)[0].endswith("-report.md")
+    # change-0c72a526 (FR-02): no SHIP while the index is not read
+    assert go.rc == 1 and "recipe set: audit" in go.log and archived(go.project) == []
 
 
 def test_j6_the_audit_report(orch, go):
@@ -690,3 +691,75 @@ def test_j8_without_a_project_root(orch, go):
     assert orch.archive_prior_logs(str(go.state), str(go.project / "logs")) == 1
     orch._archive_audit_artifacts(str(go.state), "audit-1a2b3c4d-task.md", logging.getLogger("engine"))
     assert archived(go.project) == AUDIT_COPIES
+
+
+# --- L3 (change-0c72a526 FR-02; audit-9981cccd F-02): no SHIP while the audit index is not read ---
+
+INDEX = "audit-index.md"
+CHECKED = f"- [x] {MARK}\n"
+NOT_READ = "audit-index.md is a link or no regular file and is not read"
+
+
+def refused(go, line: str) -> None:
+    """The run ended without SHIP because of the index; line: the start of its line on the console."""
+    go.check(INDEX)
+    assert go.rc == 1 and not (go.state / ".complete").exists() and archived(go.project) == []
+    feedback = (go.state / "review-feedback.txt").read_text()
+    assert feedback.startswith(NOT_READ) and "SHIPPED" not in go.log
+    console = " ".join(go.console.split())
+    assert f"{line}: {INDEX} is not read" in console and "item count changed" not in console + go.log
+    assert not [t for t in (feedback, go.log, "".join(go.console.split())) if str(go.outside) in t]
+
+
+@pytest.mark.parametrize("text", [TARGET, CHECKED, f"{MARK}\n", None], ids=["open", "checked", "no items", "folder"])
+def test_l3_from_the_start(go, text):
+    target = go.outside / "index"
+    if text is None:
+        (go.state / INDEX).mkdir()
+    else:
+        target.write_text(text)
+        (go.state / INDEX).symlink_to(target)
+    (go.state / "audit-report.md").write_text("# Findings\n")
+    go([say("done")], [say("SHIP")])
+    refused(go, "audit scope lock")
+    assert "recipe set: audit" in go.log and (text is None or target.read_text() == text)
+
+
+@pytest.mark.parametrize("before", [CHECKED.replace(MARK, "src/a.py"), None], ids=["audit", "loop"])
+@pytest.mark.parametrize("phase, line", [("work", "audit scope lock"), ("review", "audit SHIP gate")])
+def test_l3_during_the_run(go, before, phase, line):
+    """The link appears in an audit run in place of the index, or in a loop run."""
+    if before:
+        (go.state / INDEX).write_text(before)
+        (go.state / "audit-report.md").write_text("# Findings\n")
+    step = call("read_file" if phase == "review" else "write_file", path=NOTES, link=[INDEX])
+    go([step, say("done")] if phase == "work" else [say("done")],
+       [say("SHIP")] if phase == "work" else [step, say("SHIP")])
+    refused(go, line)
+    assert f"recipe set: {'audit' if before else 'loop'}" in go.log
+    assert len(go.asked["reviewer"]) == (0 if phase == "work" else 2)
+
+
+def test_l3_the_index_is_replaced_by_a_regular_file(orch, go):
+    log = logging.getLogger("engine")
+    go.link(INDEX)
+    assert [orch._check_audit_scope(str(go.state), n, log) for n in (None, 1)] == [orch._INDEX_NOT_READ] * 2
+    (go.state / INDEX).unlink()
+    (go.state / INDEX).write_text("- [ ] a\n- [ ] b\n")
+    assert [orch._check_audit_scope(str(go.state), n, log) for n in (None, 2)] == [None, None]
+    assert "item count changed from 1 to 2" in orch._check_audit_scope(str(go.state), 1, log)
+
+
+@pytest.mark.parametrize("index, rc, recipes", [
+    ("- [x] src/a.py\n", 0, "audit"), ("- [ ] src/a.py\n", 1, "audit"), (None, 0, "loop"), ("dangling", 0, "loop")])
+def test_l3_every_other_state_has_the_effect_it_had(go, index, rc, recipes):
+    if index == "dangling":
+        (go.state / INDEX).symlink_to(go.outside / "missing")
+    elif index:
+        (go.state / INDEX).write_text(index)
+    go([say("done")], [say("SHIP")])
+    assert go.rc == rc and (go.state / ".complete").exists() is (rc == 0)
+    assert f"recipe set: {recipes}" in go.log and NOT_READ not in go.log
+    assert len(archived(go.project)) == (2 if recipes == "audit" and rc == 0 else 0)
+    if rc:
+        assert (go.state / "review-feedback.txt").read_text().startswith("Coverage incomplete: 1 item(s)")

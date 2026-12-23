@@ -2377,6 +2377,11 @@ def _snapshot_audit_index(state_dir: str, log: logging.Logger) -> int | None:
     return count
 
 
+# change-0c72a526 (FR-02): the error text of _check_audit_scope for an index that is not read
+_INDEX_NOT_READ = ("audit-index.md is a link or no regular file and is not read, so the audit items "
+                   "cannot be checked. Replace it by a regular file.")
+
+
 def _check_audit_scope(
     state_dir: str, original_count: int | None, log: logging.Logger
 ) -> str | None:
@@ -2384,10 +2389,15 @@ def _check_audit_scope(
     Detect unauthorised modifications to audit-index.md item count.
     Compares current total against snapshot taken at loop start.
     Returns an error string if count changed, None if intact or non-audit run.
+
+    change-0c72a526 (FR-02; audit-9981cccd F-02): _INDEX_NOT_READ, in any run,
+    while the file exists but is not read; a dangling link counts as absent.
     """
+    index_path = os.path.join(state_dir, "audit-index.md")
+    if os.path.exists(index_path) and _state_text(index_path) is None:
+        return _INDEX_NOT_READ
     if original_count is None:
         return None
-    index_path = os.path.join(state_dir, "audit-index.md")
     items = _parse_audit_items(index_path)
     if not items:
         return None
@@ -2653,8 +2663,10 @@ async def run_loop(
         _scope_error = _check_audit_scope(state_dir, _audit_original_count, log)
         if _scope_error:
             log.warning("audit scope lock: %s", _scope_error)
+            # change-0c72a526 (FR-02): the line names the reason, here and at the SHIP gate
+            _what = "audit-index.md is not read" if _scope_error == _INDEX_NOT_READ else "item count changed"
             console.print(
-                "[yellow]\\[engine] audit scope lock: item count changed "
+                f"[yellow]\\[engine] audit scope lock: {_what} "
                 "\u2014 injecting corrective feedback[/yellow]"
             )
             write_state(state_dir, "review-feedback.txt", _scope_error)
@@ -2794,9 +2806,10 @@ async def run_loop(
             # Audit SHIP gate: check scope integrity then coverage before accepting SHIP.
             _gate_scope_err = _check_audit_scope(state_dir, _audit_original_count, log)
             if _gate_scope_err:
-                log.warning("audit SHIP gate: scope violation — %s", _gate_scope_err)
+                _what = "audit-index.md is not read" if _gate_scope_err == _INDEX_NOT_READ else "scope violation"
+                log.warning("audit SHIP gate: %s — %s", _what, _gate_scope_err)
                 console.print(
-                    "[yellow]\\[engine] audit SHIP gate: scope violation "
+                    f"[yellow]\\[engine] audit SHIP gate: {_what} "
                     "— overriding SHIP to REVISE[/yellow]"
                 )
                 write_state(state_dir, "review-feedback.txt", _gate_scope_err)
