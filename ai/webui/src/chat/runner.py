@@ -199,6 +199,7 @@ from chat import binding, context, omlx_admin, profiles, proposals, reviews, ses
 
 log = logging.getLogger("webui.chat")
 WINDOW_TTL = 60.0
+OMLX_ERROR_CHARS = 2000  # change-9981cccd (FR-02): the longest oMLX error text shown
 BOUND_TTL = 10.0  # change-3a3db5d6 (FR-03): seconds an answer of bound_models is kept
 MAX_ROUNDS_LIMIT = 32  # change-b6ea5352 (FR-03): the largest tool round limit of a session
 ROUND_LIMIT_NOTE = ("\n\n[The tool round limit of {n} is reached. Give your final answer now; "
@@ -911,6 +912,11 @@ class ChatService:
         except (ValueError, http.client.HTTPException) as e:
             raise omlx_admin.OMLXAdminError(None, f"not reachable: {type(e).__name__}") from None
 
+    @staticmethod
+    def _omlx_error(provider: Any, e: omlx_admin.OMLXAdminError) -> str:
+        """The text of e: redacted first, then at most OMLX_ERROR_CHARS characters (change-9981cccd, FR-02)."""
+        return provider.redact(str(e))[:OMLX_ERROR_CHARS]
+
     async def load_state(self, provider_name: str, model: str, config: dict) -> dict[str, Any]:
         """{state, error} of an oMLX model; unknown with a redacted error when oMLX does not answer."""
         pcfg = self._provider_config(config, provider_name)
@@ -921,7 +927,7 @@ class ChatService:
         try:
             listing = await self._omlx(omlx_admin.models, pcfg.get("base_url"), key)
         except omlx_admin.OMLXAdminError as e:
-            return {"state": "unknown", "error": provider.redact(str(e))}
+            return {"state": "unknown", "error": self._omlx_error(provider, e)}
         return omlx_admin.load_state(listing, model)
 
     # --- the bound models (change-3a3db5d6, FR-03) ---
@@ -1202,7 +1208,7 @@ class ChatService:
             status, _ = await self._omlx(call, pcfg.get("base_url"), api_key, model)
         except omlx_admin.OMLXAdminError as e:
             http = e.status if e.status is not None and 400 <= e.status < 500 else 502
-            raise RequestError(http, provider.redact(str(e))) from None
+            raise RequestError(http, self._omlx_error(provider, e)) from None
         finally:
             self._bound = None  # change-3a3db5d6 (FR-03): the next request lists the models again
         if action == "load":

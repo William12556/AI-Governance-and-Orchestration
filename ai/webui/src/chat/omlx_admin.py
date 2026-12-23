@@ -11,7 +11,9 @@ The functions block (urllib): callers on the event loop run them through
 asyncio.to_thread. The model id is URL-quoted. 'Authorization: Bearer <key>'
 is sent only with a non-empty key. A refused or failed request raises
 OMLXAdminError(status, detail); status is None when oMLX did not answer.
-The caller redacts the text (provider.redact, NFR-02); nothing here logs it.
+The caller redacts the text (provider.redact, NFR-02) and then cuts it: a cut
+before could leave the first part of a key or of an address (change-9981cccd,
+FR-02). Nothing here logs it.
 """
 
 from __future__ import annotations
@@ -75,10 +77,10 @@ def _detail(raw: bytes) -> str:
     try:
         body = json.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError):
-        return raw.decode("utf-8", errors="replace").strip()[:500]
+        return raw.decode("utf-8", errors="replace").strip()
     if isinstance(body, dict) and body.get("detail") is not None:
         return str(body["detail"])
-    return json.dumps(body)[:500]
+    return json.dumps(body)
 
 
 def _model_url(base_url: str, model: str, action: str) -> str:

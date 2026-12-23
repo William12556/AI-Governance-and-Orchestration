@@ -107,6 +107,22 @@ def test_j1_j3_the_answers_of_the_chat(server, root, stub, parts, status, caplog
     assert got["model"][1]["load"]["state"] == "unknown"
 
 
+
+@pytest.mark.parametrize("at", range(440, 520, 8))
+def test_j3_a_value_at_the_place_of_the_cut(server, root, stub, at):  # noqa: F811
+    """A long answer is cut after its text is redacted, so no part of a value is left."""
+    bound_config(root, f"{stub.base_url}?token={PLAIN['query']}-and-more-of-it")
+    stub.answer = lambda path: (500, {"error": "x" * at + f" {PLAIN['query']}-and-more-of-it " + "y" * 3000})
+    app, _ = with_real_provider(server, root)
+
+    async def go(client):
+        return (await get(client, "/api/chat/model?model=local/p"),
+                await post(client, "/api/chat/model/load", {"model": "local/p"}))
+
+    for _, body in with_client(app, go):
+        assert DUMMY not in json.dumps(body) and P.REDACTED in json.dumps(body) and len(json.dumps(body)) < 3000
+
+
 # --- J4 (FR-03; audit-ee853b77 F-01): a malformed oMLX model list ---
 
 LISTS = [5, True, 1.5, "a string", {"p": {"loaded": True}}, None, ..., [5, None, "p", ["p"]]]

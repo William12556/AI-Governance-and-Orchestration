@@ -481,6 +481,7 @@ def test_j7_earlier_logs(orch, go, capsys):
     assert notes == [f"log archive: {WARNING.format(n)}" for n in ("engine_2.LOG", "engine_5.LOG")]
     console = " ".join(capsys.readouterr().out.split())
     assert all(note in console for note in notes) and MARK not in console
+    assert "could not copy" not in console
 
 
 def test_j7_the_warnings_of_earlier_logs_are_in_the_log_of_the_run(go):
