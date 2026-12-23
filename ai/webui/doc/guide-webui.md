@@ -339,7 +339,7 @@ Typical messages to the planner, in the session named:
 | Start run is not offered for an item | The item's loop stage is not ready (a document or approval is missing), the item is paused in the task register, or a run is in progress. The Dashboard's Waiting for you and the item's next action name the missing step. |
 | Run tests is disabled | An engine run is in progress, or another test run is running. |
 | A stage stays awaiting approval after you approved | The approval was recorded for other file contents; a later edit reset it. Open Review and approve again. |
-| Logs reports a readable path, the log archive or a file as "is or passes through a symbolic link"; Engine shows no log or run history, "(not a regular file; not read)" or no task name; Git shows no content of an untracked file | Links are not followed. This includes the run records and texts of the engine's state folder and the evidence of a run that the planner gets; if the folder itself is a link, only the status, the iteration and the exit code are shown. Name the real folder in Settings, tab Access, or replace the link by the folder or file. |
+| Logs reports a readable path, the log archive or a file as "is or passes through a symbolic link"; Engine shows no log or run history, "(not a regular file; not read)" or no task name; Tests, an item's details or a review name no test run; Git shows no content of an untracked file | Links are not followed. This includes the run records and texts of the engine's state folder, the test run records in its folder `tests/` and the evidence of a run that the planner gets; if the folder itself is a link, only the status, the iteration and the exit code are shown. Name the real folder in Settings, tab Access, or replace the link by the folder or file. |
 | Push is rejected | The upstream has new commits. Use Pull (rebase), then push; resolve conflicts and continue. |
 | Tips do not appear | Tips are switched off in the Help screen, or the help texts could not be loaded (see the browser's console). |
 
@@ -356,7 +356,7 @@ Typical messages to the planner, in the session named:
 | 1.2 | 2026-12-22 | §5.0, §7.0, §10.0: the delivered screens; §8.0: left-over audit index; §9.0: node id as target; §9.0, §11.0: line limits; §12.0: diff of a commit; §13.0: unchanged roles, planner and framework path; §17.0: links (change-a4efecdd FR-07, FR-02, FR-04, FR-09) |
 | 1.3 | 2026-12-22 | §10.0: text in another format, audit records and the worker; §13.0: keys and `base_url`, keys in a rendered session; §17.0: links on Engine and Git (change-9dac8a16 FR-01 to FR-05, after change-a4efecdd) |
 | 1.4 | 2026-12-22 | §3.0: badges, a new proposal opens in Documents; §4.0: project summary, load state, buttons of Waiting for you, notices, Activity; §5.0: stage actions, related documents; §6.0, §15.0: Show in Documents, buttons of the cards; §8.0: chosen item, headings; §10.0: audits on the Dashboard; control names checked against the screens (change-3a3db5d6 FR-08, after change-a4efecdd) |
-| 1.5 | 2026-12-22 | §10.0: a heading without text, a repeated key; §17.0: links in the engine's state folder (change-ee853b77 FR-01, FR-03, after change-a4efecdd) |
+| 1.5 | 2026-12-22 | §10.0: a heading without text, a repeated key; §17.0: links in the engine's state folder, test run records (change-ee853b77 FR-01, FR-03, FR-07, after change-a4efecdd) |
 
 ---
 

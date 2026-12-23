@@ -1,7 +1,7 @@
 """
 Findings of audit-9dac8a16 against the RC1 gate, web GUI part (change-ee853b77
-FR-01 to FR-04, FR-06; prompt-ee853b77 H2 to H6, H8, H9 and the screen part of
-H1).
+FR-01 to FR-04, FR-06, FR-07; prompt-ee853b77 H2 to H6, H8, H9 and the screen
+part of H1; H10 by the operator's decision of 2026-12-23).
 H1, H7 and the engine-mcp part are in tests/engine/test_rc1_gate_engine.py.
 
 No network, no model, no engine process; the keys are dummies.
@@ -31,6 +31,7 @@ from manifest import ManifestError, load_manifest
 from proposal_support import MANIFEST
 from services import audits as audits_service
 from services import help as help_service
+from services import status as status_service
 from test_webui_audits import ENGINE_REL, T08_REL, chat_app, post
 from test_webui_audits import root as audit_root  # noqa: F401 - fixture
 from test_webui_engine_screen import app_and_routes, post_headers  # noqa: F401 - fixture
@@ -523,3 +524,73 @@ def test_h9_the_shipped_manifest_without_task_register(tmp_path):
 def test_h9_an_unknown_status_stays_an_error_with_task_register(tmp_path):
     with pytest.raises(ManifestError, match=r"help\.statuses\.Nonsense: unknown key"):
         load_manifest(manifest_with(tmp_path, lambda data: data["help"]["statuses"].update(Nonsense="x")))
+
+
+# --- H10 (FR-07; report-ee853b77 §6.0 observation 1): test run records behind a link ---
+
+def run_record(n: int, word: str) -> tuple[str, str]:
+    """(file name, text) of a finished test run of item B whose texts are word."""
+    run = {"id": f"t-0000000{n}", "uuid": fx.B, "target": word, "level": word, "targets": [word],
+           "commands": {"run": [word]}, "started": f"2026-12-22T10:00:0{n}+00:00",
+           "ended": f"2026-12-22T10:00:0{n}+00:00", "status": "pass", "exit_codes": {"run": 0},
+           "counts": {"passed": word, "failed": 0}, "message": word, "output": [word]}
+    return f"{run['id']}.json", json.dumps(run)
+
+
+@pytest.mark.parametrize("linked", ["", "record", "ai/state/tests", "ai/state", "ai"])
+def test_h10_test_run_records(both, tmp_path_factory, linked):  # noqa: F811
+    root, app = both
+    folder = root / "ai" / "state" / "tests"
+    folder.mkdir(parents=True)
+    outside = tmp_path_factory.mktemp("outside")
+    for n, word in ((1, "own"), (2, MARK if linked else "own")):
+        name, text = run_record(n, word)
+        (folder / name).write_text(text)
+    if linked == "record":
+        (folder / name).rename(outside / name)
+        (folder / name).symlink_to(outside / name)
+    elif linked:
+        (root / linked).rename(outside / "moved")
+        (root / linked).symlink_to(outside / "moved")
+    listed = {"": [2, 1], "record": [1]}.get(linked, [])
+
+    async def go(client):
+        out = []
+        for path in ("/api/tests/", f"/api/tests/?uuid={fx.B}", "/api/tests/runs/t-00000001",
+                     "/api/tests/runs/t-00000002", f"/api/items/activity?uuid={fx.B}"):
+            r = await client.get(path, headers=headers())
+            out.append((r.status, await r.text()))
+        return out
+
+    answers = with_client(app, go)
+    line = status_service.test_line(root, fx.B)
+    assert not [t for _, t in answers if MARK in t] and MARK not in line
+    assert [s for s, _ in answers] == [200, 200, 200 if 1 in listed else 404, 200 if 2 in listed else 404, 200]
+    ids = [f"t-0000000{n}" for n in listed]
+    for _, text in answers[:2]:
+        assert [r["id"] for r in json.loads(text)["runs"]] == ids
+    activity = json.loads(answers[4][1])
+    assert [t["id"] for t in activity["tests"]] == ids and activity["test_line"] == line
+    assert line == ("Tests: own passed, 0 failed (2026-12-22)" if listed else "Tests: none recorded")
+
+
+@pytest.mark.parametrize("linked", ["", "ai/state/tests", "ai/state"])
+def test_h10_the_active_run_stays_visible(both, tmp_path_factory, linked):  # noqa: F811
+    """The run of this GUI process comes from its memory, not from the record."""
+    root, app = both
+    (root / "ai" / "state" / "tests").mkdir(parents=True)
+    if linked:
+        outside = tmp_path_factory.mktemp("outside") / "moved"
+        (root / linked).rename(outside)
+        (root / linked).symlink_to(outside)
+
+    async def go(client):
+        status, started = await post(client, "/api/tests/run", RUN)
+        run_id = started["run"]["id"]
+        shown = await (await client.get("/api/tests/", headers=headers())).json()
+        one = await client.get(f"/api/tests/runs/{run_id}", headers=headers())
+        found = (status, shown["active"]["id"] == run_id, one.status, (await one.json())["status"])
+        ended = await post(client, "/api/tests/cancel", {})
+        return found, ended[0]
+
+    assert with_client(app, go) == ((200, True, 200, "running"), 200)

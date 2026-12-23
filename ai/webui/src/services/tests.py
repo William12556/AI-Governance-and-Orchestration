@@ -379,11 +379,15 @@ def _shown(record: dict[str, Any], active_id: str | None) -> dict[str, Any]:
 
 
 def read_run(project_root: str | Path, run_id: str, active_id: str | None = None) -> dict[str, Any] | None:
-    """One run record, or None for an unknown or malformed id."""
+    """
+    One run record, or None for an unknown or malformed id. A record that is a
+    link, or in a folder that is or passes through one, is none
+    (change-ee853b77, FR-07).
+    """
     if not isinstance(run_id, str) or not _RUN_ID.match(run_id):
         return None
     try:
-        record = json.loads((runs_dir(project_root) / f"{run_id}.json").read_text(encoding="utf-8"))
+        record = json.loads(engine_control.read_state_file(runs_dir(project_root) / f"{run_id}.json", project_root))
     except (OSError, ValueError):
         return None
     return _shown(record, active_id) if isinstance(record, dict) else None
