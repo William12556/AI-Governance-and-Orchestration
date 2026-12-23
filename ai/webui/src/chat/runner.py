@@ -2132,7 +2132,8 @@ class ChatService:
         if work_item is None:
             return None, []
         closed = bool(work_item.documents) and all(d.closed for d in work_item.documents)
-        engine = engine_control.engine_state(paths.state_dir(self.project_root))
+        engine = engine_control.engine_state(paths.state_dir(self.project_root),
+                                             project_root=self.project_root)  # as items(): change-ee853b77 (FR-01)
         return work_item, items_service.approval_stages(manifest, work_item, closed, engine)
 
     @staticmethod

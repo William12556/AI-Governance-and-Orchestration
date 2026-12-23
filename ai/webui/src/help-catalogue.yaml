@@ -13,6 +13,8 @@
 #   change-3a3db5d6 (FR-07): the title bar uses shell.<...> and the chat region
 #   chat.<...> in the same way.
 # change-6a18c2a1 (FR-01): entries of the Task register and Audits screens.
+# change-ee853b77 (FR-06): the Status keywords of ai/task.md are status.<name>
+#   too; their texts moved from here to the manifest.
 # change-3da86f31 (FR-07): entries of the Settings screen.
 # change-9dac8a16 (FR-09): provider.state-*, the status of a provider.
 
@@ -211,11 +213,6 @@ controls:
   tasks.reason-to-park: "Why the row is set aside; recorded in its Status cell."
   tasks.reason-to-drop: "Why the row is dropped; required, but not stored, because the row is removed."
   tasks.cancel: "Closes the reason field without a change."
-  register.status-active: "The row's work item is in progress; set automatically."
-  register.status-planned: "The work is planned but has no work item yet."
-  register.status-open: "The idea is recorded; nothing is planned yet."
-  register.status-deferred: "Postponed with a reason; a linked work item cannot run until you resume it."
-  register.status-parked: "Set aside with a reason; a linked work item cannot run until you resume it."
   # engine (states: change-a4efecdd FR-03; also on the Dashboard and Work items screens)
   engine.state-idle: "No run is recorded in the engine state; the engine can start one."
   engine.state-running: "The worker and reviewer loop is running."

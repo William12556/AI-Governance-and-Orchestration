@@ -128,7 +128,7 @@ def live_pid(state_dir: Path) -> int | None:
 
 def item_of(text: str | None) -> str | None:
     """The work-item UUID named in a task path or reference, else None."""
-    if not text:
+    if not isinstance(text, str) or not text:
         return None
     m = _UUID_IN.search(Path(text).name)
     return m.group(1) if m else None
@@ -155,10 +155,23 @@ def _ready_items(project_root: Path, manifest, work: dict[str, Any], state_dir: 
     return out
 
 
+def _launch_view(record: dict) -> dict[str, Any]:
+    """
+    change-ee853b77 (FR-01): the fields of the launch record that
+    engine_control.start() writes, the overrides with their text values only.
+    """
+    out = {k: record[k] for k in engine_control.LAUNCH_FIELDS if k in record and k != "overrides"}
+    given = record.get("overrides")
+    overrides = {r: given[r] for r in ("worker", "reviewer")
+                 if isinstance(given, dict) and isinstance(given.get(r), str)}
+    return {**out, "overrides": overrides} if overrides else out
+
+
 def status(project_root: Path, manifest, work: dict[str, Any], state_dir: Path) -> dict[str, Any]:
     """GET / (module docstring)."""
-    engine = engine_control.engine_state(state_dir, pid_alive=pid_alive)
-    launch = engine_control.read_launch_record(state_dir)
+    # change-ee853b77 (FR-01): with the project root no text of a linked state folder
+    engine = engine_control.engine_state(state_dir, pid_alive=pid_alive, project_root=project_root)
+    launch = _launch_view(engine_control.read_launch_record(state_dir, project_root=project_root))
     roles = binding.engine_roles(binding.read_config(project_root))
     loop = manifest.loop_stage()
     named = item_of(engine.get("task_file") or engine.get("task_ref")) or item_of(launch.get("task"))
@@ -175,7 +188,7 @@ def status(project_root: Path, manifest, work: dict[str, Any], state_dir: Path) 
     rt = manifest.run_types.get("loop", {})
     return {
         "engine": engine,
-        "budget": engine_control.read_budget(state_dir),
+        "budget": engine_control.read_budget(state_dir, project_root=project_root),
         "record": launch,
         "overrides": launch.get("overrides") or {},
         "roles": {r: ({"provider": roles[r][0], "model": roles[r][1]} if r in roles else None)

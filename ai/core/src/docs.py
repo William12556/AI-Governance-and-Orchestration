@@ -10,6 +10,9 @@ change-b93e1a9b (FR-10): parse(text) is the public form of the web GUI's
 document parse rules: (mapping, None) or (None, problem), the problem
 NO_BLOCK for a document without a yaml block.
 
+change-ee853b77 (FR-03): repeated_keys(text) names the mapping keys that a
+yaml block repeats; yaml.safe_load keeps the last value only.
+
 This module imports no other framework component (ai/core/README.md §2.0).
 """
 
@@ -61,6 +64,41 @@ def parse(text: str) -> tuple[dict[str, Any] | None, str | None]:
     if not isinstance(data, dict):
         return None, "the yaml block is not a mapping"
     return data, None
+
+
+def repeated_keys(text: str) -> list[tuple[str, int]]:
+    """
+    change-ee853b77 (FR-03; audit-9dac8a16 F-03): (key, line in the block, from
+    1) of every mapping key of the first yaml block that its mapping has
+    already, at any depth, in document order. Scalar keys are compared by tag
+    and value, so a quoted and a plain spelling are one key. [] without a
+    readable block; never raises.
+    """
+    block = _first_yaml_text(text)
+    if block is None:
+        return []
+    try:
+        root = yaml.compose(block, Loader=yaml.SafeLoader)
+    except Exception:  # noqa: BLE001 - any parse failure, RecursionError included
+        return []
+    found: list[tuple[int, int, str]] = []
+    pending, visited = [root] if root is not None else [], set()
+    while pending:
+        node = pending.pop()
+        if id(node) in visited:  # an alias can name its own collection
+            continue
+        visited.add(id(node))
+        if isinstance(node, yaml.SequenceNode):
+            pending += node.value
+        elif isinstance(node, yaml.MappingNode):
+            keys = set()
+            for key, value in node.value:
+                pending += [key, value]
+                if isinstance(key, yaml.ScalarNode):
+                    if (key.tag, key.value) in keys:
+                        found.append((key.start_mark.line + 1, key.start_mark.column, key.value))
+                    keys.add((key.tag, key.value))
+    return [(key, line) for line, _, key in sorted(found)]
 
 
 def first_yaml_block(path: str | os.PathLike) -> dict[str, Any] | None:

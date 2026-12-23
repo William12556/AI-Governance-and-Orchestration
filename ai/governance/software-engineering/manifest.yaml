@@ -222,6 +222,11 @@ help:
     proposed: "The change is written and waits for your approval."
     approved: "You approved the change; the prompt can be written."
     implemented: "The change has been implemented and waits for verification."
+    Active: "The row's work item is in progress; set automatically."
+    Planned: "The work is planned but has no work item yet."
+    "Open — not raised": "The idea is recorded; nothing is planned yet."
+    Deferred: "Postponed with a reason; a linked work item cannot run until you resume it."
+    Parked: "Set aside with a reason; a linked work item cannot run until you resume it."
   documents:
     issue: "T06 issue: what is wrong, how to reproduce it and its impact."
     change: "T07 change: the requirements, design impact and implementation approach of a fix or feature."

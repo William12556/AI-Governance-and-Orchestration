@@ -105,7 +105,9 @@ import re
 from pathlib import Path
 from typing import Any, Callable
 
+import engine_control
 import paths
+import plainfiles
 import stages
 from providers import DEFAULT_CONTEXT_WINDOW
 from services import items as items_service
@@ -195,6 +197,8 @@ def _evidence(project_root: str | Path, manifest: Any, item: dict) -> dict[str, 
     {name: text or None (absent)} of the state folder's EVIDENCE_FILES when
     the item's engine status is ship and its approvals hold a stage without
     evidence, else None (change-81d5b289, FR-06). Read-only, errors='replace'.
+    change-ee853b77 (FR-01): NOT_READ for a link, a file in a linked folder
+    and no regular file.
     """
     engine = item.get("engine") or {}
     if engine.get("status") != "ship":
@@ -205,7 +209,10 @@ def _evidence(project_root: str | Path, manifest: Any, item: dict) -> dict[str, 
     out: dict[str, str | None] = {}
     for name in EVIDENCE_FILES:
         try:
-            out[name] = (folder / name).read_text(encoding="utf-8", errors="replace")
+            data = engine_control.read_state_file(folder / name, project_root)
+            out[name] = data.decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
+        except plainfiles.NotPlainError:
+            out[name] = engine_control.NOT_READ
         except OSError:
             out[name] = None
     return out
