@@ -3,7 +3,7 @@
 Created: 2026 November 30
 
 **UUID:** `7d400678`
-**Status:** Approved 2026-11-30 (v1.0). v1.1 approved 2026-12-19. v1.2 approved 2026-12-22.
+**Status:** Approved 2026-11-30 (v1.0). v1.1 approved 2026-12-19. v1.2 approved 2026-12-22. v1.3 approved 2026-12-23.
 **Proposal:** `dev/proposals/proposal-5bcd46ad-ai-go-pivot.md` v0.12, §7.0 Phase 3 (D-17)
 **Prototype:** `dev/mockups/webui-prototype.html` (interactive, simulated data)
 **Superseded for the GUI:** `dev/requirements/requirements-0c6aedee-project-overwatch.md` CON-07 (read-only) and the static-HTML, no-server architecture (D-17)
@@ -331,7 +331,7 @@ Changes outside the GUI that these requirements need. Each is raised as its own 
 | V-05 | Settings with invalid values are not written; valid settings are written once | Automated test | FR-13-02, FR-13-04 |
 | V-06 | No API key appears in sessions, logs or committed files after a run and a chat | Automated scan | NFR-02 |
 | V-07 | Status, summaries and Waiting for you are correct with no provider reachable | Test with providers stopped | NFR-06 |
-| V-08 | A test run on a device target runs the project's prepare, run and collect commands and lists the collected logs | Manual test with GTach on its Raspberry Pi | FR-15-04, FR-15-05, FR-16-03 |
+| V-08 | A test run on a device target runs the project's prepare, run and collect commands and lists the collected logs | Manual test with solax-modbus on its Raspberry Pi | FR-15-04, FR-15-05, FR-16-03 |
 | V-09 | Tips and help texts for stages and statuses change with the manifest without a GUI code change | Test with a modified manifest | FR-17-01 |
 | V-10 | Each screen matches its mockup view in layout and controls, except the prototype-only controls listed in the design | Manual live check against `dev/mockups/webui-prototype.html` (RC1) | FR-01 to FR-17 |
 
@@ -448,6 +448,7 @@ Design, test and code traceability entries are added when those documents exist.
 
 | Version | Date | Description |
 |---|---|---|
+| 1.3 | 2026-12-23 | Operator decision 2026-12-23: V-08 uses solax-modbus on its Raspberry Pi instead of GTach, which is in its in-car test. |
 | 1.2 | 2026-12-22 | Approved by the operator 2026-12-22. FR-05-01: no Table of Contents in a document of one YAML block; Version History where the template has one (report-3a3db5d6 §1.0 item 1). |
 | 1.1 | 2026-12-19 | Approved by the operator 2026-12-19. RC1 alignment (operator decisions 2026-12-18): FR-01-10 (composer not covered, LC6-01); FR-03-03 session archive, delete and read-only (R-07); FR-03-05 reasoning level deferred; FR-03-09 Model tab with Planner, Worker and Reviewer sections and its writes; FR-13-03 roles edited in two places; FR-13-05 trace rendering renamed; OQ-02 resolved; V-10 mockup check; out-of-scope rows for reasoning level and slash commands (R-09). |
 | 1.0 | 2026-11-30 | Approved by the operator. Prototype checked in Safari by the operator (cursory). |

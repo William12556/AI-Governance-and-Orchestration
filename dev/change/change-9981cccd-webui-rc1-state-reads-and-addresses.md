@@ -38,6 +38,8 @@ scope:
     - "Reads and writes of the worker's MCP tools; they have their own path rules (the engine's write scope, the server's allowed folders)"
     - "Userinfo in base_url: no message shows it (audit-ee853b77 §5.2)"
     - "A credential of fewer than four characters in a query, fragment or ';' parameter"
+    - "The JSON-escaped form of a value with '\"' or '\\' (report-9981cccd §6.0 item 1): neither character is allowed unencoded in a URL, and the percent-encoded form is replaced"
+    - "A server that shows only a piece of a value or re-encodes it, for example as base64 (report-9981cccd §6.0 item 2)"
 
 rational:
   problem_statement: "See issue-9981cccd."
@@ -104,6 +106,9 @@ version_history:
   - version: "1.1"
     date: "2026-12-23"
     changes: ["Approved under the operator's standing approval of 2026-12-23, with FR-02 by removal instead of refusal and the observations of out_of_scope left until after RC1"]
+  - version: "1.2"
+    date: "2026-12-23"
+    changes: ["Two limits of FR-02 named in out_of_scope after the planner review of report-9981cccd"]
 
 metadata:
   copyright: "Copyright (c) 2026 William Watson. MIT License."
