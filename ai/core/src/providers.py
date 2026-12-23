@@ -53,6 +53,10 @@ also removes ';' parameters, and the GUI shows an address with the same rule
 change-ee853b77 (FR-02; audit-9dac8a16 F-02): the messages of await_ready show
 the address through _log_url, also where the text of an exception quotes it
 (_without_address); an address the SDK refuses is not quoted either.
+
+change-9981cccd (FR-02; audit-ee853b77 F-03, O-01): redact() of both provider
+classes also replaces the query, the fragment and the ';' parameters of
+base_url, wherever an error text holds them (_address_parts, _redacted).
 """
 
 from __future__ import annotations
@@ -223,18 +227,62 @@ def _log_url(url: str) -> str:
         return "<url>"
 
 
+_MIN_PART = 4  # a shorter part of an address is no credential and would garble a text
+
+
+def _address_parts(*urls: str) -> list[str]:
+    """
+    change-9981cccd (FR-02): the credential parts of these addresses, longest
+    first: the query, the fragment and the text of each ';' parameter (up to
+    the next '/', '?' or '#'), the items of each, split at '&' and ';', and the
+    value after the first '=' of an item. Each as written, without a trailing
+    '/', percent-decoded and percent-encoded; forms of fewer than _MIN_PART
+    characters are left out. Never raises.
+    """
+    found: set[str] = set()
+    for url in urls:
+        before, _, fragment = url.partition("#")
+        raw = [before.partition("?")[2], fragment, *(re.split("[/?#]", tail, maxsplit=1)[0] for tail in
+                                                     (url[i + 1:] for i, c in enumerate(url) if c == ";"))]
+        for part in raw:
+            items = re.split("[&;]", part)
+            for text in (part, *items, *(item.partition("=")[2] for item in items)):
+                for form in (text, text.rstrip("/")):
+                    plain = urllib.parse.unquote(form)
+                    found.update((form, plain, *(urllib.parse.quote(t, safe="", errors="replace")
+                                                 for t in (form, plain))))
+    return sorted((f for f in found if len(f) >= _MIN_PART), key=lambda f: (-len(f), f))
+
+
+def _redacted(text: str, provider: Any) -> str:
+    """
+    change-9981cccd (FR-02): text with REDACTED in place of the provider's
+    secret key and of the credential parts of its base_url, as configured and
+    as its SDK client holds it. One pass, longest first: no replacement is
+    searched again, and a REDACTED that text already holds stays as it is.
+    """
+    parts = _address_parts(str(provider.base_url or ""), str(getattr(provider.client, "base_url", "") or ""))
+    if provider._secret:
+        parts.append(provider._secret)
+    if not parts:
+        return text
+    forms = sorted({REDACTED, *parts}, key=len, reverse=True)
+    return re.sub("|".join(map(re.escape, forms)), lambda _: REDACTED, text)
+
+
 def _without_address(text: str, provider: Any) -> str:
     """
     change-ee853b77 (FR-02): text without the credentials of the provider's
     base_url: redact() first, then _log_url's form in place of each occurrence
-    of base_url, with or without a trailing '/'. Its redacted form and the
-    form in which the SDK client holds it (percent-encoded, for example) count
-    as base_url too.
+    of base_url, with or without a trailing '/'. The form in which the SDK
+    client holds it (percent-encoded, for example) counts as base_url too, and
+    so do the redacted forms of both (change-9981cccd, FR-02).
     """
     text = provider.redact(text)
     base = provider.base_url or ""
     shown = _log_url(base).rstrip("/")
-    forms = {base, provider.redact(base), str(getattr(provider.client, "base_url", "") or "")}
+    held = str(getattr(provider.client, "base_url", "") or "")
+    forms = {base, held, provider.redact(base), provider.redact(held)}
     for form in sorted((f.rstrip("/") for f in forms), key=len, reverse=True):
         if form:
             text = text.replace(form, shown)
@@ -369,10 +417,12 @@ class OpenAICompatProvider:
         self.client = client
 
     def redact(self, text: str) -> str:
-        """Replace this provider's secret key in text (change-5e8aea4f, audit-711a57d5 F-05)."""
-        if self._secret:
-            return text.replace(self._secret, REDACTED)
-        return text
+        """
+        Replace this provider's secret key in text (change-5e8aea4f,
+        audit-711a57d5 F-05) and the query, the fragment and the ';'
+        parameters of its address (change-9981cccd, FR-02).
+        """
+        return _redacted(text, self)
 
     async def complete(self, model: str, messages: list[dict], tools: list[dict] | None,
                        max_tokens: int | None = None) -> Completion:
@@ -522,8 +572,8 @@ class OpenAICompatProvider:
                 err = _without_address(str(e), self)  # change-5e8aea4f (F-05), change-ee853b77 (FR-02)
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
-                    raise TimeoutError(
-                        f"inference endpoint not reachable after {timeout}s: {err}") from e
+                    raise TimeoutError(  # not chained: the cause quotes the address (change-9981cccd, FR-02)
+                        f"inference endpoint not reachable after {timeout}s: {err}") from None
                 echo(f"waiting for endpoint (attempt {attempt}, {remaining:.0f}s remaining): {err}")
                 await asyncio.sleep(interval)
                 continue
@@ -683,10 +733,12 @@ class AnthropicProvider:
         self.strict_tools = strict_tools
 
     def redact(self, text: str) -> str:
-        """Replace this provider's secret key in text (change-5e8aea4f, audit-711a57d5 F-05)."""
-        if self._secret:
-            return text.replace(self._secret, REDACTED)
-        return text
+        """
+        Replace this provider's secret key in text (change-5e8aea4f,
+        audit-711a57d5 F-05) and the query, the fragment and the ';'
+        parameters of its address (change-9981cccd, FR-02).
+        """
+        return _redacted(text, self)
 
     async def complete(self, model: str, messages: list[dict], tools: list[dict] | None,
                        max_tokens: int | None = None) -> Completion:
@@ -726,7 +778,7 @@ class AnthropicProvider:
                     remaining = deadline - time.monotonic()
                     if remaining <= 0:
                         raise TimeoutError(f"endpoint {_log_url(self.base_url)} not reachable "
-                                           f"after {timeout}s: {err}") from e
+                                           f"after {timeout}s: {err}") from None  # change-9981cccd (FR-02)
                     echo(f"waiting for {_log_url(self.base_url)} (attempt {attempt}, {remaining:.0f}s remaining): {err}")
                     await asyncio.sleep(interval)
                     continue
@@ -739,11 +791,11 @@ class AnthropicProvider:
                 return
             except Exception as e:
                 if getattr(e, "status_code", None) == 404:
-                    raise ProviderError(f"model '{model}' is not available on the Anthropic API") from e
+                    raise ProviderError(f"model '{model}' is not available on the Anthropic API") from None
                 err = _without_address(str(e), self)  # change-5e8aea4f (F-05), change-ee853b77 (FR-02)
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
-                    raise TimeoutError(f"Anthropic API not reachable after {timeout}s: {err}") from e
+                    raise TimeoutError(f"Anthropic API not reachable after {timeout}s: {err}") from None
                 echo(f"waiting for Anthropic API (attempt {attempt}, {remaining:.0f}s remaining): {err}")
                 await asyncio.sleep(interval)
 
