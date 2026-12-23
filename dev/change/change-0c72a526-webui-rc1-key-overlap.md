@@ -44,7 +44,7 @@ rational:
       text: "In an error text that passed redact, no character remains that belonged to an occurrence of the secret key or of a credential part of base_url, also when such occurrences overlap. All other characters stay as they are."
     - id: "FR-02"
       finding: "audit-9981cccd F-02"
-      text: "While audit-index.md exists in the state folder but is not read (a link to an existing target, no regular file, unreadable), a run does not end with SHIP. The feedback and the log name the file and the reason, never the target. Every other state of the index has the effect it has now."
+      text: "While audit-index.md exists in the state folder but is not read (a link to an existing target, or no regular file), a run does not end with SHIP. The feedback and the log name the file and the reason, never the target. A regular file without read permission ends the run with an error, as before. Every other state of the index has the effect it has now."
   alternatives_considered:
     - "Replacing the secret key first and the address parts afterwards: rejected; pieces of address parts would remain, and a part could match inside a replacement"
     - "Accepting F-01: rejected; the correction is small, and accepting it would need an operator exception"
@@ -91,6 +91,9 @@ version_history:
   - version: "1.0"
     date: "2026-12-23"
     changes: ["Initial change record, approved under the operator's standing approval of 2026-12-23"]
+  - version: "1.1"
+    date: "2026-12-23"
+    changes: ["FR-02: an index without read permission ends the run with an error, without SHIP, as before (report-0c72a526 §5.0 item 1); accepted at the planner review"]
 
 metadata:
   copyright: "Copyright (c) 2026 William Watson. MIT License."
