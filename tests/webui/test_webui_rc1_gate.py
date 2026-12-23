@@ -1,6 +1,7 @@
 """
 Findings of audit-9dac8a16 against the RC1 gate, web GUI part (change-ee853b77
-FR-01 to FR-04; prompt-ee853b77 H2 to H6, H8 and the screen part of H1).
+FR-01 to FR-04, FR-06; prompt-ee853b77 H2 to H6, H8, H9 and the screen part of
+H1).
 H1, H7 and the engine-mcp part are in tests/engine/test_rc1_gate_engine.py.
 
 No network, no model, no engine process; the keys are dummies.
@@ -26,17 +27,21 @@ import providers
 import stages
 from chat import context, reviews
 from chat_support import StubProvider, factory_for
+from manifest import ManifestError, load_manifest
 from proposal_support import MANIFEST
 from services import audits as audits_service
+from services import help as help_service
 from test_webui_audits import ENGINE_REL, T08_REL, chat_app, post
 from test_webui_audits import root as audit_root  # noqa: F401 - fixture
 from test_webui_engine_screen import app_and_routes, post_headers  # noqa: F401 - fixture
 from test_webui_engine_screen import root as engine_root  # noqa: F401 - fixture
 from test_webui_hardening_services import engine_app, write  # noqa: F401 - fixture
+from test_webui_rc1_completion_shell import shell, shell_gets
 from test_webui_rc1_remediation import KEYS, RUN, both, keyed  # noqa: F401 - fixtures
+from test_webui_settings import needs_node
 from test_webui_trace import ITEM, render, say, served  # noqa: F401 - fixture
 from test_webui_trace import root as trace_root  # noqa: F401 - fixture
-from webui_support import PORT, TOKEN, headers, with_client
+from webui_support import PORT, REPO, TOKEN, headers, with_client
 
 KEY = "KEY0dummy"
 UNREADABLE, NO_ENTRY = audits_service.UNREADABLE, audits_service.NO_ENTRY
@@ -456,3 +461,65 @@ def test_h8_a_key_as_a_name_in_tool_arguments(keyed, arguments):  # noqa: F811
     forms = [f(k) for k in KEYS for f in (str, spelled, lambda k: json.dumps(k)[1:-1])]
     assert not [f for f in forms if f in text] and "dummy" not in text and spelled("dummy") not in text
     assert text.count(providers.REDACTED) >= len(calls)
+
+
+# --- H9 (FR-06; report-3a3db5d6 §1.0 item 2): the manifest explains the register's keywords ---
+
+def test_h9_the_installed_manifest_explains_each_keyword():
+    statuses = MANIFEST.task_register.statuses
+    texts = MANIFEST.help["statuses"]
+    assert len(statuses) == 5 and all(texts.get(s) for s in statuses)
+    controls = help_service.load_catalogue()["controls"]
+    assert not [c for c in controls if c.startswith("register.")] and not set(texts.values()) & set(controls.values())
+    text = (REPO / "ai" / "governance" / "software-engineering" / "manifest.yaml").read_text(encoding="utf-8")
+    assert yaml.safe_load(text)["model"]["version"] == "12.19"
+    source = (REPO / "ai" / "webui" / "src" / "plugins" / "tasks" / "screen.js").read_text(encoding="utf-8")
+    assert not [s for s in statuses if s in source]  # no keyword of one model in the screen
+
+
+@needs_node
+def test_h9_the_chips_show_the_texts_of_another_manifest(tmp_path):
+    statuses = {"Doing": "A text for doing.", "Later — perhaps": "A text for later.", "v1.2 (hold)": "A text with a dot."}
+    rows = [{"key": s, "id": "—", "uuid": None, "item": f"Item {n}", "status": s, "status_text": s or "Odd words",
+             "note": "", "references": "", "actions": [], "automatic": False}
+            for n, s in enumerate((*statuses, "Unknown", None))]
+    rules = {"linked": "Doing", "paused": ["Later — perhaps"], "statuses": list(statuses), "initial": "Doing",
+             "reason_required": []}
+    gets = shell_gets(**{
+        "/api/tasks/": {"rows": rows, "rules": rules, "notice": None},
+        "/api/help/": {"manifest": {"stages": {}, "documents": {}, "statuses": statuses},
+                       "gui": help_service.load_catalogue(), "guides": [], "paths": {}}})
+    source = (REPO / "ai" / "webui" / "src" / "plugins" / "tasks" / "screen.js").read_text(encoding="utf-8")
+    out = shell(tmp_path, gets, r"""
+await tick(200);
+out.chips = $('main').querySelectorAll('.chip').map(c => [c.textContent, c.title || null]);
+""", {"tasks": source})
+    assert out["chips"] == [*([s, t] for s, t in statuses.items()), ["Unknown", None], ["Odd words", None]]
+
+
+def manifest_with(folder: Path, change) -> str:
+    """The path of a copy of the shipped manifest after change(data); the model's other files are linked."""
+    model = REPO / "ai" / "governance" / "software-engineering"
+    data = yaml.safe_load((model / "manifest.yaml").read_text(encoding="utf-8"))
+    change(data)
+    for entry in model.iterdir():
+        if entry.name != "manifest.yaml":
+            (folder / entry.name).symlink_to(entry)
+    path = folder / "manifest.yaml"
+    path.write_text(yaml.safe_dump(data, allow_unicode=True), encoding="utf-8")
+    return str(path)
+
+
+def test_h9_the_shipped_manifest_without_task_register(tmp_path):
+    """The texts of the keywords go with the block that declares them; every other text stays."""
+    found = load_manifest(manifest_with(tmp_path, lambda data: data.pop("task_register")))
+    keywords = MANIFEST.task_register.statuses
+    assert found.task_register is None
+    assert found.help == {**MANIFEST.help, "statuses": {k: v for k, v in MANIFEST.help["statuses"].items()
+                                                        if k not in keywords}}
+    assert len(found.help["statuses"]) == 8
+
+
+def test_h9_an_unknown_status_stays_an_error_with_task_register(tmp_path):
+    with pytest.raises(ManifestError, match=r"help\.statuses\.Nonsense: unknown key"):
+        load_manifest(manifest_with(tmp_path, lambda data: data["help"]["statuses"].update(Nonsense="x")))

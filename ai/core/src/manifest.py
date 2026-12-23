@@ -331,6 +331,8 @@ def _load_help(path: str, data: dict, stage_ids: list[str],
     approval statuses: then unknown documents and statuses keys are dropped
     instead (the texts apply to a model that declares them), so removing
     documents: keeps the manifest loadable (change-b82c3087 FR-02).
+    change-ee853b77 (FR-06): so are unknown statuses keys of a manifest
+    without a task_register: block, which declares no Status keywords.
     """
     out: dict[str, dict[str, str]] = {section: {} for section in HELP_SECTIONS}
     if "help" not in data or data["help"] is None:
@@ -349,6 +351,8 @@ def _load_help(path: str, data: dict, stage_ids: list[str],
         for key, text in texts.items():
             if str(key) not in known[section]:
                 if "documents" not in data and section in ("documents", "statuses"):
+                    continue
+                if section == "statuses" and "task_register" not in data:  # change-ee853b77 (FR-06)
                     continue
                 raise _err(path, f"help.{section}.{key}", f"unknown key '{key}'")
             if not isinstance(text, str) or not text.strip():
@@ -522,8 +526,9 @@ def load_manifest(path: str) -> Manifest:
             raise _err(path, f"{where}.detect", "must name a stage on the path")
 
     documents = _load_documents(path, data, folders)  # change-b82c3087
-    help_texts = _load_help(path, data, ids, documents)  # change-9d647a8e (FR-01)
     task_register = _load_task_register(path, data)  # change-af917615 (FR-01)
+    # change-ee853b77 (FR-06): after task_register, so that an error of that block is named first
+    help_texts = _load_help(path, data, ids, documents)  # change-9d647a8e (FR-01)
 
     return Manifest(path=path, name=str(model["name"]), version=str(model["version"]),
                     workspace_folders=folders, writable_paths=writable, run_types=run_types,

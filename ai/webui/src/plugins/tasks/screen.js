@@ -48,10 +48,6 @@ export async function showSession(api, out) {
   return `Session ${out.title || out.session} opened — select it in the chat list`;
 }
 
-/* change-a4efecdd (FR-03): tips of the status keywords of ai/task.md (governance P00.20) */
-const STATUS_TIP = { Active: 'register.status-active', Planned: 'register.status-planned', 'Open — not raised': 'register.status-open',
-  Deferred: 'register.status-deferred', Parked: 'register.status-parked' };
-
 export async function render(api) {
   const root = api.element;
   const st = { data: null, reasonFor: null, note: '', error: false };
@@ -96,7 +92,8 @@ export async function render(api) {
   function statusCell(row) {
     const td = el('td');
     const chip = el('span', `chip ${statusClass(row)}`.trim(), row.status || row.status_text || '—');
-    if (STATUS_TIP[row.status]) chip.dataset.tip = STATUS_TIP[row.status];
+    // change-ee853b77 (FR-06): the manifest explains its own keywords; one it does not explain has no tip
+    if (row.status) chip.dataset.tip = `status.${row.status}`;
     td.append(chip);
     if (row.note) td.append(el('span', 'muted small', ` — ${row.note}`));
     if (row.automatic) td.append(el('span', 'muted small', ' (automatic)'));
