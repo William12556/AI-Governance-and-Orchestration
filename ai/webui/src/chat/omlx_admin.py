@@ -103,9 +103,14 @@ def unload(base_url: str, key: str, model: str) -> tuple[int, dict]:
     return _request("POST", _model_url(base_url, model, "unload"), key, UNLOAD_TIMEOUT)
 
 
-def load_state(listing: dict, model: str) -> dict[str, Any]:
-    """{state: loaded | loading | unloaded | unknown, error} of model in a models() answer."""
-    for entry in listing.get("models") or []:
+def load_state(listing: Any, model: str) -> dict[str, Any]:
+    """
+    {state: loaded | loading | unloaded | unknown, error} of model in a
+    models() answer. change-9981cccd (FR-03): an answer that is no mapping, or
+    whose models is no list, lists no model.
+    """
+    entries = listing.get("models") if isinstance(listing, dict) else None
+    for entry in entries if isinstance(entries, list) else []:
         if isinstance(entry, dict) and entry.get("id") == model:
             if entry.get("is_loading"):
                 return {"state": "loading", "error": None}

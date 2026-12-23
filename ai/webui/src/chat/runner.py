@@ -883,8 +883,19 @@ class ChatService:
         return pcfg
 
     async def _omlx_key(self, provider_name: str, config: dict) -> tuple[Any, str]:
-        """(provider, key) of a built provider; built off the loop (change-6f872f37)."""
-        provider = await asyncio.to_thread(self.providers.provider, provider_name, config)
+        """
+        (provider, key) of a built provider; built off the loop (change-6f872f37).
+        change-9981cccd (FR-03): a configuration that YAML can express but that
+        cannot be compared or built (keys of different types, an alias to its
+        own collection) is a ConfigError too.
+        """
+        try:
+            provider = await asyncio.to_thread(self.providers.provider, provider_name, config)
+        except ConfigError:
+            raise
+        except (TypeError, ValueError, RecursionError) as e:
+            raise ConfigError(f"provider '{provider_name}': its configuration cannot be used "
+                              f"({type(e).__name__})") from None
         key = getattr(getattr(provider, "client", None), "api_key", "") or ""
         return provider, str(key)
 
@@ -922,22 +933,23 @@ class ChatService:
         other than omlx, else loaded, loading, unloaded or unknown. The answer
         is shared by concurrent requests and kept for BOUND_TTL seconds;
         load_model() and a changed ai/config.yaml discard it. No error text
-        and no address is returned.
+        and no address is returned. change-9981cccd (FR-03): an error is kept
+        no longer than an answer, and every configuration gives an answer.
         """
-        def read() -> tuple[dict, dict[str, tuple[str, str]]]:
+        def read() -> tuple[dict, dict[str, tuple[str, str]], str]:
             try:
                 config = self.providers.config()
                 binding.providers_config(config)
-            except ConfigError:
-                return {}, {}
-            found = dict(binding.engine_roles(config))
-            planner = self.providers.planner()[0]
-            if planner:
-                found["planner"] = (planner["provider"], planner["model"])
-            return config, found
+                found = dict(binding.engine_roles(config))
+                planner = self.providers.planner()[0]
+                if planner:
+                    found["planner"] = (planner["provider"], planner["model"])
+                # change-9981cccd (FR-03): repr takes keys of any type and an alias to its own collection
+                return config, found, repr((config, found))
+            except (ConfigError, ValueError, TypeError, OverflowError, RecursionError):
+                return {}, {}, ""  # the others: a scalar that PyYAML cannot convert, too deep a nesting
 
-        config, found = await asyncio.to_thread(read)
-        key = json.dumps([config, found], sort_keys=True, default=str)
+        config, found, key = await asyncio.to_thread(read)
         held = self._bound
         if held is None or held["key"] != key or time.monotonic() >= held["until"]:
             held = self._bound = {"key": key, "until": float("inf")}
@@ -945,10 +957,18 @@ class ChatService:
         return await asyncio.shield(held["task"])  # a closed page does not end it for the others
 
     async def _ask_bound(self, config: dict, found: dict[str, tuple[str, str]], held: dict) -> dict[str, Any]:
+        """The answer of bound_models; held ends BOUND_TTL seconds later, after an error too (change-9981cccd, FR-03)."""
+        try:
+            return await self._bound_answer(config, found)
+        finally:
+            held["until"] = time.monotonic() + BOUND_TTL
+
+    async def _bound_answer(self, config: dict, found: dict[str, tuple[str, str]]) -> dict[str, Any]:
         """The answer of bound_models: one model listing for each oMLX provider of found."""
         known = binding.providers_config(config)
         kinds = {name: (known.get(name) or {}).get("kind") if isinstance(known.get(name), dict) else None
                  for name, _ in found.values()}
+        kinds = {name: kind if isinstance(kind, str) else None for name, kind in kinds.items()}
 
         async def listing(name: str) -> dict | None:
             try:
@@ -966,13 +986,12 @@ class ChatService:
             name, model = found[role]
             load = None
             if name in listings:
-                load = omlx_admin.load_state(listings[name] or {}, model)["state"]
+                load = omlx_admin.load_state(listings[name], model)["state"]
             out[role] = {"provider": name, "model": model, "kind": kinds[name], "load": load}
             if load == "unloaded":
                 out["notices"].append(
                     f"Planner model {model} is not loaded" if role == "planner"
                     else f"Engine {role} model {model} is not loaded (oMLX loads it on first use)")
-        held["until"] = time.monotonic() + BOUND_TTL
         return out
 
     async def model_info(self, session_id: str | None, key: str | None) -> dict[str, Any]:
