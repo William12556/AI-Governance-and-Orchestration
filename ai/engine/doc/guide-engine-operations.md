@@ -395,7 +395,7 @@ Related refusals (change-82dbf16a): `write refused: … is or contains an engine
 | 1.39 | 2026-12-21 | §2.1 `run.json`: the engine status reader is the web GUI and engine-mcp; the former monitor is removed (change-9d647a8e, FR-05) |
 | 1.40 | 2026-12-22 | §2.3: the files that Reset removes, as the engine lists them; the audit index and report are among them (change-a4efecdd FR-07) |
 | 1.41 | 2026-12-22 | §2.0: the run history reads no archive outside the project; §8.7: the audit folder is protected (change-9dac8a16 FR-02, FR-03, after change-a4efecdd) |
-| 1.42 | 2026-12-23 | §2.4: symbolic links in the state folder are not followed; §3.0: query, fragment and `;` parameters of `base_url` in error text (change-9981cccd FR-01, FR-02) |
+| 1.42 | 2026-12-23 | §2.4: symbolic links in the state folder are not followed; §3.0: query, fragment and `;` parameters of `base_url` in error text (change-9981cccd FR-01, FR-02, after change-a4efecdd) |
 
 ---
 

@@ -357,7 +357,7 @@ Typical messages to the planner, in the session named:
 | 1.3 | 2026-12-22 | §10.0: text in another format, audit records and the worker; §13.0: keys and `base_url`, keys in a rendered session; §17.0: links on Engine and Git (change-9dac8a16 FR-01 to FR-05, after change-a4efecdd) |
 | 1.4 | 2026-12-22 | §3.0: badges, a new proposal opens in Documents; §4.0: project summary, load state, buttons of Waiting for you, notices, Activity; §5.0: stage actions, related documents; §6.0, §15.0: Show in Documents, buttons of the cards; §8.0: chosen item, headings; §10.0: audits on the Dashboard; control names checked against the screens (change-3a3db5d6 FR-08, after change-a4efecdd) |
 | 1.5 | 2026-12-22 | §10.0: a heading without text, a repeated key; §17.0: links in the engine's state folder, test run records (change-ee853b77 FR-01, FR-03, FR-07, after change-a4efecdd) |
-| 1.6 | 2026-12-23 | §10.0: a heading with a subheading is not listed; §17.0: the engine follows no link in its state folder (change-9981cccd FR-01; audit-ee853b77 O-07) |
+| 1.6 | 2026-12-23 | §10.0: a heading with a subheading is not listed; §17.0: the engine follows no link in its state folder (change-9981cccd FR-01, audit-ee853b77 O-07, after change-a4efecdd) |
 
 ---
 
