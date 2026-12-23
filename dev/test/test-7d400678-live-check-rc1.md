@@ -37,7 +37,7 @@ This is the one combined live check of the web GUI RC1 (`dev/README.md` §7.1 ru
 
 V-02, V-04, V-05 and V-09 are covered by automated tests; steps C4 and S7 look at V-05 and V-09 once in Safari.
 
-Start only when change-9981cccd is merged, verified and tested on macOS.
+Start only when change-9981cccd and change-0c72a526 are merged, verified and tested on macOS. Met on 2026-12-23 (audit-0c72a526-verification-2026-12-23; macOS suite 3026 passed).
 
 Rules:
 
@@ -357,6 +357,7 @@ No external sources were used.
 | Version | Date | Description |
 |---|---|---|
 | 1.0 | 2026-12-23 | Initial checklist for the combined RC1 live check |
+| 1.1 | 2026-12-23 | §1.0: start condition with change-0c72a526, met |
 
 ---
 
