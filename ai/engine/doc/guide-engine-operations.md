@@ -68,7 +68,9 @@ Every other file stays, among them the `engine_*.LOG` files, `context-budget.md`
 
 ### 2.4 Symbolic links
 
-The engine reads no file of the state folder that is a symbolic link, appends nothing to it and copies it into no archive (change-9981cccd). Such a file counts as absent, and one warning in the log names it. Two files keep their effect without their text: a linked `BLOCKED.md` blocks the run and shows `(not a regular file; not read)`, and a linked `STOP` stops it with the requester `unknown`. A linked `work-summary.txt` is replaced by the list of the observed writes.
+The engine reads no file of the state folder that is a symbolic link, appends nothing to it and copies it into no archive (change-9981cccd). Such a file counts as absent, and one warning in the log names it. Two files keep their effect without their text: a linked `BLOCKED.md` blocks the run and shows `(not a regular file; not read)`, and a linked `STOP` stops it with the requester `unknown`. A linked `work-summary.txt` is replaced by the list of the observed writes only when the phase wrote a file outside the state folder; otherwise it stays and counts as absent.
+
+A linked `audit-index.md` whose target exists still selects the audit recipes, but its items cannot be checked. The run cannot end with SHIP until the index is a regular file; the feedback and the log name the file and the reason (change-0c72a526).
 
 The state folder itself may be a link: the engine works in it. When it is, or passes through, a link below the project root, the engine archives nothing from it, neither earlier logs (`loop.log_archive_dir`) nor the audit index and report, and one warning gives the reason. Copy the report by hand before resetting.
 
@@ -396,6 +398,7 @@ Related refusals (change-82dbf16a): `write refused: … is or contains an engine
 | 1.40 | 2026-12-22 | §2.3: the files that Reset removes, as the engine lists them; the audit index and report are among them (change-a4efecdd FR-07) |
 | 1.41 | 2026-12-22 | §2.0: the run history reads no archive outside the project; §8.7: the audit folder is protected (change-9dac8a16 FR-02, FR-03, after change-a4efecdd) |
 | 1.42 | 2026-12-23 | §2.4: symbolic links in the state folder are not followed; §3.0: query, fragment and `;` parameters of `base_url` in error text (change-9981cccd FR-01, FR-02, after change-a4efecdd) |
+| 1.43 | 2026-12-23 | §2.4: no SHIP while `audit-index.md` is a link; when a linked `work-summary.txt` is replaced (change-0c72a526 FR-02, after change-a4efecdd) |
 
 ---
 
