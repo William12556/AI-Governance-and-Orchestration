@@ -24,6 +24,9 @@ import sys
 import tempfile
 import traceback
 
+import engine_control
+import plainfiles
+
 PYTEST_GATE = "pytest"
 DEFAULT_PYTEST_COMMAND = "{python} -m pytest -q {targets}"
 DEFAULT_TIMEOUT_SECONDS = 300
@@ -65,13 +68,17 @@ def syntax_check(state_dir: str, log: logging.Logger,
     change-a5bd4fe1 (audit-caab2052 L-12): only paths inside project_root
     (default: the working directory) are checked; a path outside it is
     skipped with a warning. Returns (gate_block, files_checked); ('', 0) when
-    nothing applies.
+    nothing applies. change-9981cccd (FR-01): a work-summary.txt that is a link
+    or no regular file is not read and counts as absent, with a warning.
     """
-    summary_path = os.path.join(state_dir, "work-summary.txt")
-    if not os.path.exists(summary_path):
+    try:
+        summary_content = engine_control.read_state_file(
+            os.path.join(state_dir, "work-summary.txt")).decode("utf-8", errors="replace")
+    except (FileNotFoundError, NotADirectoryError):
         return "", 0
-    with open(summary_path) as fh:
-        summary_content = fh.read()
+    except plainfiles.NotPlainError:
+        log.warning("syntax gate: work-summary.txt is a link or no regular file; not read")
+        return "", 0
 
     root = os.path.realpath(project_root or os.getcwd())
     py_files = re.findall(r'["\']?([\w./\-]+\.py)["\']?', summary_content)

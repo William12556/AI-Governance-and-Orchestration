@@ -84,6 +84,7 @@ from providers import (DEFAULT_CONTEXT_WINDOW, ConfigError, ProviderError, as_pr
                        validate_timeout)
 import engine_control
 import gates as G
+import plainfiles
 import scope as S
 import stages as ST
 from manifest import ManifestError, load_manifest, locate_manifest
@@ -161,6 +162,79 @@ def _looks_like_task_path(value: str) -> bool:
     return value.lower().endswith(_TASK_FILE_SUFFIXES) or "/" in value or os.sep in value
 
 
+# change-9981cccd (FR-01): what this run has warned about, so that one warning names it
+_WARNED: set[str] = set()
+
+
+def _warn_once(key: str, message: str, warn: Callable[[str], None] | None = None) -> None:
+    """change-9981cccd (FR-01): log message (or give it to warn) unless this run did so for key."""
+    if key not in _WARNED:
+        _WARNED.add(key)
+        (warn or logging.getLogger("engine").warning)(message)
+
+
+def _state_bytes(path: str, warn: Callable[[str], None] | None = None) -> bytes | None:
+    """
+    change-9981cccd (FR-01; audit-ee853b77 F-02): the content of a file in the
+    state folder through engine_control.read_state_file; None when it is
+    absent, a link or no regular file. For the last two, one warning names the
+    file, never the target. The folder itself may be a link.
+    """
+    try:
+        return engine_control.read_state_file(path)
+    except plainfiles.NotPlainError:
+        _warn_once(path, f"state file {os.path.basename(path)} is a link or no regular file; not read", warn)
+    except (FileNotFoundError, NotADirectoryError):
+        pass
+    return None
+
+
+def _state_text(path: str) -> str | None:
+    """
+    change-9981cccd (FR-01): the text of a state file, or None as _state_bytes:
+    UTF-8 with replacement, line ends normalised. Every read of the state
+    folder in this module goes through this function or _state_bytes.
+    """
+    data = _state_bytes(path)
+    if data is None:
+        return None
+    return data.decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
+
+
+def _append_state_text(path: str, text: str) -> bool:
+    """change-9981cccd (FR-01): append text to a state file; False, with one warning, for a link."""
+    if os.path.islink(path):
+        _warn_once(f"append {path}", f"state file {os.path.basename(path)} is a link; nothing appended")
+        return False
+    fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o666)
+    with os.fdopen(fd, "a", encoding="utf-8") as fh:
+        fh.write(text)
+    return True
+
+
+def _nothing_to_archive(state_dir: str, project_root: str | None, warn: Callable[[str], None] | None = None) -> bool:
+    """
+    change-9981cccd (FR-01): the state folder is or passes through a link below
+    project_root, so nothing of it is copied into an archive; one warning in a
+    run gives the reason. False without project_root.
+    """
+    if not engine_control.linked_folder(project_root, state_dir):
+        return False
+    _warn_once(f"folder {state_dir}", f"archive: the state folder {state_dir} is or passes through a link; "
+                                      "nothing is copied into an archive", warn)
+    return True
+
+
+def _write_new(dst: str, data: bytes, src: str) -> None:
+    """
+    change-9981cccd (FR-01): data as the new file dst, with the times and the
+    mode of src. FileExistsError when the name is taken, also by a dangling link.
+    """
+    with open(dst, "xb") as f:
+        f.write(data)
+    shutil.copystat(src, dst)
+
+
 def _select_recipe_set(state_dir: str) -> str:
     """
     Recipe selection: audit-index.md in the state directory selects the audit
@@ -189,7 +263,8 @@ def _synthesize_work_summary(
     gates then pass vacuously.
 
     Synthesis is deliberately conservative:
-      - never overwrites an existing work-summary.txt
+      - never overwrites an existing work-summary.txt; a link counts as absent
+        and is replaced, not followed (change-9981cccd, FR-01)
       - writes nothing when no successful write landed outside state_dir, so a
         phase that genuinely produced nothing still presents no manifest
       - labels itself plainly, so the reviewer does not mistake it for the
@@ -198,7 +273,7 @@ def _synthesize_work_summary(
     Returns True if a summary was written.
     """
     summary_path = os.path.join(state_dir, "work-summary.txt")
-    if os.path.exists(summary_path):
+    if os.path.exists(summary_path) and not os.path.islink(summary_path):
         return False
     if not written_paths:
         log.debug("work-summary synthesis: no observed writes — skipping")
@@ -252,7 +327,8 @@ def _append_observed_manifest(
     it names none of the observed deliverables. A worker that did write a proper
     manifest is left untouched.
 
-    Returns True if a manifest section was appended.
+    Returns True if a manifest section was appended; a link is left out
+    (change-9981cccd, FR-01).
     """
     state_dir_abs = os.path.abspath(state_dir)
     deliverables = sorted(
@@ -267,16 +343,16 @@ def _append_observed_manifest(
 
     summary_path = os.path.join(state_dir, "work-summary.txt")
     try:
-        with open(summary_path, "a") as fh:
-            fh.write(
+        if not _append_state_text(
+                summary_path,
                 "\n\nORCHESTRATOR-APPENDED MANIFEST\n\n"
                 "The worker's final response named none of the files it wrote\n"
                 "during this phase. This list was recorded from observed write\n"
                 "operations so that the review gates adjudicate this cycle's\n"
                 "actual output. It records what was written, not why.\n\n"
                 "Files written:\n"
-                + "".join(f"  {p}\n" for p in deliverables)
-            )
+                + "".join(f"  {p}\n" for p in deliverables)):
+            return False
     except OSError as exc:
         log.warning("work-summary manifest append failed: %s", exc)
         return False
@@ -319,10 +395,7 @@ def _validate_audit_report_write(tool_name: str, arguments: dict, state_dir: str
         for f in files:
             if isinstance(f, dict):
                 writes += [(p, _content(f)) for p in S.path_values(f, ("path", "file_path"))]
-    report_path = os.path.join(state_dir, "audit-report.md")
-    if not os.path.exists(report_path):
-        return None
-    existing = open(report_path).read().strip()
+    existing = (_state_text(os.path.join(state_dir, "audit-report.md")) or "").strip()  # change-9981cccd (FR-01)
     if not existing:
         return None
     if all(os.path.basename(t) != "audit-report.md" or existing in c.strip()
@@ -489,16 +562,22 @@ def stop_requested(state_dir: str) -> dict | None:
 
     Any content is accepted: the first line is the requester ('unknown' when
     empty), the whole text is returned as well, with the file's mtime.
+    change-9981cccd (FR-01): a link stops too, with an empty text and its own time.
     """
     path = os.path.join(state_dir, STOP_FILE)
     try:
-        mtime = os.path.getmtime(path)
-        with open(path, encoding="utf-8", errors="replace") as fh:
-            text = fh.read()
+        if not os.path.exists(path):
+            return None
+        entry = os.lstat(path)
+        text = _state_text(path)
     except OSError:
         return None
+    if text is None:
+        if not stat.S_ISLNK(entry.st_mode):
+            return None
+        text = ""
     first = text.strip().splitlines()[0].strip() if text.strip() else ""
-    return {"requester": first or "unknown", "text": text, "mtime": mtime}
+    return {"requester": first or "unknown", "text": text, "mtime": entry.st_mtime}
 
 
 def _check_stop(state_dir: str, phase: str) -> None:
@@ -519,7 +598,7 @@ def _remove_stale_stop(state_dir: str, run_started: float, log: logging.Logger) 
     if engine_control.read_launch_record(state_dir).get("pid") == os.getpid():
         return
     try:
-        if os.path.getmtime(path) < run_started:
+        if os.lstat(path).st_mtime < run_started:  # change-9981cccd (FR-01): a link by its own time
             os.remove(path)
             log.warning("stale STOP removed")
             console.print("[yellow]\\[engine] stale STOP removed[/yellow]")
@@ -683,25 +762,26 @@ async def _completion_with_retry(
 _MARKER_PREFIX = re.compile(re.escape(S.DISPOSITIONS_MARKER.split()[1].encode("ascii")), re.IGNORECASE)
 
 
-def _archive_report(src: str, dst: str, log: logging.Logger) -> None:
+def _archive_report(src: str, dst: str, log: logging.Logger, data: bytes | None = None) -> None:
     """
     change-6a18c2a1 (FR-02): copy an audit report to the archive. When its
     bytes hold 'aigo-gui:' (any letter case), each occurrence is written as
     'removed-marker:' and a warning names the archived file, so the GUI never
     reads model-written text as recorded dispositions; otherwise the copy is
     byte-identical. The state file is not changed.
+
+    change-9981cccd (FR-01): data are the bytes of src when the caller has
+    read them; a link is left out, and dst must not exist.
     """
-    with open(src, "rb") as f:
-        data = f.read()
-    cleaned, count = _MARKER_PREFIX.subn(b"removed-marker:", data)
-    if not count:
-        shutil.copy2(src, dst)
+    if data is None:
+        data = _state_bytes(src)
+    if data is None:
         return
-    with open(dst, "wb") as f:
-        f.write(cleaned)
-    shutil.copystat(src, dst)
-    log.warning("archive audit: the report text held the GUI's dispositions marker (%d time(s)); "
-                "replaced in %s", count, os.path.basename(dst))
+    cleaned, count = _MARKER_PREFIX.subn(b"removed-marker:", data)
+    _write_new(dst, cleaned, src)
+    if count:
+        log.warning("archive audit: the report text held the GUI's dispositions marker (%d time(s)); "
+                    "replaced in %s", count, os.path.basename(dst))
 
 
 def _archive_audit_artifacts(state_dir: str, task_path: str | None, log: logging.Logger,
@@ -722,12 +802,24 @@ def _archive_audit_artifacts(state_dir: str, task_path: str | None, log: logging
 
     change-6a18c2a1 (FR-02): the report is copied by _archive_report, which
     removes the GUI's dispositions marker from the model-written text.
+
+    change-9981cccd (FR-01): each file is read once, without following a link.
+    Nothing is archived when the report is a link, and, with project_root,
+    when the state folder is or passes through one; an index that is a link is
+    left out.
     """
     report_src = os.path.join(state_dir, "audit-report.md")
     if not os.path.exists(report_src):
         return  # not an audit run
+    if _nothing_to_archive(state_dir, project_root):
+        return
+    report = _state_bytes(report_src)
+    if report is None:
+        log.warning("archive audit: the report was not read; nothing is archived")
+        return
 
     index_src = os.path.join(state_dir, "audit-index.md")
+    index = _state_bytes(index_src)
 
     uid = None
     if task_path:
@@ -754,18 +846,19 @@ def _archive_audit_artifacts(state_dir: str, task_path: str | None, log: logging
                     uid, os.path.basename(targets["report"]))
 
     archived = 0
-    for src, suffix in [(index_src, "index"), (report_src, "report")]:
-        if os.path.exists(src):
+    for src, suffix, data in [(index_src, "index", index), (report_src, "report", report)]:
+        if data is not None:
             dst = targets[suffix]
             if suffix == "report":
-                _archive_report(src, dst, log)
+                _archive_report(src, dst, log, data)
             else:
-                shutil.copy2(src, dst)
+                _write_new(dst, data, src)
             archived += 1
             log.info("archive audit: %s -> %s", src, dst)
             console.print(f"[green]\\[engine] audit archived: {escape(dst)}[/green]")
         else:
-            log.warning("archive audit: %s not found — skipping", src)
+            log.warning("archive audit: %s — skipping",
+                        "the index was not read" if os.path.lexists(src) else f"{src} not found")
 
     if archived:
         console.print(
@@ -916,8 +1009,8 @@ def _substitute_project_root(config: dict) -> dict:
 
 
 def read_state(state_dir: str, filename: str) -> str:
-    path = os.path.join(state_dir, filename)
-    return open(path).read().strip() if os.path.exists(path) else ""
+    """The stripped text of a state file; '' when it is absent or a link (change-9981cccd, FR-01)."""
+    return (_state_text(os.path.join(state_dir, filename)) or "").strip()
 
 
 def _keep_mode(tmp_path: str, path: str) -> None:
@@ -1259,7 +1352,8 @@ def clear_state(state_dir: str, *filenames: str) -> list[str]:
             if not _remove_state_path(os.path.join(state_dir, name))]
 
 
-def archive_prior_logs(state_dir: str, archive_dir: str | None) -> int:
+def archive_prior_logs(state_dir: str, archive_dir: str | None, project_root: str | None = None,
+                       notes: list[str] | None = None) -> int:
     """
     change-f5c28a04 (3.1): copy run logs out of state_dir before a new run.
 
@@ -1276,9 +1370,23 @@ def archive_prior_logs(state_dir: str, archive_dir: str | None) -> int:
     are already unique, and a collision would indicate a name reused rather than
     a log superseded.
 
+    change-9981cccd (FR-01): each log is read once, without following a link,
+    and written to a name that does not exist; an entry that is a link is left
+    out with a warning. With project_root, nothing is copied from a state
+    folder that is or passes through a link. The warnings go to the console
+    and to notes, since the log of this run does not exist yet.
+
     Returns the number of files copied.
     """
     if not archive_dir or not os.path.isdir(state_dir):
+        return 0
+
+    def warn(message: str) -> None:
+        console.print(f"[yellow]\\[engine] {escape(message)}[/yellow]")
+        if notes is not None:
+            notes.append(message)
+
+    if _nothing_to_archive(state_dir, project_root, warn):
         return 0
 
     os.makedirs(archive_dir, exist_ok=True)
@@ -1288,10 +1396,13 @@ def archive_prior_logs(state_dir: str, archive_dir: str | None) -> int:
             continue
         src = os.path.join(state_dir, name)
         dst = os.path.join(archive_dir, name)
-        if not os.path.isfile(src) or os.path.exists(dst):
+        if not os.path.islink(src) and not os.path.isfile(src) or os.path.lexists(dst):
             continue
         try:
-            shutil.copy2(src, dst)
+            data = _state_bytes(src, lambda message: warn(f"log archive: {message}"))
+            if data is None:
+                continue
+            _write_new(dst, data, src)
             copied += 1
         except Exception as exc:
             console.print(f"[yellow]\\[engine] log archive: could not copy {escape(name)}: {escape(str(exc))}[/yellow]")
@@ -1347,6 +1458,8 @@ def setup_logging(state_dir: str) -> logging.Logger:
     logger.setLevel(logging.DEBUG)
     logger.propagate = False  # F19: prevent duplicate console output via root logger's default handler
     if not logger.handlers:
+        if os.path.islink(log_path):  # change-9981cccd (FR-01): the name is taken over, the link not followed
+            os.unlink(log_path)
         fh = logging.FileHandler(log_path)
         fh.setLevel(logging.DEBUG)
         fh.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
@@ -2236,20 +2349,16 @@ def _parse_audit_items(index_path: str) -> list[tuple[bool, str]]:
 
     Returns a list of (checked, item_text) tuples for all audit items.
     An item is any line matching "- [ ]" or "- [x]" (case-insensitive x).
-    Returns empty list if file doesn't exist.
+    Returns empty list if file doesn't exist or is a link (change-9981cccd, FR-01).
     """
-    if not os.path.exists(index_path):
-        return []
-
     items = []
-    with open(index_path) as f:
-        for line in f:
-            stripped = line.strip()
-            # Match "- [ ]" (unchecked) or "- [x]"/"- [X]" (checked)
-            if stripped.startswith("- [ ]"):
-                items.append((False, stripped))
-            elif stripped.startswith("- [x]") or stripped.startswith("- [X]"):
-                items.append((True, stripped))
+    for line in (_state_text(index_path) or "").split("\n"):
+        stripped = line.strip()
+        # Match "- [ ]" (unchecked) or "- [x]"/"- [X]" (checked)
+        if stripped.startswith("- [ ]"):
+            items.append((False, stripped))
+        elif stripped.startswith("- [x]") or stripped.startswith("- [X]"):
+            items.append((True, stripped))
     return items
 
 
@@ -2317,12 +2426,10 @@ def _extract_deliverables(state_dir: str, log: logging.Logger) -> set[str]:
     Extraction regex matches path-like tokens (with extensions) in various
     formats: bare paths, quoted paths, backtick-fenced paths.
     """
-    summary_path = os.path.join(state_dir, "work-summary.txt")
-    if not os.path.exists(summary_path):
+    summary_content = _state_text(os.path.join(state_dir, "work-summary.txt"))
+    if summary_content is None:  # change-9981cccd (FR-01): a link counts as absent
         log.debug("_extract_deliverables: work-summary.txt absent")
         return set()
-
-    summary_content = open(summary_path).read()
 
     # Extract file paths: match patterns like path/to/file.ext, "path/to/file.ext"
     # Similar pattern to _run_syntax_gate but for all file types, not just .py
@@ -2532,7 +2639,9 @@ async def run_loop(
 
         blocked = os.path.join(state_dir, "BLOCKED.md")
         if os.path.exists(blocked):
-            blocked_content = open(blocked).read()
+            blocked_content = _state_text(blocked)
+            if blocked_content is None:  # change-9981cccd (FR-01): a link blocks, its text is not read
+                blocked_content = engine_control.NOT_READ
             log.warning("BLOCKED:\n%s", blocked_content)
             console.print(Panel(escape(blocked_content), title="[red]✗ BLOCKED[/red]", border_style="red"))
             return 1
@@ -2916,11 +3025,11 @@ def _annotate_blocked_return(state_dir: str, loop_stage, work_item: str | None,
     path = os.path.join(state_dir, "BLOCKED.md")
     if not os.path.exists(path) or os.path.getmtime(path) < since:
         return
-    with open(path) as fh:
-        if "Return to stage:" in fh.read():
-            return
-    with open(path, "a") as fh:
-        fh.write(f"\nReturn to stage: {loop_stage.on_blocked} (work item {work_item})\n")
+    text = _state_text(path)  # change-9981cccd (FR-01): a link is left as it is
+    if text is None or "Return to stage:" in text:
+        return
+    if not _append_state_text(path, f"\nReturn to stage: {loop_stage.on_blocked} (work item {work_item})\n"):
+        return
     log.info("BLOCKED: return to stage %s for work item %s", loop_stage.on_blocked, work_item)
 
 
@@ -2940,6 +3049,7 @@ async def main_async(args: argparse.Namespace) -> int:
     state_dir = os.path.abspath(_state_rel)
     # change-4ada53af (FR-01): a STOP older than this is stale
     _stop_epoch = time.time()
+    _WARNED.clear()  # change-9981cccd (FR-01): one warning in each run
 
     # Reset mode — no model or MCP connection required
     if args.mode == "reset":
@@ -2988,8 +3098,14 @@ async def main_async(args: argparse.Namespace) -> int:
     # here; the pre-run check verifies these bytes and the run uses them.
     _task_bytes: bytes | None = None
     if args.task and os.path.isfile(args.task):
-        with open(args.task, "rb") as _fh:
-            _task_bytes = _fh.read()
+        if os.path.dirname(os.path.abspath(args.task)) == state_dir:  # change-9981cccd (FR-01): a state file
+            _task_bytes = _state_bytes(args.task, lambda message: console.print(
+                f"[red]\\[engine] error: {escape(message)}[/red]"))
+            if _task_bytes is None:
+                return 1
+        else:
+            with open(args.task, "rb") as _fh:
+                _task_bytes = _fh.read()
     # change-4b0a5592 (audit-caab2052 L-04): any existing path in
     # ai/workspace/ is tracked, with or without a work-item UUID in its name;
     # one that is not the approved prompt is refused below (exit 3).
@@ -3070,7 +3186,11 @@ async def main_async(args: argparse.Namespace) -> int:
     # 3.1: preserve prior run logs before this run begins. Null (default) = no-op.
     _log_archive_rel = config["loop"].get("log_archive_dir")
     _log_archive_dir = os.path.abspath(_log_archive_rel) if _log_archive_rel else None
-    archive_prior_logs(state_dir, _log_archive_dir)
+    _archive_notes: list[str] = []
+    if _log_archive_dir:  # change-9981cccd (FR-01): with the project root and the warnings for the log
+        archive_prior_logs(state_dir, _log_archive_dir, project_root=os.getcwd(), notes=_archive_notes)
+    else:
+        archive_prior_logs(state_dir, None)
 
     log = setup_logging(state_dir)
     # change-7d953510 iteration 4 (FR-I): records from binding resolution
@@ -3081,6 +3201,8 @@ async def main_async(args: argparse.Namespace) -> int:
              state_dir)
     if _log_archive_dir:
         log.info("log archive dir: %s", _log_archive_dir)
+    for _note in _archive_notes:  # change-9981cccd (FR-01)
+        log.warning("%s", _note)
     # change-4ada53af (FR-02): the task, for the run history of engine_control.runs()
     log.info("engine task=%s", (args.task or "").strip().splitlines()[0][:300]
              if (args.task or "").strip() else "-")
