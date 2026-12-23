@@ -57,6 +57,9 @@ the address through _log_url, also where the text of an exception quotes it
 change-9981cccd (FR-02; audit-ee853b77 F-03, O-01): redact() of both provider
 classes also replaces the query, the fragment and the ';' parameters of
 base_url, wherever an error text holds them (_address_parts, _redacted).
+
+change-0c72a526 (FR-01; audit-9981cccd F-01): _redacted finds overlapping
+occurrences too, so no piece of a key or of an address part remains.
 """
 
 from __future__ import annotations
@@ -258,16 +261,31 @@ def _redacted(text: str, provider: Any) -> str:
     """
     change-9981cccd (FR-02): text with REDACTED in place of the provider's
     secret key and of the credential parts of its base_url, as configured and
-    as its SDK client holds it. One pass, longest first: no replacement is
-    searched again, and a REDACTED that text already holds stays as it is.
+    as its SDK client holds it. No replacement is searched again, and a
+    REDACTED that text already holds stays as it is.
+
+    change-0c72a526 (FR-01): every occurrence counts, also one that overlaps
+    another; occurrences that share a character give one REDACTED together,
+    those that only touch give one each.
     """
     parts = _address_parts(str(provider.base_url or ""), str(getattr(provider.client, "base_url", "") or ""))
     if provider._secret:
         parts.append(provider._secret)
     if not parts:
         return text
-    forms = sorted({REDACTED, *parts}, key=len, reverse=True)
-    return re.sub("|".join(map(re.escape, forms)), lambda _: REDACTED, text)
+    found: list[tuple[int, int]] = []
+    for form in {REDACTED, *parts}:
+        at = text.find(form)
+        while at != -1:
+            found.append((at, at + len(form)))
+            at = text.find(form, at + 1)
+    out: list[str] = []
+    end = 0  # of the last joined range
+    for start, stop in sorted(found):
+        if start >= end:
+            out += (text[end:start], REDACTED)
+        end = max(end, stop)
+    return "".join(out) + text[end:]
 
 
 def _without_address(text: str, provider: Any) -> str:

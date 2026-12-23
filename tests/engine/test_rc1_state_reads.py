@@ -3,6 +3,8 @@ Findings of audit-ee853b77 against the RC1 gate, engine and core part
 (change-9981cccd FR-01, FR-02; prompt-9981cccd J1, J2, J6 to J8). The web GUI
 part (J1 of the chat, J3 to J5) is in tests/webui/test_webui_rc1_addresses.py.
 
+L1 and L2: findings of audit-9981cccd (change-0c72a526 FR-01; prompt-0c72a526).
+
 No network beyond a stub server on this machine, no model; the keys and
 tokens are dummies.
 """
@@ -15,6 +17,7 @@ import functools
 import json
 import logging
 import os
+import random
 import threading
 import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -169,6 +172,99 @@ def test_j2_an_address_without_credential_parts(make, url):
 def test_j2_an_address_that_cannot_be_parsed(make, url):
     assert make(url).redact("a value abcdef here") == f"a value {P.REDACTED} here"
     assert make("", sdk=url).redact("a value abcdef here") == f"a value {P.REDACTED} here"
+
+
+# --- L1, L2 (change-0c72a526 FR-01; audit-9981cccd F-01): occurrences that overlap ---
+
+R = P.REDACTED
+KEY_ID, KEY_REST = "KEYID123", ".SECRETdummy"  # a key of the form id.secret; a dummy
+SECRET = KEY_ID + KEY_REST
+
+OVERLAPS = [  # what follows the address, secret key, error text, its redacted form
+    # audit-9981cccd section 5.2
+    (f"?key={KEY_ID}", SECRET, f"Incorrect API key={SECRET}", f"Incorrect API {R}"),
+    (f";key={KEY_ID}", SECRET, f"bad ;key={SECRET}", f"bad ;{R}"),
+    ("?k=KEYI", SECRET, f"k={SECRET}", R),
+    (f"?key={KEY_ID}", SECRET, f"Incorrect API key: {SECRET}.", f"Incorrect API key: {R}."),
+    (f"?key={SECRET}", SECRET, f"key={SECRET}, {SECRET}", f"{R}, {R}"),
+    (f"?key={SECRET}-more", SECRET, f"key={SECRET}, {SECRET}, key={SECRET}-more", f"key={R}, {R}, {R}"),
+    ("?t=ID12", SECRET, f"the key {SECRET}", f"the key {R}"),
+    ("?t=before", SECRET, f"the key before{SECRET}", f"the key {R}{R}"),
+    # further overlaps
+    ("?k=abcdefgh", "abcdefghij", "k=abcdefghij", R),
+    ("?t=ghij-tail", "abcdefghij", "no abcdefghij-tail here", f"no {R} here"),
+    ("?k=abcdefgh#ij-tail", "abcdefghij", "k=abcdefghij-tail", R),
+    ("?a=left-mid&b=mid-right", "", "a left-mid-right b", f"a {R} b"),
+    ("?t=abcab", "", "a abcabcabcab b", f"a {R} b"),
+    ("", "abcab", "a abcabcab b", f"a {R} b"),
+    ("?t=xx-API", "", f"xx-API-KEY-REDACTED and {R}", f"{R} and {R}"),
+    # occurrences that only touch
+    ("?t=abcd#wxyz", "", "a abcdwxyz b", f"a {R}{R} b"),
+    ("?t=abcd", "", "a abcdabcd b", f"a {R}{R} b"),
+]
+
+
+@pytest.mark.parametrize("make", [openai_provider, anthropic_provider])
+@pytest.mark.parametrize("tail, secret, text, expected", OVERLAPS)
+def test_l1_overlapping_occurrences(make, tail, secret, text, expected):
+    for provider in (make(f"http://h/v1{tail}", secret=secret), make("", secret=secret, sdk=f"http://h/v1{tail}")):
+        once = provider.redact(text)
+        assert once == expected
+        assert provider.redact(once) == once
+
+
+def _marked(text: str, forms: list[str]) -> tuple[str, str]:
+    """The uncovered characters of text, and its redacted form: each character is marked on its own."""
+    covered, joined = [False] * len(text), [False] * len(text)  # joined: one occurrence holds the one before too
+    for form in forms:
+        for at in range(len(text)):
+            if text.startswith(form, at):
+                for i in range(at, at + len(form)):
+                    covered[i] = True
+                    joined[i] = joined[i] or i > at
+    return ("".join(c for c, hit in zip(text, covered) if not hit),
+            "".join(c if not hit else "" if same else R for c, hit, same in zip(text, covered, joined)))
+
+
+@pytest.mark.parametrize("make", [openai_provider, anthropic_provider])
+def test_l1_random_texts(make):
+    rnd = random.Random(20261223)
+
+    def some(least: int, most: int) -> str:
+        return "".join(rnd.choices("abc", k=rnd.randint(least, most)))
+
+    left = 0
+    for _ in range(5000):
+        param, first, second, fragment = (some(4, 7) for _ in range(4))
+        secret = some(2, 9)
+        text = "".join(rnd.choice((some(0, 9), param, first, second, fragment, secret, R)) for _ in range(7))
+        rest, expected = _marked(text, [param, first, second, fragment, secret, R])
+        redacted = make(f"http://h/v1;{param}?{first}&x={second}#{fragment}", secret=secret).redact(text)
+        assert redacted.replace(R, "") == rest, (text, secret)
+        assert redacted == expected, (text, secret)
+        left += bool(rest)
+    assert left > 1000  # the texts are not covered as a whole
+
+
+@pytest.mark.parametrize("lists", [False, True], ids=["await_ready", "complete"])
+@pytest.mark.parametrize("kind", KINDS)
+def test_l2_the_key_after_its_beginning_in_the_address(failing, engine, monkeypatch, capsys, orch, kind, lists):  # noqa: F811
+    if kind == "anthropic":
+        pytest.importorskip("anthropic")
+    monkeypatch.setattr(orch, "MCPClient", lambda *a, **kw: _WritingMCP())
+    monkeypatch.setenv("L2_KEY", SECRET)
+    failing.status, failing.lists, failing.paths = 401, lists, []
+    failing.echo = lambda path: f"Incorrect API key={SECRET}"
+    rc, log_text, blocked, detail = engine(P.make_provider("p", {
+        "kind": kind, "base_url": f"http://127.0.0.1:{failing.server_address[1]}/v1?key={KEY_ID}",
+        "api_key_env": "L2_KEY"}))
+    console = capsys.readouterr()
+    assert rc == 1 and [p for p in failing.paths if f"key={KEY_ID}" in p]
+    texts = {"log": log_text, "BLOCKED.md": blocked, "detail": detail, "console": console.out + console.err}
+    for name, text in texts.items():
+        text = "".join(text.split())  # the console wraps its lines
+        assert KEY_ID not in text and KEY_REST not in text, name
+    assert f"Incorrect API {R}" in log_text and f"Incorrect API {R}" in blocked
 
 
 # --- J6 (FR-01; audit-ee853b77 F-02, O-03): state files that are links ---
