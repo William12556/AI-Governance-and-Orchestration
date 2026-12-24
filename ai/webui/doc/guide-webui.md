@@ -159,7 +159,7 @@ The Task register lists the project's planned and open work, the rows of `ai/tas
 - **Gates:** one row per iteration, one column per gate. The columns are the gates of the governance model's loop stage in manifest order, then any other gate found in the log. A gate line that cannot be read is shown as unknown.
 - **Log:** the run log, live, filtered by **All**, **Worker**, **Reviewer** or **Gates**; **Follow** keeps the newest line in view.
 - **Ask planner about this run** sends the gate results and the log tail to the item's planner session.
-- **Run history:** the ten newest runs; **Show all runs** lists the others too, **Show the newest 10** shortens the list again, and a selected older run stays in it. Select a run to show its gates and log; **Back to current run** returns. A run that was ended by force is listed as stopped.
+- **Run history:** the ten newest runs; the button "Show all runs" below them lists the others too, "Show the newest 10" shortens the list again, and a selected older run stays in it. Select a run to show its gates and log; **Back to current run** returns. A run that was ended by force is listed as stopped.
 
 [Return to Table of Contents](#table-of-contents)
 
@@ -240,7 +240,7 @@ This screen shows and edits the project's settings in `ai/config.yaml`. `ai/conf
 | Roles | Models of the worker, the reviewer and the planner. Worker and reviewer cannot be changed while an engine run is in progress. | Worker and reviewer: next run. Planner: new sessions |
 | Gates | The command of each gate of the governance model. An empty field uses the model's own command. | Next run |
 | Loop | The limits of an engine run. An empty field shows what the engine uses without the key. | Next run |
-| Access | Folders outside `ai/` that the Logs screen and ad-hoc audits may read, and the log patterns within them; see "What the planner reads" below. | At once |
+| Access | Folders outside `ai/` that the Logs screen and ad-hoc audits may read, and the log patterns within them; see the paragraph below the table. | At once |
 | Testing | The test targets of the Tests screen. | At once |
 | Web GUI | Port, framework path and the tips switch, which is also on the Help screen. | Port: next start. Tips and framework path: at once |
 | Stored data | The files of `ai/chat/`, and rendering to the trace. | – |
@@ -249,9 +249,7 @@ This screen shows and edits the project's settings in `ai/config.yaml`. `ai/conf
 
 A provider's key belongs in its key settings (`api_key_env` or `api_key_keychain`), never in its `base_url`.
 
-**What the planner reads**
-
-The readable paths limit the Logs screen and ad-hoc audits. The planner reads files with the MCP servers of `ai/config.yaml`, as a rule in the whole project folder. Text that the planner reads goes to its model provider.
+The readable paths of the tab Access limit the Logs screen and ad-hoc audits. The planner reads files with the MCP servers of `ai/config.yaml`, as a rule in the whole project folder. Text that the planner reads goes to its model provider.
 
 **Layouts that Save refuses**
 
@@ -365,7 +363,7 @@ Typical messages to the planner, in the session named:
 | 1.4 | 2026-12-22 | §3.0: badges, a new proposal opens in Documents; §4.0: project summary, load state, buttons of Waiting for you, notices, Activity; §5.0: stage actions, related documents; §6.0, §15.0: Show in Documents, buttons of the cards; §8.0: chosen item, headings; §10.0: audits on the Dashboard; control names checked against the screens (change-3a3db5d6 FR-08, after change-a4efecdd) |
 | 1.5 | 2026-12-22 | §10.0: a heading without text, a repeated key; §17.0: links in the engine's state folder, test run records (change-ee853b77 FR-01, FR-03, FR-07, after change-a4efecdd) |
 | 1.6 | 2026-12-23 | §10.0: a heading with a subheading is not listed; §17.0: the engine follows no link in its state folder (change-9981cccd FR-01, audit-ee853b77 O-07, after change-a4efecdd) |
-| 1.7 | 2026-12-24 | §7.0: removal of a row; §8.0: buttons after an audit run, run history; §13.0: what the planner reads, sessions of finished items; §15.0: proposals of a work item session, archiving; §17.0: a reply without an answer (change-78bead3c FR-01 to FR-03, FR-05 to FR-07) |
+| 1.7 | 2026-12-24 | §7.0: removal of a row; §8.0: buttons after an audit run, run history; §13.0: what the planner reads, sessions of finished items; §15.0: proposals of a work item session, archiving; §17.0: a reply without an answer (change-78bead3c FR-01 to FR-03, FR-05 to FR-07, after change-a4efecdd) |
 
 ---
 
