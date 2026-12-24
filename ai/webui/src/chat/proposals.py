@@ -318,7 +318,9 @@ def validate(project_root: str | Path, manifest: Any, args: Any, *,
         problems.append("groups: must be an object")
         groups = {}
     if not isinstance(summary, str) or not summary.strip():
-        problems.append("summary: required, one line saying why")
+        # change-78bead3c (FR-06): a planner looked for it among the document's keys
+        problems.append("summary: required, one line saying why; an argument of propose_document beside "
+                        "op, doc, uuid, fields and groups")
         summary = ""
     summary = " ".join(summary.split())
     if spec is None or op not in OPS:

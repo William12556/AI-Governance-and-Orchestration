@@ -27,7 +27,9 @@ from services import writer
 from test_webui_chat_alternation import mistral_alternation
 from test_webui_documents_proposals import events_of, make_app, post, wait_idle, yaml_of
 from test_webui_documents_proposals import root  # noqa: F401 - fixture
-from test_webui_hardening_screens import ENGINE, ENGINE_GETS, needs_node, page
+from test_webui_hardening_screens import (ENGINE, ENGINE_GETS, TESTS_GETS, needs_node, overview_data, page,
+                                          run_record)
+from test_webui_settings import screen
 from webui_support import headers, with_client
 
 U = "e0e0e0e1"  # a work item without a document
@@ -564,3 +566,61 @@ def test_r5_the_ship_card(tmp_path, more, offered):
 def test_r5_the_blocked_card(tmp_path, engine, back):
     shown = outcome_card(tmp_path, {"status": "blocked", "blocked_detail": "# BLOCKED\n\nNo progress.", **engine})
     assert "No progress." in shown["text"] and ("Return to stage" in shown["buttons"]) is back
+
+
+# --- R6 (FR-06): texts ---
+
+SUMMARY_TEXT = ("summary: required, one line saying why; an argument of propose_document beside "
+                "op, doc, uuid, fields and groups")
+
+
+@pytest.mark.parametrize("summary", [None, "", " \n", 5])
+def test_r6_a_missing_summary(root, summary):  # noqa: F811
+    text, recorded = propose(root, None, args("issue", None, summary=summary))
+    assert text == f"Error: {SUMMARY_TEXT}" and recorded == []
+
+
+@needs_node
+@pytest.mark.parametrize("ended", ["2026-12-24T09:09:31+01:00", None])
+def test_r6_the_request_for_a_result_document(tmp_path, ended):
+    run = run_record("t-1", started="2026-12-24T09:09:12+01:00", ended=ended, targets=["tests/test_a.py"],
+                     commands={"run": ["pytest", "tests/test_a.py"]})
+    out = page(tmp_path, "tests", {**TESTS_GETS, "/api/tests/runs/t-1": run}, r"""
+api.openSession = async (uuid, what) => { opened.push([uuid, what]); return {}; };
+await press('Propose result document (T05)'); out.opened = opened;
+""", {"uuid": B, "run": "t-1"})
+    [[uuid, what]] = out["opened"]
+    assert uuid == B
+    assert (f"\nrun: pytest tests/test_a.py\nStarted: 2026-12-24T09:09:12+01:00; ended: {ended or 'unknown'}"
+            "\n\nOutput:\n") in what["send"]
+
+
+@needs_node
+def test_r6_the_preview_of_the_commands(tmp_path):
+    display = {"prepare": ["rsync", "-a", "./", "pi:x"], "run": ["pytest", "-q", "{targets}"],
+               "collect": ["ssh", "pi", "cd x && pytest {targets} > log; echo {targets}"]}
+    data = overview_data(B, targets=[{"name": "pi", "levels": ["targeted"], "display": display}])
+    out = page(tmp_path, "tests", {**TESTS_GETS, f"/api/tests/?uuid={B}": data}, r"""
+const area = all().find(n => n.id === 'testTargets');
+const lists = () => all().filter(n => n.tagName === 'CODE' && n.textContent.startsWith('['));
+const shown = value => { area.value = value; area.listeners.input[0](); return lists().map(n => JSON.parse(n.textContent)); };
+out.two = shown('tests/a.py\n tests/$&.py \n'); out.none = shown('');
+""", {"uuid": B})
+    assert out["two"] == [["rsync", "-a", "./", "pi:x"], ["pytest", "-q", "tests/a.py", "tests/$&.py"],
+                          ["ssh", "pi", "cd x && pytest tests/a.py tests/$&.py > log; echo tests/a.py tests/$&.py"]]
+    assert out["none"] == [["rsync", "-a", "./", "pi:x"], ["pytest", "-q"],
+                           ["ssh", "pi", "cd x && pytest  > log; echo "]]
+
+
+ACCESS_NOTE = ("These paths limit the Logs screen and ad-hoc audits. The planner reads files with the MCP servers of "
+               "ai/config.yaml, as a rule in the whole project folder.")
+
+
+@needs_node
+def test_r6_the_access_tab(tmp_path):
+    out = screen(tmp_path, r"""
+await click('tab-access');
+out.parts = all().find(n => n.className === 'card').textContent;
+""")
+    before, _, after = out["parts"].partition(ACCESS_NOTE)
+    assert "src/" in before and after.startswith("Log patterns")

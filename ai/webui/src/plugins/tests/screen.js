@@ -84,7 +84,8 @@ function summary(run) {
   return [`Test run ${run.id}${run.uuid ? ` of work item ${run.uuid}` : ''}: target ${run.target}, level ${run.level},`
           + ` status ${run.status}, ${countsText(run)}.`,
           `Targets: ${(run.targets || []).join(' ') || '(none)'}`,
-          ...Object.entries(run.commands || {}).map(([k, v]) => `${k}: ${v.join(' ')}`)].join('\n');
+          ...Object.entries(run.commands || {}).map(([k, v]) => `${k}: ${v.join(' ')}`),
+          `Started: ${run.started || 'unknown'}; ended: ${run.ended || 'unknown'}`].join('\n');  // change-78bead3c (FR-06)
 }
 
 function withLines(text, run, lines, dropped) {
@@ -284,7 +285,8 @@ export async function render(api) {
     for (const step of ['prepare', 'run', 'collect']) {
       const argv = t.display[step];
       if (!argv || !argv.length) continue;
-      const shown = argv.flatMap(a => (a === '{targets}' ? list : [a]));
+      // change-78bead3c (FR-06): the paths also inside a longer argument, as in an ssh command
+      const shown = argv.flatMap(a => (a === '{targets}' ? list : [a.split('{targets}').join(list.join(' '))]));
       const line = el('div');
       line.append(el('span', 'muted', `${step}: `), el('code', null, JSON.stringify(shown)));
       box.append(line);
