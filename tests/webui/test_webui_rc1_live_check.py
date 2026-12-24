@@ -12,11 +12,15 @@ import asyncio
 
 import pytest
 
-from chat import context, proposals, tools
+import fixture_project as fx
+from chat import context, proposals, runner, tools
 from chat_support import StubProvider, text_reply, tool_reply
 from fixture_project import A, B, C
 from proposal_support import MANIFEST, args, create, snapshot
 from providers import StreamEvent
+from services import items as items_service
+from services import tasks as tasks_service
+from services import writer
 from test_webui_chat_alternation import mistral_alternation
 from test_webui_documents_proposals import events_of, make_app, post, wait_idle, yaml_of
 from test_webui_documents_proposals import root  # noqa: F401 - fixture
@@ -156,7 +160,6 @@ def test_r1_through_a_reply_and_accept(server, root):  # noqa: F811
 
 
 def test_r1_recorded_before_the_session_was_linked(server, root, monkeypatch):  # noqa: F811
-    from services import writer
     chosen = iter([NEW])  # a second work item would need a second uuid
     monkeypatch.setattr(writer, "_random_uuid", lambda: next(chosen))
     app, svc = make_app(server, root)
@@ -184,7 +187,6 @@ def test_r1_accept_refuses_a_second_change(server, root):  # noqa: F811
 
 
 def test_r1_edit(server, root, monkeypatch):  # noqa: F811
-    from services import writer
     monkeypatch.setattr(writer, "_random_uuid", lambda: NEW)
     create(root, "issue", U)
     app, svc = make_app(server, root)
@@ -308,3 +310,96 @@ def test_r2_to_openai():
     assert context.to_openai({**event, "content": "", "tool_calls": calls})["content"] == ""
     assert context.to_openai({**event, "content": " x "})["content"] == " x "
     assert context.to_openai({**event, "role": "user", "content": ""})["content"] == ""
+
+
+# --- R3 (FR-03): a finished work item ---
+
+NO_PATH = "e0e0e0e3"  # its only document selects no path
+
+
+def accepted(root, uuid=B):  # noqa: F811
+    """The committed acceptance of the work item uuid; its documents stay open."""
+    path = root / "ai" / "approvals.yaml"
+    path.write_text(path.read_text() + f'  - {{ uuid: "{uuid}", stage: "accept", date: "2026-12-24", blobs: {{}} }}\n')
+    fx.git(root, "add", "ai/approvals.yaml")
+    fx.git(root, "commit", "-q", "-m", "accept")
+
+
+@pytest.fixture
+def four(root, monkeypatch):  # noqa: F811
+    """
+    B accepted with open documents, C with its documents closed, A in progress; NO_PATH has an open prompt only,
+    and the manifest gives no path for that.
+    """
+    accepted(root)
+    monkeypatch.delitem(MANIFEST.paths, "design_sourced")
+    fx.write(root, f"ai/workspace/prompt/prompt-{NO_PATH}-none.md", fx.doc("prompt_info"))
+    return root
+
+
+def test_r3_finished(four):
+    work = {i["uuid"]: i for i in items_service.items(four, MANIFEST)["items"]}
+    assert {u: items_service.finished(i) for u, i in work.items()} == {A: False, B: True, C: True, NO_PATH: False}
+    assert (work[B]["closed"], work[B]["path"], work[B]["current_stage"]) == (False, "change_sourced", None)
+    assert work[NO_PATH]["path"] is None and work[NO_PATH]["current_stage"] is None
+    assert (work[C]["closed"], work[A]["closed"]) == (True, False)  # the meaning of closed is as before
+    assert items_service.finished({"closed": True, "path": None, "current_stage": None}) is True
+    assert "finished" not in work[B]
+
+
+def test_r3_register(four):
+    head = "Intro.\n\n| ID | Item | Status | References |\n| --- | --- | --- | --- |\n"
+    kept = (f"| `{A}` | Alpha | Active | issue-{A}-alpha.md, change-{A}-alpha.md |\n"
+            "| — | Without  a uuid | Planned | keep |\n"
+            f"| `{NO_PATH}` | No path | Deferred — later | prompt-{NO_PATH}-none.md |\n")
+    gone = f"| `{B}` | Beta | Active | x |\n| `{B}` | Beta again | Deferred — later | |\n| `{C}` | Gamma | Active | |\n"
+    path = four / "ai" / "task.md"
+    path.write_text(head + gone + kept + "\nAfter.\r\n", newline="")
+    listing = tasks_service.register(four, MANIFEST, items_service.items(four, MANIFEST))
+    assert [r["id"] for r in listing["rows"]] == [f"`{A}`", "—", f"`{NO_PATH}`"]
+    assert path.read_bytes().decode() == head + kept + "\nAfter.\r\n"
+    # a revision that resets the status of the change: in progress again, no row is created
+    change = four / f"ai/workspace/change/change-{B}-beta.md"
+    change.write_text(change.read_text().replace('"approved"', '"proposed"'))
+    work = items_service.items(four, MANIFEST)
+    assert items_service.finished(items_service.find(work, B)) is False
+    before = path.read_bytes()
+    tasks_service.register(four, MANIFEST, work)
+    assert path.read_bytes() == before
+
+
+def test_r3_sessions(server, four):
+    app, svc = make_app(server, four)
+    svc.manifest = lambda: MANIFEST
+    ids = {}
+    for n, uuid in enumerate((A, B, C, NO_PATH, B)):
+        sid = ids[uuid if uuid not in ids else "archive"] = f"new-0000000{n}"
+        svc.store.create(sid)
+        svc.store.update(sid, {"uuid": uuid})
+        svc.store.append(sid, {"type": "message", "role": "user", "content": f"About {uuid}"})
+    rows = {r["session"]: r for r in svc.stored_data() if r["session"]}
+    assert {u: (rows[ids[u]]["item"]["state"], rows[ids[u]]["can_render"]) for u in (A, B, C, NO_PATH)} == {
+        A: ("open", False), B: ("closed", True), C: ("closed", True), NO_PATH: ("open", False)}
+    assert rows[ids[A]]["reason"] == f"The session belongs to the open work item {A}"
+
+    async def refused(call, *a):
+        with pytest.raises(runner.RequestError) as e:
+            await call(*a)
+        return e.value.status, e.value.message
+
+    async def go():
+        for uuid in (A, NO_PATH):
+            assert await refused(svc.archive, ids[uuid], True) == (
+                409, f"The session belongs to the open work item {uuid}")
+        assert (await svc.archive(ids["archive"], True))["archived"] is True
+        assert await svc.remove(ids["archive"]) == {"removed": ids["archive"]}
+        one = await svc.render_sessions({"session": ids[A]})
+        assert one == {"rendered": [], "refused": [
+            {"session": ids[A], "reason": f"The session belongs to the open work item {A}"}]}
+        one = await svc.render_sessions({"session": ids[B]})
+        assert one["refused"] == [] and one["rendered"][0]["path"].startswith("ai/workspace/trace/session-")
+        rest = await svc.render_sessions({"all": True})
+        assert [r["session"] for r in rest["rendered"]] == [ids[C]] and rest["refused"] == []
+
+    asyncio.run(go())
+    assert sorted(e["id"] for e in svc.store.entries()) == sorted([ids[A], ids[NO_PATH]])

@@ -167,7 +167,8 @@ planner gets the latest one with the operator's next message
 change-78bead3c (FR-01): a document proposal without a uuid follows the rule
 of proposals.for_session with the session's work item when it is recorded,
 edited and accepted (_for_session). (FR-02): a reply that ends without text
-is followed by an error event that names the reason.
+is followed by an error event that names the reason. (FR-03): the sessions of
+a finished work item (items.finished) can be archived, deleted and rendered.
 """
 
 from __future__ import annotations
@@ -498,8 +499,9 @@ class ChatService:
         """
         The refusals of archive and remove (change-d94195f2, FR-03), in this
         order: the Project session; for remove, a session that is not
-        archived; a session linked to a work item that is not closed; a
-        pending proposal; an open review. Blocking.
+        archived; a session linked to a work item that is not finished
+        (items.finished, change-78bead3c FR-03); a pending proposal; an open
+        review. Blocking.
         """
         if session_id == sessions.PROJECT:
             raise RequestError(409, "The Project session cannot be archived or deleted")
@@ -508,7 +510,7 @@ class ChatService:
         uuid = entry.get("uuid")
         if uuid:
             found = self.item_status(uuid)
-            if found is not None and not found.get("closed"):
+            if found is not None and not items_service.finished(found):
                 raise RequestError(409, f"The session belongs to the open work item {uuid}")
         self._check_decided(self.store.visible(session_id)[0])
 
@@ -563,14 +565,16 @@ class ChatService:
     def _item_states(self) -> Callable[[str], str]:
         """
         A function uuid -> 'closed', 'open' or 'not found' for one request
-        (each item read once); closed as _check_removable reads it. Blocking.
+        (each item read once); 'closed' for a finished item, as
+        _check_removable reads it. Blocking.
         """
         known: dict[str, str] = {}
 
         def state(uuid: str) -> str:
             if uuid not in known:
                 found = self.item_status(uuid) if sessions.UUID_PATTERN.match(uuid) else None
-                known[uuid] = "not found" if found is None else "closed" if found.get("closed") else "open"
+                known[uuid] = ("not found" if found is None
+                               else "closed" if items_service.finished(found) else "open")
             return known[uuid]
         return state
 

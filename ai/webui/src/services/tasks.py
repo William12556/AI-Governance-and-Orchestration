@@ -22,7 +22,8 @@ task_register rules none is applied and GET writes nothing):
 
     a linked row whose work item is in progress (open, as items.py decides)
         and whose status is not paused gets the linked status;
-    a linked row whose work item is accepted (all documents closed) is removed;
+    a linked row whose work item is finished (accepted, or all documents
+        closed: items.finished, change-78bead3c FR-03) is removed;
     a linked row's References cell is the work item's document file names.
 
 Actions (manifest task_register.actions per status; others 409): plan ->
@@ -291,6 +292,7 @@ def _work(project_root: str | Path, manifest: Any, work: dict | None) -> dict:
 
 def _apply_facts(reg: Register, rules: Any, work: dict) -> None:
     """The automatic facts of the module docstring, applied to reg in place."""
+    from services import items as items_service  # local: items.py reads this module for paused rows
     by_uuid = {i["uuid"]: i for i in work.get("items", [])}
     kept: list[Row] = []
     for row in reg.rows:
@@ -299,7 +301,7 @@ def _apply_facts(reg: Register, rules: Any, work: dict) -> None:
         if item is None:
             kept.append(row)
             continue
-        if item.get("closed"):
+        if items_service.finished(item):  # change-78bead3c (FR-03)
             continue  # accepted: the row is removed (FR-10-02)
         if rules is not None:
             keyword, _, _ = split_status(row.cells[2], rules.statuses)

@@ -41,6 +41,10 @@ never changed in place.
 change-3a3db5d6 (FR-06): related() lists the other documents of the
 workspace that belong to a work item, by their names and by what the item's
 documents name; read-only.
+
+change-78bead3c (FR-03): finished() tells whether a work item is closed or
+has no stage left on its path (accepted); the task register, the stored data
+and the session list use it. closed keeps its meaning.
 """
 
 from __future__ import annotations
@@ -368,6 +372,15 @@ def item(project_root: str | Path, manifest, uuid: str) -> dict[str, Any] | None
 def find(result: dict[str, Any], uuid: str) -> dict[str, Any] | None:
     """The work item with this UUID in a result of items(), or None."""
     return next((i for i in result["items"] if i["uuid"] == uuid), None)
+
+
+def finished(item: dict[str, Any]) -> bool:
+    """
+    change-78bead3c (FR-03): True for an entry of items() that is closed (all
+    its documents are) or whose path has no stage left: it is accepted, also
+    while documents of it are open. An item without a path is not finished.
+    """
+    return bool(item.get("closed") or (item.get("path") is not None and item.get("current_stage") is None))
 
 
 def cached_items(project_root: str | Path, hub, manifest_fn) -> dict[str, Any]:
