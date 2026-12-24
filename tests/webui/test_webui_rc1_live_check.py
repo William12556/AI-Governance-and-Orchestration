@@ -12,10 +12,13 @@ import asyncio
 
 import pytest
 
-from chat import proposals, tools
+from chat import context, proposals, tools
+from chat_support import StubProvider, text_reply, tool_reply
 from fixture_project import A, B, C
 from proposal_support import MANIFEST, args, create, snapshot
-from test_webui_documents_proposals import events_of, make_app, post, yaml_of
+from providers import StreamEvent
+from test_webui_chat_alternation import mistral_alternation
+from test_webui_documents_proposals import events_of, make_app, post, wait_idle, yaml_of
 from test_webui_documents_proposals import root  # noqa: F401 - fixture
 from webui_support import with_client
 
@@ -130,8 +133,6 @@ def accept(app, sid, *pids):
 
 def test_r1_through_a_reply_and_accept(server, root):  # noqa: F811
     """The tool call of a reply in the item's session: the card names the item, the change joins its issue."""
-    from chat_support import StubProvider, text_reply, tool_reply
-    from test_webui_documents_proposals import wait_idle
     issue = create(root, "issue", U)["path"]
     a = args("change", None)
     app, svc = make_app(server, root, StubProvider([tool_reply("propose_document", a), text_reply("Proposed.")]))
@@ -209,3 +210,101 @@ def test_r1_edit(server, root, monkeypatch):  # noqa: F811
     assert e1["proposal"]["origin"] == "operator" and a1["uuid"] == U
     assert a2["uuid"] == NEW and a2["linked"] is None  # a further issue is a new work item
     assert status == 400 and body["error"].startswith(f"Edit not valid: uuid: this session belongs to work item {U}")
+
+
+# --- R2 (FR-02): a reply without text ---
+
+LIMIT_TEXT = ("No answer: the planner asked for another tool call after the limit of {} tool rounds. "
+              "Send a message to continue.")
+EMPTY_TEXT = "No answer: the model returned an empty reply."
+
+
+def done(text="", reasoning=""):
+    out = [StreamEvent(kind="reasoning", text=reasoning)] if reasoning else []
+    out += [StreamEvent(kind="text", text=text)] if text else []
+    return [*out, StreamEvent(kind="done", finish_reason="stop", usage=None, stats={"completion_tokens": 816})]
+
+
+def talk(server, root, provider, *said, settings=None, before=()):  # noqa: F811
+    """The visible events of a new session after the messages said, each after the reply before it ended."""
+    app, svc = make_app(server, root, provider)
+    sid = svc.open_new()[0]["id"]
+    if settings:
+        svc.store.update(sid, settings)
+    for event in before:
+        svc.store.append(sid, dict(event))
+
+    async def go(client):
+        for text in said:
+            await svc.start(sid, text)
+            await wait_idle(svc)
+        return svc.view(sid)["events"]
+
+    return with_client(app, go)
+
+
+def check_request(messages):
+    """No assistant message without content and tool calls; alternating roles."""
+    for m in messages:
+        assert m["role"] != "assistant" or m.get("tool_calls") or m["content"].strip(), messages
+    assert mistral_alternation(messages), [m["role"] for m in messages]
+
+
+@pytest.mark.parametrize("text", ["", " \n"])
+@pytest.mark.parametrize("limit", [None, 2])
+def test_r2_a_tool_call_after_the_round_limit(server, root, limit, text):  # noqa: F811
+    rounds = limit or tools.MAX_ROUNDS
+
+    def step(offered):
+        if len(provider.calls) <= rounds + 1:  # the last one is asked without tools
+            return [*done(text)[:-1], *tool_reply("work_status", {}, call_id=f"c{len(provider.calls):08d}")]
+        return text_reply("The answer.")
+
+    provider = StubProvider(default=step)
+    events = talk(server, root, provider, "Go on.", "Continue.", settings={"max_rounds": limit} if limit else None)
+    n = next(i for i, e in enumerate(events) if e["type"] == "error")
+    assert events[n]["text"] == LIMIT_TEXT.format(rounds) and [e["type"] for e in events].count("error") == 1
+    empty = events[n - 1]
+    assert (empty["type"], empty["role"], empty["content"]) == ("message", "assistant", text)
+    assert not empty.get("tool_calls") and empty["stats"] and events[n - 2]["role"] == "tool"
+    assert events[n + 1]["content"] == "Continue." and events[-1]["content"] == "The answer."
+    sent = provider.calls[-1]["messages"]
+    check_request(sent)
+    assert sent[-2:] == [{"role": "assistant", "content": context.NO_REPLY}, {"role": "user", "content": "Continue."}]
+    assert not [m for m in sent if "No answer" in (m.get("content") or "")]  # the notice is not sent
+
+
+@pytest.mark.parametrize("reply", [done(), done("\n"), done(reasoning="Thinking.")], ids=["nothing", "blank", "reasoning"])
+def test_r2_an_empty_reply(server, root, reply):  # noqa: F811
+    provider = StubProvider([reply, text_reply("The answer.")])
+    events = talk(server, root, provider, "Hello.", "Again.")
+    assert [(e["type"], e.get("role")) for e in events] == [
+        ("message", "user"), ("message", "assistant"), ("error", None), ("message", "user"), ("message", "assistant")]
+    assert events[2]["text"] == EMPTY_TEXT and events[-1]["content"] == "The answer."
+    assert events[1]["stats"] == {"completion_tokens": 816}
+    check_request(provider.calls[1]["messages"])
+
+
+def test_r2_text_gives_no_notice(server, root):  # noqa: F811
+    late = [*text_reply("An answer.")[:-1], *tool_reply("work_status", {})]  # text beside a discarded call
+    provider = StubProvider([tool_reply("work_status", {}), late])
+    events = talk(server, root, provider, "Go on.", settings={"max_rounds": 1})
+    assert events[-1]["content"] == "An answer." and "error" not in [e["type"] for e in events]
+
+
+def test_r2_a_session_with_an_empty_reply_from_before(server, root):  # noqa: F811
+    before = [{"type": "message", "role": "user", "content": "Hello."},
+              {"type": "message", "role": "assistant", "content": "", "reasoning": None, "stats": None}]
+    provider = StubProvider([text_reply("The answer.")])
+    events = talk(server, root, provider, "Again.", before=before)
+    assert events[1]["content"] == "" and events[-1]["content"] == "The answer."  # stored as it was
+    check_request(provider.calls[0]["messages"])
+
+
+def test_r2_to_openai():
+    event = {"type": "message", "role": "assistant", "content": None}
+    assert context.to_openai(event) == {"role": "assistant", "content": context.NO_REPLY} and event["content"] is None
+    calls = [{"id": "c1", "name": "work_status", "arguments": {}}]
+    assert context.to_openai({**event, "content": "", "tool_calls": calls})["content"] == ""
+    assert context.to_openai({**event, "content": " x "})["content"] == " x "
+    assert context.to_openai({**event, "role": "user", "content": ""})["content"] == ""

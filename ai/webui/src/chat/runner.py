@@ -166,7 +166,8 @@ planner gets the latest one with the operator's next message
 
 change-78bead3c (FR-01): a document proposal without a uuid follows the rule
 of proposals.for_session with the session's work item when it is recorded,
-edited and accepted (_for_session).
+edited and accepted (_for_session). (FR-02): a reply that ends without text
+is followed by an error event that names the reason.
 """
 
 from __future__ import annotations
@@ -208,6 +209,10 @@ BOUND_TTL = 10.0  # change-3a3db5d6 (FR-03): seconds an answer of bound_models i
 MAX_ROUNDS_LIMIT = 32  # change-b6ea5352 (FR-03): the largest tool round limit of a session
 ROUND_LIMIT_NOTE = ("\n\n[The tool round limit of {n} is reached. Give your final answer now; "
                     "no tools are available.]")
+# change-78bead3c (FR-02): the error event after a reply without text
+NO_ANSWER_LIMIT = ("No answer: the planner asked for another tool call after the limit of {n} tool rounds. "
+                   "Send a message to continue.")
+NO_ANSWER_EMPTY = "No answer: the model returned an empty reply."
 
 
 # change-4ada53af (FR-06): the commit-first request of a review card
@@ -2451,6 +2456,9 @@ class ChatService:
                     rounds += 1
                     continue
                 await self._append(session_id, {**base, "time": _now()})
+                if not text.strip():  # change-78bead3c (FR-02): calls were asked for after the round limit
+                    reason = NO_ANSWER_LIMIT.format(n=limit) if calls else NO_ANSWER_EMPTY
+                    await self._append(session_id, {"type": "error", "text": reason, "time": _now()})
                 break
         except asyncio.CancelledError:
             raise
