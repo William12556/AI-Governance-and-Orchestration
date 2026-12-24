@@ -89,6 +89,11 @@ batch) shows them; the kind's own keys hold the values the accept uses. A
 later pending proposal of the same kind and key (task: item; dispositions:
 report; audit-index: target) supersedes the earlier one. pending_all()
 leaves these kinds out, as it does commit proposals.
+
+change-78bead3c (FR-01): for_session() applies the rule for a create
+proposal without a uuid in a session that is linked to a work item: it
+belongs to that work item, starts a new one, or is refused. Used when a
+proposal is recorded (tools.py), edited and accepted (runner.py).
 """
 
 from __future__ import annotations
@@ -226,6 +231,39 @@ def active_document(project_root: str | Path, manifest: Any, kind: str, uuid: st
     """The first listed document of kind and uuid that is not under a closed/ folder."""
     return next((d for d in _documents_of(project_root, manifest, kind, uuid)
                  if not d["closed"] and not is_closed(d["path"])), None)
+
+
+def for_session(project_root: str | Path, manifest: Any, args: Any, uuid: str | None) -> tuple[Any, str | None]:
+    """
+    change-78bead3c (FR-01): (the arguments of propose_document to validate,
+    None) or (args, the problem) in a session of the work item uuid (None: a
+    session without one). Only a create without a uuid, of a kind with
+    generated coupled_docs, in a session with a work item is concerned:
+
+    (a) the work item has no document of the kind, active or closed: a copy
+        of args with the work item's uuid;
+    (b) the kind started the work item (it is the evidence of a stage, and
+        there is no document of an earlier stage): args, a new work item;
+    (c) otherwise the problem, naming the uuid and op group.
+
+    args is not changed. Reads the workspace; writes nothing.
+    """
+    if not uuid or not isinstance(args, dict) or args.get("op") != "create" or args.get("uuid") not in (None, ""):
+        return args, None
+    kind = args.get("doc")
+    spec = manifest.documents.get(kind) if isinstance(kind, str) else None
+    if spec is None or "coupled_docs" not in spec.generated:
+        return args, None
+    own = active_or_any(project_root, manifest, kind, uuid)
+    if own is None:
+        return {**args, "uuid": uuid}, None
+    from services.approvals import stage_kind  # local: services/approvals.py is not needed otherwise
+    order = [stage_kind(manifest, s.id) for s in manifest.stages]
+    if kind in order and not any(active_or_any(project_root, manifest, earlier, uuid)
+                                 for earlier in order[:order.index(kind)] if earlier):
+        return args, None
+    return args, (f"uuid: this session belongs to work item {uuid}, which has a {kind} document "
+                  f"({own['path']}); propose op group with uuid {uuid} to revise it")
 
 
 def _group_value_problems(name: str, value: Any, default: Any, keys: list[str]) -> list[str]:

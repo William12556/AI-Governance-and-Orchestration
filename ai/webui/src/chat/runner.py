@@ -163,6 +163,10 @@ change-3a3db5d6 (FR-01): summarise() posts the project summary
 as an event {type: summary, text, time}. The event is no message: the
 planner gets the latest one with the operator's next message
 (context.decision_prefixes).
+
+change-78bead3c (FR-01): a document proposal without a uuid follows the rule
+of proposals.for_session with the session's work item when it is recorded,
+edited and accepted (_for_session).
 """
 
 from __future__ import annotations
@@ -1473,6 +1477,18 @@ class ChatService:
             return proposals.record(self.store, session_id, proposal)
         return record
 
+    def _session_uuid(self, session_id: str) -> str | None:
+        """change-78bead3c (FR-01): the uuid of the session's entry now, or None."""
+        return (self.store.get(session_id) or {}).get("uuid") or None
+
+    def _for_session(self, session_id: str, manifest: Any, args: dict) -> tuple[dict | None, list[str]]:
+        """
+        change-78bead3c (FR-01): (proposal, problems) of proposals.validate
+        after the rule of proposals.for_session for this session. Blocking.
+        """
+        args, problem = proposals.for_session(self.project_root, manifest, args, self._session_uuid(session_id))
+        return (None, [problem]) if problem else proposals.validate(self.project_root, manifest, args)
+
     def _audit_request(self, session_id: str, target: Any) -> dict | None:
         """change-6a18c2a1 (FR-05): the session's audit_request when it is for target, else None."""
         request = (self.store.get(session_id) or {}).get("audit_request")
@@ -1533,6 +1549,9 @@ class ChatService:
         waits. A proposal for a new work item links the session to the chosen
         uuid only when the session's kind is new (FR-04); linked is that uuid
         and linked_session the session, else both None.
+        change-78bead3c (FR-01): the validation inside the lock applies the
+        rule of proposals.for_session, so a proposal recorded without a uuid
+        before the session was linked is written to the session's work item.
         """
         proposal_id = self._proposal_id(proposal_id)
         session_id = self._session_of(body)
@@ -1556,7 +1575,8 @@ class ChatService:
 
             def validate() -> dict:  # change-b93e1a9b (FR-01): inside writer.LOCK
                 raw.update(self._pending(session_id, proposal_id)["proposal"])
-                proposal, problems = proposals.validate(self.project_root, manifest, {
+                # change-78bead3c (FR-01): the session's work item as it is now
+                proposal, problems = self._for_session(session_id, manifest, {
                     key: raw.get(key) for key in ("op", "uuid", "doc", "fields", "groups", "summary")})
                 if problems:
                     raise RequestError(422, "Proposal no longer valid: " + "; ".join(problems))
@@ -2072,7 +2092,7 @@ class ChatService:
                 if body.get(key) is not None:
                     args[key] = body[key]
             args["summary"] = proposals.edited_summary(str(raw.get("summary") or ""))
-            proposal, problems = proposals.validate(self.project_root, self.manifest(), args)
+            proposal, problems = self._for_session(session_id, self.manifest(), args)  # change-78bead3c (FR-01)
             if problems:
                 raise RequestError(400, "Edit not valid: " + "; ".join(problems), "groups")
             pid = proposals.record(self.store, session_id, proposal, origin="operator",
@@ -2398,7 +2418,8 @@ class ChatService:
                 await self._append(session_id, {"type": "error", "text": notice, "time": _now()})
             toolset = await asyncio.to_thread(tools.ToolSet, self.project_root, manifest, client, self.hub,
                                               self._recorder(session_id),  # change-22173e83 (FR-01)
-                                              self._assessor(session_id))  # change-6e97d1c0 (FR-03)
+                                              self._assessor(session_id),  # change-6e97d1c0 (FR-03)
+                                              lambda: self._session_uuid(session_id))  # change-78bead3c (FR-01)
             self._offered = toolset.offered  # change-b6ea5352 (FR-06, FR-11)
             window = await self.window(provider_name, model)
             entry = self.entry(session_id) or {"kind": sessions.kind_of(session_id)}
