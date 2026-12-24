@@ -169,6 +169,7 @@ of proposals.for_session with the session's work item when it is recorded,
 edited and accepted (_for_session). (FR-02): a reply that ends without text
 is followed by an error event that names the reason. (FR-03): the sessions of
 a finished work item (items.finished) can be archived, deleted and rendered.
+(FR-05): _approvals_of passes the run history on, as items() does.
 """
 
 from __future__ import annotations
@@ -2188,7 +2189,8 @@ class ChatService:
         closed = bool(work_item.documents) and all(d.closed for d in work_item.documents)
         engine = engine_control.engine_state(paths.state_dir(self.project_root),
                                              project_root=self.project_root)  # as items(): change-ee853b77 (FR-01)
-        return work_item, items_service.approval_stages(manifest, work_item, closed, engine)
+        return work_item, items_service.approval_stages(manifest, work_item, closed, engine,
+                                                        lambda: engine_control.runs(self.project_root))
 
     @staticmethod
     def _unless_locked(fn: Callable[[], Any], default: Any = None) -> Any:

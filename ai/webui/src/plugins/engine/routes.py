@@ -12,7 +12,9 @@ Under /api/engine/, behind the security middleware:
                         and loop_gates: the loop stage's gates in manifest order
                         (change-9d647a8e FR-09); audit_index_left: audit-index.md
                         lies in the state folder and no run is live, so a run
-                        started now uses the audit recipes (change-a0ffeb1d FR-02)
+                        started now uses the audit recipes (change-a0ffeb1d FR-02);
+                        accept_open: the item the run names needs the approval
+                        of accept_stage (change-78bead3c FR-05)
     GET  /runs          engine_control.runs(), newest first
     GET  /runs/{id}     {run, gates, log (last LOG_TAIL lines)}; 404 unknown id
     POST /start         {uuid, worker_model?, reviewer_model?}: a loop run of the
@@ -203,6 +205,7 @@ def status(project_root: Path, manifest, work: dict[str, Any], state_dir: Path) 
         "loop_stage": loop.id,
         "loop_gates": list(loop.gates),  # change-9d647a8e (FR-09): gate table columns in manifest order
         "accept_stage": accept.id if accept else None,
+        "accept_open": bool(accept and item and accept.id in item["approvals"]),  # change-78bead3c (FR-05)
         "audit_index_left": ((state_dir / engine_control.AUDIT_INDEX_FILE).exists()
                              and live_pid(state_dir) is None),  # change-a0ffeb1d (FR-02)
         "stages_before": before,

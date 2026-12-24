@@ -35,6 +35,10 @@
   picker, once per opening; an item that is not ready is named in one line.
   Nothing starts. badge(api) shows a running, blocked or shipped run.
 
+  change-78bead3c (FR-05): 'Review and accept' is offered only while the
+  item's acceptance awaits approval (accept_open); a BLOCKED audit run has no
+  'Return to stage'.
+
   Prototype-only controls are not built (design §7.13).
   Actions run through runBusy; text is set with textContent only; no inline
   script or style (CSP).
@@ -44,6 +48,7 @@
 import { runBusy, interacting, afterInteraction } from '/static/busy.js';
 
 const INDEX_LEFT = 'audit-index.md is in the engine state: a run now uses the audit recipes. Reset the engine for a normal run.';
+const AUDIT_TASK = /^audit-.+-task\.md$/;  // change-78bead3c (FR-05): as services/items.py audit_run
 const LINE = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2},\d+ [A-Z]+ (.*)$/;
 const KEEP_LINES = 5000;
 const ASK_LINES = 40;
@@ -314,7 +319,7 @@ export async function render(api) {
     const s = ui.status, e = s.engine, it = s.item;
     const card = el('div', 'card engine-outcome');
     const err = el('div', 'err small');
-    if (e.status === 'ship' && it && s.accept_stage) {
+    if (e.status === 'ship' && it && s.accept_stage && s.accept_open !== false) {
       const head = el('div');
       head.append(el('strong', 'ok', 'SHIP. '), `Stage ${s.accept_stage} awaits operator approval.`);
       const review = button('Review and accept', 'b p', b => runBusy(b, async () => {
@@ -334,7 +339,8 @@ export async function render(api) {
     if (e.status === 'blocked') {
       card.append(el('strong', 'err', 'BLOCKED. '), el('span', 'muted small', 'BLOCKED.md'),
         el('pre', 'code engine-text', e.blocked_detail || ''));
-      if (it && s.stages_before.length) {
+      const audit = AUDIT_TASK.test(String(e.task_file || e.task_ref || '').split('/').pop());
+      if (it && s.stages_before.length && !audit) {
         const sel = el('select');
         sel.setAttribute('aria-label', 'Stage to return to');
         for (const st of s.stages_before) sel.append(new Option(st, st));

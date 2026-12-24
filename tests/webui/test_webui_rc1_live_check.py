@@ -9,10 +9,13 @@ No network, no model, no engine process.
 from __future__ import annotations
 
 import asyncio
+import json
 
 import pytest
 
+import engine_control
 import fixture_project as fx
+import stages
 from chat import context, proposals, runner, tools
 from chat_support import StubProvider, text_reply, tool_reply
 from fixture_project import A, B, C
@@ -24,7 +27,8 @@ from services import writer
 from test_webui_chat_alternation import mistral_alternation
 from test_webui_documents_proposals import events_of, make_app, post, wait_idle, yaml_of
 from test_webui_documents_proposals import root  # noqa: F401 - fixture
-from webui_support import with_client
+from test_webui_hardening_screens import ENGINE, ENGINE_GETS, needs_node, page
+from webui_support import headers, with_client
 
 U = "e0e0e0e1"  # a work item without a document
 NEW = "f00df001"
@@ -276,7 +280,8 @@ def test_r2_a_tool_call_after_the_round_limit(server, root, limit, text):  # noq
     assert not [m for m in sent if "No answer" in (m.get("content") or "")]  # the notice is not sent
 
 
-@pytest.mark.parametrize("reply", [done(), done("\n"), done(reasoning="Thinking.")], ids=["nothing", "blank", "reasoning"])
+@pytest.mark.parametrize("reply", [done(), done("\n"), done(reasoning="Thinking.")],
+                         ids=["nothing", "blank", "reasoning"])
 def test_r2_an_empty_reply(server, root, reply):  # noqa: F811
     provider = StubProvider([reply, text_reply("The answer.")])
     events = talk(server, root, provider, "Hello.", "Again.")
@@ -352,7 +357,8 @@ def test_r3_register(four):
     kept = (f"| `{A}` | Alpha | Active | issue-{A}-alpha.md, change-{A}-alpha.md |\n"
             "| — | Without  a uuid | Planned | keep |\n"
             f"| `{NO_PATH}` | No path | Deferred — later | prompt-{NO_PATH}-none.md |\n")
-    gone = f"| `{B}` | Beta | Active | x |\n| `{B}` | Beta again | Deferred — later | |\n| `{C}` | Gamma | Active | |\n"
+    gone = (f"| `{B}` | Beta | Active | x |\n| `{B}` | Beta again | Deferred — later | |\n"
+            f"| `{C}` | Gamma | Active | |\n")
     path = four / "ai" / "task.md"
     path.write_text(head + gone + kept + "\nAfter.\r\n", newline="")
     listing = tasks_service.register(four, MANIFEST, items_service.items(four, MANIFEST))
@@ -403,3 +409,158 @@ def test_r3_sessions(server, four):
 
     asyncio.run(go())
     assert sorted(e["id"] for e in svc.store.entries()) == sorted([ids[A], ids[NO_PATH]])
+
+
+# --- R5 (FR-05): the SHIP of an audit run ---
+
+PROMPT_B = f"ai/workspace/prompt/prompt-{B}-beta.md"
+AUDIT_B = f"ai/state/audit-{B}-task.md"
+ENDS = {"SHIPPED": ["SHIPPED iteration=1", "engine end rc=0"], "BLOCKED": ["BLOCKED: no progress", "engine end rc=2"],
+        "stopped": ["engine stopped by request at iteration 1 phase worker", "engine end rc=4"]}
+
+
+def engine_log(root, n, task, outcome):  # noqa: F811
+    lines = ["engine start mode=loop worker=p:w reviewer=p:r state_dir=x", f"engine task={task}",
+             "loop iteration 1/5", *ENDS[outcome]]
+    path = root / "ai" / "state" / f"engine_20261224-1000{n:02d}.LOG"
+    path.parent.mkdir(exist_ok=True)
+    path.write_text("".join(f"2026-12-24 10:00:{n:02d},000 INFO {line}\n" for line in lines))
+
+
+def engine_ends(root, *finished, blocked=None):  # noqa: F811
+    """The logs of the runs (task, outcome), oldest first, and the state folder of the last one."""
+    for n, (task, outcome) in enumerate(finished):
+        engine_log(root, n, task, outcome)
+    state = root / "ai" / "state"
+    (state / "run.json").write_text(json.dumps({
+        "pid": 1, "started": "2026-12-24T10:00:00", "ended": "2026-12-24T10:01:00", "rc": 0,
+        "task_file": str(root / finished[-1][0])}))
+    (state / ("BLOCKED.md" if blocked else ".complete")).write_text(blocked or "SHIPPED\n")
+
+
+@pytest.fixture
+def reads(monkeypatch):
+    """The calls of engine_control.runs."""
+    calls, real = [], engine_control.runs
+    monkeypatch.setattr(engine_control, "runs", lambda *a, **kw: calls.append(a) or real(*a, **kw))
+    return calls
+
+
+@pytest.mark.parametrize("before, expected", [
+    ([(PROMPT_B, "SHIPPED")], ["accept"]),
+    ([(PROMPT_B, "BLOCKED")], []),
+    ([(PROMPT_B, "stopped")], []),
+    ([], []),
+    ([(PROMPT_B, "SHIPPED"), (PROMPT_B, "BLOCKED")], []),
+    ([(PROMPT_B, "BLOCKED"), (PROMPT_B, "SHIPPED")], ["accept"]),
+    ([(PROMPT_B, "SHIPPED"), (AUDIT_B, "BLOCKED")], ["accept"]),
+    ([(PROMPT_B, "BLOCKED"), (AUDIT_B, "SHIPPED")], []),
+    ([(f"ai/workspace/prompt/prompt-{A}-alpha.md", "SHIPPED")], []),
+], ids=["shipped", "blocked", "stopped", "no-loop-run", "blocked-later", "shipped-later", "audit-between",
+        "two-audits", "another-item"])
+def test_r5_after_an_audit_of_the_item(root, reads, before, expected):  # noqa: F811
+    engine_ends(root, *before, (AUDIT_B, "SHIPPED"))
+    found = items_service.item(root, MANIFEST, B)
+    assert found["approvals"] == expected and len(reads) == 1
+    assert found["next_action"] == ({"who": "You", "what": "approve accept"} if expected
+                                    else {"who": "Engine", "what": "run the loop"})
+    assert found["engine"] == {"status": "ship", "rc": 0}  # the field stays
+
+
+def test_r5_the_history_is_not_read_for_other_runs(root, reads):  # noqa: F811
+    engine_ends(root, (AUDIT_B, "SHIPPED"), (PROMPT_B, "SHIPPED"))  # a loop run after the audit
+    assert items_service.item(root, MANIFEST, B)["approvals"] == ["accept"]
+    engine_ends(root, (PROMPT_B, "SHIPPED"), ("ai/state/audit-0a0a0a0a-task.md", "SHIPPED"))  # of the project
+    assert items_service.item(root, MANIFEST, B)["approvals"] == []
+    engine_ends(root, (PROMPT_B, "SHIPPED"), (AUDIT_B, "SHIPPED"))
+    accepted(root)
+    found = items_service.item(root, MANIFEST, B)
+    assert (found["approvals"], found["current_stage"]) == ([], None) and reads == []
+
+
+def test_r5_without_the_history(root):  # noqa: F811
+    item = stages.scan(str(root), MANIFEST).work_items[B]
+    for name, expected in ((AUDIT_B, []), (PROMPT_B, ["accept"])):
+        engine = {"status": "ship", "task_file": f"/x/{name}", "task_ref": None}
+        assert items_service.approval_stages(MANIFEST, item, False, engine) == expected
+
+
+@pytest.mark.parametrize("name, expected", [
+    (f"/p/ai/state/audit-{B}-task.md", True), ("audit-x-task.md", True), (f"audit-{B}-report.md", False),
+    (f"/p/audit-{B}-task.md/prompt-{B}-x.md", False), (f"ai/workspace/audit/audit-{B}-task.md.md", False),
+    ("text task", False), (None, False)])
+def test_r5_audit_run(name, expected):
+    assert items_service.audit_run({"task_file": name, "task_ref": None}) is expected
+    assert items_service.audit_run({"task_file": None, "task_ref": name}) is expected
+    assert items_service.audit_run({"task_file": f"prompt-{B}-x.md", "task_ref": name}) is False
+    assert items_service.audit_run(None) is False
+
+
+@pytest.mark.parametrize("outcome", ["SHIPPED", "BLOCKED"])
+def test_r5_engine_route_and_review(server, root, outcome):  # noqa: F811
+    engine_ends(root, (PROMPT_B, outcome), (AUDIT_B, "SHIPPED"))
+    app, svc = make_app(server, root)
+
+    async def go(client):
+        status = await (await client.get("/api/engine/", headers=headers())).json()
+        code, body = await post(client, "/api/reviews", {"uuid": B, "stage": "accept"})
+        await wait_idle(svc)
+        return status, code, body
+
+    status, code, body = with_client(app, go)
+    assert status["accept_stage"] == "accept" and status["item"]["uuid"] == B
+    assert status["accept_open"] is (outcome == "SHIPPED")
+    if outcome == "BLOCKED":
+        assert code == 400 and "does not need approval" in body["error"]
+        return
+    assert code == 201, body
+    events = svc.view(f"item-{B}")["events"]  # the view reads the history too: the review stays open
+    assert [e["review"]["state"] for e in events if e["type"] == "review"] == ["open"]
+
+
+def test_r5_accept_open_of_other_runs(server, root):  # noqa: F811
+    def shown():
+        app, _ = make_app(server, root)
+
+        async def go(client):
+            return (await (await client.get("/api/engine/", headers=headers())).json())["accept_open"]
+        return with_client(app, go)
+
+    assert shown() is False  # no run
+    engine_ends(root, (PROMPT_B, "SHIPPED"))
+    assert shown() is True
+    accepted(root)
+    assert shown() is False
+
+
+OUTCOME_JS = r"""
+const card = all().find(n => /engine-outcome/.test(n.className));
+out.text = card ? card.textContent : null;
+out.buttons = card ? walk(card).filter(n => n.tagName === 'BUTTON').map(n => n.textContent) : [];
+"""
+
+
+def outcome_card(tmp_path, engine, **more):
+    status = {**ENGINE, "engine": {**ENGINE["engine"], **engine}, "item": {"uuid": B, "title": "Beta"},
+              "accept_stage": "accept", "stages_before": ["change", "prompt"], **more}
+    return page(tmp_path, "engine", {**ENGINE_GETS, "/api/engine/": status}, OUTCOME_JS)
+
+
+@needs_node
+@pytest.mark.parametrize("more, offered", [({"accept_open": True}, True), ({}, True), ({"accept_open": False}, False)],
+                         ids=["true", "missing", "false"])
+def test_r5_the_ship_card(tmp_path, more, offered):
+    shown = outcome_card(tmp_path, {"status": "ship", "task_file": f"/p/{AUDIT_B}"}, **more)
+    if offered:
+        assert "Review and accept" in shown["buttons"] and "Stage accept awaits" in shown["text"]
+    else:
+        assert shown == {"text": None, "buttons": []}
+
+
+@needs_node
+@pytest.mark.parametrize("engine, back", [
+    ({"task_file": f"/p/{PROMPT_B}"}, True), ({"task_file": f"/p/{AUDIT_B}"}, False),
+    ({"task_file": None, "task_ref": f"audit-{B}-task.md"}, False)], ids=["loop", "audit", "audit-ref"])
+def test_r5_the_blocked_card(tmp_path, engine, back):
+    shown = outcome_card(tmp_path, {"status": "blocked", "blocked_detail": "# BLOCKED\n\nNo progress.", **engine})
+    assert "No progress." in shown["text"] and ("Return to stage" in shown["buttons"]) is back
