@@ -64,7 +64,7 @@ git fetch origin && git pull --ff-only origin main
 git status -sb
 ```
 
-- [ ] **P2 Propagate.** Expected: the preview lists framework files. Send the preview to the planner if it lists `project content` relocations; otherwise answer `y`.
+- [ ] **P2 Propagate.** Expected: the preview lists framework files and two relocations to `ai-local/`: `dashboard-alerts.md` (project content; an old output of Overwatch) and `webui/src/overwatch.py` (retired framework file). Send the preview to the planner if it lists any other relocation; otherwise answer `y`.
 
 ```zsh
 cd /Users/williamwatson/Documents/GitHub/AI-Governance-and-Orchestration
@@ -76,7 +76,7 @@ bin/propagate.sh /Users/williamwatson/Documents/GitHub/solax-modbus
 ```zsh
 cd /Users/williamwatson/Documents/GitHub/solax-modbus
 git fetch origin && git pull --ff-only origin main
-git add ai
+git add ai ai-local
 git commit -m "chore(ai): propagate AI-G&O web GUI RC1 candidate" -m "Co-authored-by: Claude <noreply@anthropic.com>"
 git push origin main
 git status -sb
@@ -329,16 +329,44 @@ git diff ai/config.yaml
 
 | Step | Result |
 |---|---|
-| P1–P5 | |
-| C1–C6 | |
-| S1–S14 | |
-| W1–W9 | |
-| E1–E9 | |
-| T1–T6 | |
-| A1–A4 | |
-| N1–N6 | |
-| D1–D6 | |
-| K1–K3 | |
+| P1–P5 | Passed 2026-12-23. solax-modbus commit 49a7ebc; governance 12.19 |
+| C1–C6 | Passed 2026-12-23. `ai/config.yaml` has only the entered values, comments kept. Observation LC7-01: the Release tab needs a local clone of the framework; the operator wants the check and the update from the GitHub repository, as the first change after RC1 (`dev/task.md`) |
+| S1–S14 | Passed 2026-12-23. The operator confirmed a tip in Safari (S7). Checked by the planner in the built-in browser of the Claude app (1280 × 900) against a rendering of the mockup; all screens, tabs and controls are present. Observations LC7-02 to LC7-07 |
+| W1–W9 | Passed 2026-12-23 (session new-5644c40f; issue p-f2350cb4, work item d730f0ad; change p-0b0605c6 rejected, p-caa8e671 accepted, committed as 2bdedd1 and approved; prompt p-faa61b87 accepted at the second attempt and approved; while the row was deferred, no **Start run** was offered). Observations LC7-08 to LC7-10 |
+| E1–E9 | Passed 2026-12-24 (run 1: engine_20261223-162541, stopped in iteration 1; the role change was refused during run 3). Run 2 (engine_20261223-162953) ended as BLOCKED for another reason than planned: the worker tried three times to write helper files outside its write scope, because the prompt did not say that it cannot run programs. **Ask planner about this run** named this cause. The prompt was revised (p-0ac209b6); **Start run** was offered again only after the new approval. Run 3 (engine_20261223-163619) ended as BLOCKED with "Gate could not run: pytest", and the planner named the gate command as the cause. Run 4 (engine_20261223-164722, E9): Devstral 8Bit as worker and reviewer; the pytest gate failed in iterations 1 to 3 because of errors in the new test, the reviewer did not name the main cause, and the operator stopped the run. E9 passed with `mistral-medium-3.5` in both roles (engine_20261224-085454): iteration 1 pytest FAIL and REVISE, iteration 2 SHIP. Two requests to Mistral took about 300 seconds; the second one timed out and was repeated by the engine. The roles were set back to Devstral 8Bit. Observations LC7-11 and LC7-12 |
+| T1–T6 | T1 to T4 passed 2026-12-24 (targeted t-81444b7e: 1 passed; full suite t-a2a3ba9c: 30 passed; result p-ef8f83e6 rejected, p-d3ee471e accepted). T5 passed (commit ed45e5e, six files, pushed). T6 passed except the register row: the item is complete (approval commit 822ff56), but the row stays in the Task register. Commit, push and approval were done by the planner in the built-in browser with the operator's authorisation of 2026-12-24 09:48. Observations LC7-08, LC7-14 and LC7-15 |
+| A1–A4 | A1 and A2 passed 2026-12-24 (p-d3bed8a0, two entries; engine_20261224-095116, SHIP in iteration 2, no findings). A3: the new report has no findings, so **Close audit** is available at once; dispositions were checked with the older report audit-3e4f5a6b instead: F-1 (the title of the report, not a finding) got "no action", refused without a reason and recorded with one, and **Close audit** stays disabled while other findings are open. Suggestions of the planner: p-9f016cd4 (64 findings, 63 of them as tasks) was rejected with a reason, and the reason reached the planner; p-ee7e3859 (F-8 without action, F-63 as a task) was accepted, and the report and `ai/task.md` hold exactly these entries. A3 passed. A4 passed: the report and its index are in `closed/`, and after **Reset** the state is idle and no audit index is left. Observations LC7-18 and LC7-20 |
+| N1–N6 | N1 passed 2026-12-24: the Mistral API accepts temperature, top_p, presence_penalty, frequency_penalty and max_tokens (session new-065ac46c, profile Custom Parameters). N6: **Render to trace** was offered only after the planner had closed the four documents of d730f0ad by hand (P00.14.4); then the register row was removed and the item was hidden as well (see LC7-15). N6 passed: `ai/workspace/trace/session-d730f0ad.md` is written and the original session is gone. N2 passed: archive, restore, archive and permanent deletion are in the Activity list, and the session file is gone. N3 and N4 passed with both providers off: all eleven screens were drawn within 0.6 seconds, the project summary was written, and Settings, the model list and the Model tab name the causes without a key. N5 passed: both providers are ready again and the planner on `mistral-medium-3.5` answered. Observations LC7-17 and LC7-19 |
+| D1–D6 | Passed 2026-12-24 (Python 3.13.5 on the Pi; D3: only the new values are in `ai/config.yaml`, comments kept; D4: t-2ffbd3ba, prepare, run and collect in this order, 4 passed; D5: the log is listed with the output of D4, and **Collect from pi** renewed the file; D6: `removed`). The target `pi` stays in `ai/config.yaml`; it needs D2 again before its next use. Observation LC7-21 |
+| K1–K3 | Passed 2026-12-24 (K1: 46 characters with the line end; K2: no file; K3: commit e7eecf0, 14 files, made and pushed by the planner on the Git screen; working tree clean) |
+
+### 12.1 Observations
+
+LC7-08 and LC7-09 are assessed as defects of medium severity: in the normal workflow a document can be written to a separate work item (LC7-08), and a session can refuse every further message (LC7-09). They are to be corrected before the release (`dev/README.md` §7.0 item 2). LC7-15 is a requirement that is not met (FR-10-02) and LC7-18 refuses a valid write of an audit run; both are corrected with change-78bead3c, together with LC7-20: according to the code (`services/items.py`, `approval_stages`), the SHIP of an audit run counts as the SHIP of the implementation, so an item with a BLOCKED loop run could be accepted after an audit of it. The others are not assessed as defects that block the release; for LC7-06 the operator decided on 2026-12-23 to keep the behaviour and to correct the wording of CON-06 and of the Access tab.
+
+| Id | Screen | Observation |
+|---|---|---|
+| LC7-01 | Settings, Release | The check needs a local clone of the framework; replaced after RC1 (`dev/task.md`) |
+| LC7-02 | Header | In a very narrow window (about 375 px) the texts of the title bar overlap |
+| LC7-03 | Logs, Audits | The label "Follow" stands apart from its check box, and "Auditor" at the end of the line above its field |
+| LC7-04 | Work items | With "Show closed", items closed before the approval register existed show "You: approve change" or "approve prompt". The stage filter counts closed items also while they are hidden (20 against 3 rows). The note "Closed (complete) items are hidden" does not fit complete items whose documents are still open |
+| LC7-05 | Settings, Git, Documents | Long gate command cut off in a narrow field; commit ids in the history wrap; the search placeholder is cut off |
+| LC7-06 | Settings, Access; chat | With no readable path outside `ai/`, the planner read `README.md` and `src/solax_modbus/main.py` through its MCP file server, whose allowed folder is the project. The guide limits the Access tab to Logs and ad-hoc audits, but CON-06 says that the GUI reads outside `ai/` only the listed paths. The text read goes to the planner's model provider |
+| LC7-07 | Dashboard | "1 uncommitted changes" |
+| LC7-08 | Work items, Write with planner; Documents | In the session linked to d730f0ad the planner proposed the change without a UUID (p-0b0605c6). The request sent by the GUI does not name the UUID, and the validation accepts a missing UUID in a linked session. The GUI showed "new work item". According to the code (`services/writer.py`, `apply_locked`), Accept would have written the change under a new UUID, apart from its issue; this was not tried. After a rejection that named the UUID, the next proposal was correct. On 2026-12-24 the same happened with the test result (p-ef8f83e6), although the request text named d730f0ad; the text of the request alone is therefore not sufficient |
+| LC7-09 | Chat | At the tool round limit (8) the planner answered with 816 tokens but without text. The GUI stored an empty reply and showed no notice. The next message failed with error 400 of the Mistral API ("Assistant message must have either content or tool_calls"). The empty reply stays in the history that is sent, so further messages would fail too. Cause according to the code (`chat/runner.py`): tool calls in the final round are discarded, and the reply is stored although its text is empty. Way out: **Edit** on the earlier message. **Delete** and the other actions with a confirmation dialog do not work in the built-in browser of the Claude app, which suppresses these dialogs; they are done in Safari |
+| LC7-10 | Chat, propose_document | The first request for the prompt document was refused seven times. From the third attempt on, only `summary` was missing. The message "summary: required, one line saying why" does not say that `summary` is an argument of the tool itself. With this information the proposal was correct |
+| LC7-11 | Work items | After the revision of an approved prompt the next action is "You: approve prompt", but the stage chip still shows prompt as done and implement as current. The role fields in Settings stay operable during a run although the text says that they cannot be changed; the refusal comes only with **Save** |
+| LC7-12 | Engine, Run history | A run that was stopped by force (engine_20261223-164722) has the outcome "rc=null" instead of "stopped". Operator: the history is getting long; the newest entry should be at the top. The table is sorted newest first, but it stands below the log at the end of the screen and shows all runs |
+| LC7-13 | Chat, session list | Operator: only the sessions should scroll; the label, **New session**, **Archived** and the search field should stay in place. They scroll away with the list |
+| LC7-14 | Tests, Propose result document | The request to the planner does not contain the time of the test run. The planner entered an invented time (2026-12-23 16:45 for a run on 2026-12-24 09:09) and an unconfirmed Python version |
+| LC7-15 | Task register | After the acceptance of d730f0ad its row stays as `Active`. FR-10-02 and the text on the screen say that a row is removed when its work item is accepted. The code (`services/tasks.py`, `_apply_facts`) removes it only when all documents of the item are in `closed/`, and the GUI has no function that closes them. For the same reason the session of the accepted item counts as "open" in Settings, Stored data, and **Render to trace** is not offered (FR-13-05) |
+| LC7-16 | Engine, status card | After the roles were changed in Settings, the card of the finished run shows the new worker and reviewer, not the models that the run used. The run history shows the right ones |
+| LC7-17 | Chat, settings drawer | With "Custom Parameters" selected in the composer but not yet used in a message, **Save** in the drawer sets the selection back to the profile of the session without a notice. The next message was sent with the standard profile, so the saved values had no effect. After a second selection they were used |
+| LC7-18 | Engine, audit run | The protection of `ai/state/audit-report.md` against lost findings (`orchestrator.py`, `_validate_audit_report_write`) does not take the argument `append` of the tool `create` into account. A real append was refused twice as an overwrite (engine_20261224-095116, iteration 1). The file then held only `---` without a line end, so the suggested way with `edit` failed as well. The reviewer noticed the missing entry (REVISE) |
+| LC7-19 | Dashboard, Planner card | With an unreadable Keychain item the card shows the model and the provider, but not that the provider is not usable. Settings, Providers and the model list name the cause |
+| LC7-20 | Engine | After the audit run the screen shows "SHIP. Stage accept awaits operator approval." with **Review and accept**, although an audit has no accept stage and the work item was already accepted |
+| LC7-21 | Tests | The preview of the commands shows `{targets}` instead of the entered paths when it is part of a longer argument, as in an ssh command. The run itself uses the paths |
 
 [Return to Table of Contents](#table-of-contents)
 
@@ -358,6 +386,9 @@ No external sources were used.
 |---|---|---|
 | 1.0 | 2026-12-23 | Initial checklist for the combined RC1 live check |
 | 1.1 | 2026-12-23 | §1.0: start condition with change-0c72a526, met |
+| 1.2 | 2026-12-23 | §2.0: P2 names the two expected relocations; P3 also commits `ai-local/` |
+| 1.3 | 2026-12-23 | §12.0: results of P1 to W3; §12.1 Observations |
+| 1.4 | 2026-12-24 | §12.0: results of all steps, check complete; §12.1: LC7-08 to LC7-21, assessment |
 
 ---
 

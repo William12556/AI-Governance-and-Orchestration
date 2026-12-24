@@ -3,7 +3,7 @@
 Created: 2026 November 30
 
 **UUID:** `7d400678`
-**Status:** Approved 2026-11-30 (v1.0). v1.1 approved 2026-12-19. v1.2 approved 2026-12-22. v1.3 approved 2026-12-23.
+**Status:** Approved 2026-11-30 (v1.0). v1.1 approved 2026-12-19. v1.2 approved 2026-12-22. v1.3 approved 2026-12-23. v1.4 approved 2026-12-24 (standing approval of 2026-12-23).
 **Proposal:** `dev/proposals/proposal-5bcd46ad-ai-go-pivot.md` v0.12, §7.0 Phase 3 (D-17)
 **Prototype:** `dev/mockups/webui-prototype.html` (interactive, simulated data)
 **Superseded for the GUI:** `dev/requirements/requirements-0c6aedee-project-overwatch.md` CON-07 (read-only) and the static-HTML, no-server architecture (D-17)
@@ -68,7 +68,7 @@ The GUI serves downstream projects only. Development of AI-G&O itself continues 
 | CON-03 | Downstream projects only. The GUI does not support the framework repository's `dev/` layout. | Operator decision |
 | CON-04 | The GUI listens on localhost only. | Operator decision |
 | CON-05 | The GUI has write access. This supersedes Overwatch CON-07 and its static-HTML, no-server architecture for the GUI. | D-17 |
-| CON-06 | Access rule: the GUI reads and writes anything in `ai/`. Outside `ai/` it reads only the paths listed in `ai/config.yaml`; files matched by `.gitignore` are excluded unless listed. Only the engine writes outside `ai/`, within each task's write scope. Exception: a test run the operator starts (FR-15) may write outside `ai/` and on its test target; the GUI itself does not. | Operator decisions |
+| CON-06 | Access rule: the GUI reads and writes anything in `ai/`. Outside `ai/` it reads only the paths listed in `ai/config.yaml`; files matched by `.gitignore` are excluded unless listed. This rule covers the GUI's own reads (the Logs screen and ad-hoc audits). The planner's read-only MCP tools read the folders configured for them in `mcp_servers`, as a rule the whole project; the text they return goes to the planner's model provider. Only the engine writes outside `ai/`, within each task's write scope. Exception: a test run the operator starts (FR-15) may write outside `ai/` and on its test target; the GUI itself does not. | Operator decisions |
 | CON-07 | Governance-model content (stages, paths, gates, run types, templates, task-register keywords and actions) is read from the installed model's manifest. It is not hard-coded in the GUI. | D-17 |
 | CON-08 | The planner never approves. Approvals are operator actions that run `approve.py`. | Governance; design-63c98596 D20 |
 | CON-09 | The planner chat has read-only tools. Every write is performed by the GUI after the operator accepts it. | Operator decision |
@@ -448,6 +448,7 @@ Design, test and code traceability entries are added when those documents exist.
 
 | Version | Date | Description |
 |---|---|---|
+| 1.4 | 2026-12-24 | CON-06: what the planner's MCP tools read (live check observation LC7-06; operator decision 2026-12-23: behaviour unchanged, wording corrected). |
 | 1.3 | 2026-12-23 | Operator decision 2026-12-23: V-08 uses solax-modbus on its Raspberry Pi instead of GTach, which is in its in-car test. |
 | 1.2 | 2026-12-22 | Approved by the operator 2026-12-22. FR-05-01: no Table of Contents in a document of one YAML block; Version History where the template has one (report-3a3db5d6 §1.0 item 1). |
 | 1.1 | 2026-12-19 | Approved by the operator 2026-12-19. RC1 alignment (operator decisions 2026-12-18): FR-01-10 (composer not covered, LC6-01); FR-03-03 session archive, delete and read-only (R-07); FR-03-05 reasoning level deferred; FR-03-09 Model tab with Planner, Worker and Reviewer sections and its writes; FR-13-03 roles edited in two places; FR-13-05 trace rendering renamed; OQ-02 resolved; V-10 mockup check; out-of-scope rows for reasoning level and slash commands (R-09). |
