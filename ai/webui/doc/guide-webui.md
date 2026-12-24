@@ -138,7 +138,7 @@ The Documents screen lists the governance documents of the kinds the governance 
 The Task register lists the project's planned and open work, the rows of `ai/task.md`.
 
 - The table has the columns of `ai/task.md` (ID, Item, Status, References) and an **Actions** column that is not written to the file. The UUID of a work item opens its details in Work items.
-- Facts are set automatically: a new row starts as `Open — not raised`; a row whose work item is in progress is `Active`; a row is removed when its work item is accepted.
+- Facts are set automatically: a new row starts as `Open — not raised`; a row whose work item is in progress is `Active`; a row is removed when its work item is finished: its acceptance is approved, or all its documents are closed. The documents of an accepted item may still be open.
 - Decisions are actions offered only where the governance model allows them: **Plan**, **Defer**, **Park**, **Drop**, **Start work item** and **Resume**. Defer, Park and Drop ask for a reason; Drop removes the row after a confirmation.
 - **Start work item** opens a new planner session for the row. The row is linked to the work item when you accept the first document that session proposes.
 - A deferred or parked work item cannot be run by the engine; its documents can still be written and approved.
@@ -155,11 +155,11 @@ The Task register lists the project's planned and open work, the rows of `ai/tas
 - **Start run:** choose a work item whose loop stage is ready (paused items are not offered; **Start run** on the Dashboard or in Work items has chosen it already) and, if needed, worker and reviewer models for this run only; the defaults come from Settings. **Start run** starts the loop as a separate process.
 - **Stop** asks the run to stop at its next check point; after 60 seconds without stopping it is ended. **Reset** clears the engine state (`orchestrator.py --mode reset`); it is not offered while a run is in progress.
 - **Left-over audit index:** when `audit-index.md` of an earlier audit is still in the engine state, a note next to the buttons says that a run now uses the audit recipes, and **Start run** asks first. Use **Reset** before a normal run.
-- **Outcome:** on SHIP, **Review and accept** opens the acceptance review in the item's planner session and **Review changes in git** opens the Git screen. On BLOCKED, the content of `BLOCKED.md` is shown with **Return to stage** and the stage to return to.
+- **Outcome:** on SHIP, while the item's acceptance awaits your approval, **Review and accept** opens the acceptance review in the item's planner session and **Review changes in git** opens the Git screen. On BLOCKED, the content of `BLOCKED.md` is shown with **Return to stage** and the stage to return to. The SHIP of an audit run is no evidence for acceptance: after an audit, acceptance is offered only when the item's latest loop run shipped. A blocked audit run offers no **Return to stage**.
 - **Gates:** one row per iteration, one column per gate. The columns are the gates of the governance model's loop stage in manifest order, then any other gate found in the log. A gate line that cannot be read is shown as unknown.
 - **Log:** the run log, live, filtered by **All**, **Worker**, **Reviewer** or **Gates**; **Follow** keeps the newest line in view.
 - **Ask planner about this run** sends the gate results and the log tail to the item's planner session.
-- **Run history:** the recent runs; select one to show its gates and log, **Back to current run** returns.
+- **Run history:** the ten newest runs; **Show all runs** lists the others too, **Show the newest 10** shortens the list again, and a selected older run stays in it. Select a run to show its gates and log; **Back to current run** returns. A run that was ended by force is listed as stopped.
 
 [Return to Table of Contents](#table-of-contents)
 
@@ -240,7 +240,7 @@ This screen shows and edits the project's settings in `ai/config.yaml`. `ai/conf
 | Roles | Models of the worker, the reviewer and the planner. Worker and reviewer cannot be changed while an engine run is in progress. | Worker and reviewer: next run. Planner: new sessions |
 | Gates | The command of each gate of the governance model. An empty field uses the model's own command. | Next run |
 | Loop | The limits of an engine run. An empty field shows what the engine uses without the key. | Next run |
-| Access | Folders outside `ai/` that the Logs screen and ad-hoc audits may read, and the log patterns within them. | At once |
+| Access | Folders outside `ai/` that the Logs screen and ad-hoc audits may read, and the log patterns within them; see "What the planner reads" below. | At once |
 | Testing | The test targets of the Tests screen. | At once |
 | Web GUI | Port, framework path and the tips switch, which is also on the Help screen. | Port: next start. Tips and framework path: at once |
 | Stored data | The files of `ai/chat/`, and rendering to the trace. | – |
@@ -248,6 +248,10 @@ This screen shows and edits the project's settings in `ai/config.yaml`. `ai/conf
 | Screens | The installed screens and their folders. | – |
 
 A provider's key belongs in its key settings (`api_key_env` or `api_key_keychain`), never in its `base_url`.
+
+**What the planner reads**
+
+The readable paths limit the Logs screen and ad-hoc audits. The planner reads files with the MCP servers of `ai/config.yaml`, as a rule in the whole project folder. Text that the planner reads goes to its model provider.
 
 **Layouts that Save refuses**
 
@@ -262,7 +266,7 @@ Then edit the file by hand: make the change there, or write the entry with one k
 **Rendering to the trace**
 
 - **Render to trace** writes a session as Markdown to `ai/workspace/trace/session-<uuid>.md` and then removes the original; a further session of the same work item gets `.2.md`, `.3.md` and so on. **Render all completed sessions to trace** does this for every session it can.
-- A session can be rendered when its work item is closed, no reply is running, no proposal is pending and no review is open.
+- A session can be rendered when its work item is finished (accepted, or all its documents closed), no reply is running, no proposal is pending and no review is open.
 - Kept: the messages, tool calls, proposals and reviews with their outcome, and errors, each with its time. Left out: the planner's reasoning, the results of tool calls, statistics and deleted messages.
 - Keys of the configured providers are replaced in the file. Other secrets typed into the chat are kept; read the file before you commit it.
 - The file is not committed for you; commit it on the Git screen.
@@ -294,7 +298,9 @@ The chat region holds planner sessions. Each session keeps its messages in `ai/c
 - **Work item session:** one per work item, opened from Work items (**Planner session**), from review cards and from the screens' Ask planner actions. Its context includes the item's stage report, next action and engine result. **Write with planner** opens it with the request for a draft.
 - **New session:** started with **New session** or **New work item**, for work that has no UUID yet. When you accept the first document it proposes, the work item exists.
 
-Lifecycle: a session other than the Project session can be archived (**Archive**); the **Archived** toggle lists archived sessions, which are read-only until **Restore**; **Delete permanently** removes one. When a session grows beyond the model's context window, its oldest messages are summarised in the request; proposals and decisions are kept.
+Documents proposed in a work item session belong to that work item, also when the planner names no UUID; the card shows the UUID. Exception: another document of the kind that started the item, as a rule an issue, starts a new work item. A second document of another kind is refused; the planner then proposes a revision of the existing one.
+
+Lifecycle: a session other than the Project session can be archived (**Archive**), a work item session once its work item is finished; the **Archived** toggle lists archived sessions, which are read-only until **Restore**; **Delete permanently** removes one. When a session grows beyond the model's context window, its oldest messages are summarised in the request; proposals and decisions are kept.
 
 Proposals: the planner proposes with its proposal tools; it never writes a file, approves or runs a command. A proposal card shows what would change and offers **Accept** and **Reject**; a document proposal also has **Show in Documents**, where you can edit it, and a commit proposal has **Edit message**. Accept runs the same checks as the Documents screen and writes the file; your decision reaches the planner with your next message.
 
@@ -336,6 +342,7 @@ Typical messages to the planner, in the session named:
 | The start command reports a missing module | The interpreter lacks the GUI's packages. Install `ai/webui/requirements.txt` into the interpreter named by `webui.python`, or set `$AIGO_PYTHON`. |
 | A screen shows "could not be loaded" with a manifest error | `ai/governance/<name>/manifest.yaml` is invalid; the message names the file and field. Fix the manifest or propagate the framework again. |
 | The planner does not answer, or a model is marked unavailable | The provider is unreachable or the model is not loaded. Check the chat drawer's Model tab, load the model or choose another one. |
+| A reply ends with "No answer: …" | Either the planner asked for another tool call after the limit of tool rounds, or the model returned an empty reply. Send a message to continue; the number of tool rounds is set in the chat drawer. |
 | Start run is not offered for an item | The item's loop stage is not ready (a document or approval is missing), the item is paused in the task register, or a run is in progress. The Dashboard's Waiting for you and the item's next action name the missing step. |
 | Run tests is disabled | An engine run is in progress, or another test run is running. |
 | A stage stays awaiting approval after you approved | The approval was recorded for other file contents; a later edit reset it. Open Review and approve again. |
@@ -358,6 +365,7 @@ Typical messages to the planner, in the session named:
 | 1.4 | 2026-12-22 | §3.0: badges, a new proposal opens in Documents; §4.0: project summary, load state, buttons of Waiting for you, notices, Activity; §5.0: stage actions, related documents; §6.0, §15.0: Show in Documents, buttons of the cards; §8.0: chosen item, headings; §10.0: audits on the Dashboard; control names checked against the screens (change-3a3db5d6 FR-08, after change-a4efecdd) |
 | 1.5 | 2026-12-22 | §10.0: a heading without text, a repeated key; §17.0: links in the engine's state folder, test run records (change-ee853b77 FR-01, FR-03, FR-07, after change-a4efecdd) |
 | 1.6 | 2026-12-23 | §10.0: a heading with a subheading is not listed; §17.0: the engine follows no link in its state folder (change-9981cccd FR-01, audit-ee853b77 O-07, after change-a4efecdd) |
+| 1.7 | 2026-12-24 | §7.0: removal of a row; §8.0: buttons after an audit run, run history; §13.0: what the planner reads, sessions of finished items; §15.0: proposals of a work item session, archiving; §17.0: a reply without an answer (change-78bead3c FR-01 to FR-03, FR-05 to FR-07) |
 
 ---
 
