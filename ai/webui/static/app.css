@@ -128,11 +128,13 @@ aside.collapsed .cbody{display:none}
 aside.lists:not(.collapsed){width:540px}
 @media(max-width:900px){aside.lists:not(.collapsed){width:420px}}
 body.stack aside.lists:not(.collapsed){width:auto}
-.cses{display:flex;flex-direction:column;gap:6px;padding:8px 10px;width:180px;flex:none;overflow:auto;border-right:1px solid var(--border)}
+/* change-78bead3c (FR-07): only the list of sessions scrolls; heading, buttons and search field stay in place */
+.cses{display:flex;flex-direction:column;gap:6px;padding:8px 10px;width:180px;flex:none;overflow:hidden;border-right:1px solid var(--border)}
+.cses>*{flex:none}
 .cses[hidden]{display:none}
 body.stack .cses{width:220px}
-.sess{display:flex;flex-direction:column;gap:2px}
-.sess button{font:inherit;font-size:12.5px;text-align:left;border:0;border-radius:5px;background:none;color:var(--fg);padding:4px 6px;cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sess{display:flex;flex-direction:column;gap:2px;flex:1 1 auto;min-height:0;overflow:auto}
+.sess button{flex:none;font:inherit;font-size:12.5px;text-align:left;border:0;border-radius:5px;background:none;color:var(--fg);padding:4px 6px;cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sess button.on{background:var(--bg);color:var(--accent);font-weight:600}
 .sess .when{display:block;font-size:11px;color:var(--muted);font-weight:400}
 .cmain{display:flex;flex-direction:column;flex:1 1 auto;min-height:0;min-width:0}

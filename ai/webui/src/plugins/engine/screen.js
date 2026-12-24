@@ -37,7 +37,8 @@
 
   change-78bead3c (FR-05): 'Review and accept' is offered only while the
   item's acceptance awaits approval (accept_open); a BLOCKED audit run has no
-  'Return to stage'.
+  'Return to stage'. (FR-07): the run history shows the HISTORY_ROWS newest
+  runs and the selected one; a button below shows all.
 
   Prototype-only controls are not built (design §7.13).
   Actions run through runBusy; text is set with textContent only; no inline
@@ -51,6 +52,7 @@ const INDEX_LEFT = 'audit-index.md is in the engine state: a run now uses the au
 const AUDIT_TASK = /^audit-.+-task\.md$/;  // change-78bead3c (FR-05): as services/items.py audit_run
 const LINE = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2},\d+ [A-Z]+ (.*)$/;
 const KEEP_LINES = 5000;
+const HISTORY_ROWS = 10;  // change-78bead3c (FR-07)
 const ASK_LINES = 40;
 const STATUS_CLASS = { running: 's-run', ship: 's-done', blocked: 's-blocked', stopped: 's-blocked' };
 const STATUS_LABEL = { ship: 'SHIP', blocked: 'BLOCKED' };
@@ -128,6 +130,7 @@ export async function render(api) {
     run: null, lines: [], from: 0, filter: 'all', follow: true,
     pick: { task: '', worker: '', reviewer: '', stage: '' }, error: '', drawn: null,
     wanted: (api.params && api.params.run) || null, gone: '', reveal: false,  // change-a4efecdd (FR-02)
+    allRuns: false,  // change-78bead3c (FR-07): the whole run history, until the screen is opened anew
     wantedTask: (api.params && api.params.uuid) || null, notReady: '',  // change-3a3db5d6 (FR-04)
   };
 
@@ -194,7 +197,7 @@ export async function render(api) {
     if (api.active && !api.active()) return;
     if (interacting()) { afterInteraction(redraw); return; }
     const key = JSON.stringify([ui.status, ui.runs, ui.models, ui.view, ui.run && ui.run.run, ui.run && ui.run.gates,
-      ui.lines.length, ui.from, ui.filter, ui.follow, ui.error, ui.gone, ui.notReady, ui.reveal]);
+      ui.lines.length, ui.from, ui.filter, ui.follow, ui.error, ui.gone, ui.notReady, ui.reveal, ui.allRuns]);
     if (key === ui.drawn) return;
     ui.drawn = key;
     draw();
@@ -465,7 +468,8 @@ export async function render(api) {
     const thead = el('thead');
     thead.append(head);
     const body = el('tbody');
-    for (const r of ui.runs) {
+    // change-78bead3c (FR-07): a selected older run stays in the list
+    for (const r of ui.runs.filter((x, i) => ui.allRuns || i < HISTORY_ROWS || x.id === shownId())) {
       const tr = el('tr', `click ${r.id === shownId() ? 'sel' : ''}`.trim());
       const outcome = el('td');
       outcome.append(chip(r.outcome, OUTCOME_CLASS[r.outcome] || (r.outcome === 'BLOCKED' ? 's-blocked' : ''), outcomeTip(r.outcome)));
@@ -482,6 +486,12 @@ export async function render(api) {
     }
     table.append(thead, body);
     card.append(table);
+    if (ui.runs.length > HISTORY_ROWS) {
+      const row = el('div', 'row');
+      row.append(button(ui.allRuns ? `Show the newest ${HISTORY_ROWS}` : `Show all runs (${ui.runs.length})`, 'b sm',
+        () => { ui.allRuns = !ui.allRuns; redraw(); }));
+      card.append(row);
+    }
     return card;
   }
 

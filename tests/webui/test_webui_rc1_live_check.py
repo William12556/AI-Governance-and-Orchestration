@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 
 import pytest
 
@@ -27,7 +28,7 @@ from services import writer
 from test_webui_chat_alternation import mistral_alternation
 from test_webui_documents_proposals import events_of, make_app, post, wait_idle, yaml_of
 from test_webui_documents_proposals import root  # noqa: F401 - fixture
-from test_webui_hardening_screens import (ENGINE, ENGINE_GETS, TESTS_GETS, needs_node, overview_data, page,
+from test_webui_hardening_screens import (ENGINE, ENGINE_GETS, STATIC, TESTS_GETS, needs_node, overview_data, page,
                                           run_record)
 from test_webui_settings import screen
 from webui_support import headers, with_client
@@ -624,3 +625,69 @@ out.parts = all().find(n => n.className === 'card').textContent;
 """)
     before, _, after = out["parts"].partition(ACCESS_NOTE)
     assert "src/" in before and after.startswith("Log patterns")
+
+
+# --- R7 (FR-07): run history and session list ---
+
+def many_runs(n):
+    """n runs, newest first; the number in the id is the run's age."""
+    return [{"id": f"engine_20261224-{100000 - i}", "started": "2026-12-24T10:00:00", "task": None, "outcome": "SHIPPED",
+             "iterations": 1, "models": None, "log": "x.LOG"} for i in range(n)]
+
+
+def history(tmp_path, n, script, deps=None):
+    listed = many_runs(n)
+    gets = {**ENGINE_GETS, "/api/engine/runs": {"runs": listed},
+            "/api/engine/": {**ENGINE, "engine": {**ENGINE["engine"], "status": "ship"}, "current_run": None},
+            **{f"/api/engine/runs/{r['id']}": {"run": r, "gates": [], "log": [], "from": 0} for r in listed}}
+    return [r["id"] for r in listed], page(tmp_path, "engine", gets, HISTORY_JS + script, deps)
+
+
+HISTORY_JS = r"""
+const toggle = () => all().find(n => n.tagName === 'BUTTON' && /^Show (all runs|the newest)/.test(n.textContent));
+const now = () => ({ runs: rows().map(n => n.dataset.run).filter(Boolean), button: toggle()?.textContent ?? null });
+out.first = now();
+"""
+
+
+@needs_node
+@pytest.mark.parametrize("n", [0, 9, 10, 11, 30])
+def test_r7_the_run_history(tmp_path, n):
+    ids, out = history(tmp_path, n, r"""
+if (toggle()) {
+  await click(toggle()); out.all = now();
+  await emit('state', { areas: ['engine'] }); out.redrawn = now();
+  await click(toggle()); out.newest = now();
+}
+""")
+    if n <= 10:
+        assert out == {"first": {"runs": ids, "button": None}}
+        return
+    short, whole = {"runs": ids[:10], "button": f"Show all runs ({n})"}, {"runs": ids, "button": "Show the newest 10"}
+    assert out == {"first": short, "all": whole, "redrawn": whole, "newest": short}
+
+
+@needs_node
+def test_r7_a_selected_older_run_stays_visible(tmp_path):
+    ids = [r["id"] for r in many_runs(30)]
+    assert history(tmp_path, 30, "", {"run": ids[20]})[1]["first"]["runs"] == ids[:10] + [ids[20]]
+    _, out = history(tmp_path, 30, r"""
+await click(toggle());
+await click(rows().find(n => n.dataset.run === '%s'));
+await click(toggle()); out.closed = now();
+await click(rows().find(n => n.dataset.run === '%s')); out.newer = now();
+""" % (ids[25], ids[1]))
+    assert out["closed"] == {"runs": ids[:10] + [ids[25]], "button": "Show all runs (30)"}
+    assert out["newer"]["runs"] == ids[:10]
+
+
+def test_r7_only_the_session_list_scrolls():
+    """Static check; the layout with 60 sessions and a long title was measured in a browser (report-78bead3c §3)."""
+    css = (STATIC / "app.css").read_text(encoding="utf-8")
+    pane, listed, button = (re.search(rf"^{re.escape(s)}\{{([^}}]*)\}}", css, re.M).group(1).split(";")
+                            for s in (".cses", ".sess", ".sess button"))
+    assert "overflow:hidden" in pane and "overflow:auto" not in pane
+    assert {"flex:1 1 auto", "min-height:0", "overflow:auto"} <= set(listed)
+    assert "flex:none" in button
+    assert re.search(r"^\.cses>\*\{flex:none\}", css, re.M) and css.index(".cses>*{") < css.index("\n.sess{")
+    assert "overflow" not in re.search(r"^body\.stack \.cses\{([^}]*)\}", css, re.M).group(1)
