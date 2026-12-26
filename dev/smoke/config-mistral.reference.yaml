@@ -2,7 +2,7 @@
 # Mistral API.
 #
 # Pass this file directly with --config (run from dev/smoke). Do not copy it
-# into ai/: bin/propagate.sh relocates undeclared files there to ai-local/.
+# into ai/: bin/propagate.sh relocates undeclared files there to ai/deprecated/.
 # Identical to
 # config.reference.yaml except for the providers: and roles: blocks and the
 # context window entry for the API reviewer. With roles: present, the omlx:
