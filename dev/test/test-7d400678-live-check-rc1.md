@@ -16,6 +16,7 @@ Created: 2026 December 23
 - [10.0 Device Test](#100-device-test)
 - [11.0 Key Scan and Clean-up](#110-key-scan-and-clean-up)
 - [12.0 Results](#120-results)
+- [13.0 Short Check After the Corrections](#130-short-check-after-the-corrections)
 - [References](#references)
 - [Version History](#version-history)
 
@@ -372,6 +373,28 @@ LC7-08 and LC7-09 are assessed as defects of medium severity: in the normal work
 
 ---
 
+## 13.0 Short Check After the Corrections
+
+Confirms change-78bead3c and change-69f29917 in use. Start condition: both changes audited, the suite passed on macOS. The planner works in the built-in browser; the operator does the steps in the Terminal.
+
+- [ ] **R1 Propagate (operator).** Expected in the preview: `move ai-local/ -> ai/deprecated/ (quarantine folder)`, the note that the entry `ai-local/` in `.gitignore` is no longer needed, framework files, governance source 12.20 and target 12.19, no other relocation. After the run: `ai-local/` is gone, its files and its log are in `ai/deprecated/`, and `git status` shows nothing of that folder.
+- [ ] **R2 Second run (operator).** The same command again. Expected: "Target is up to date."
+- [ ] **R3 Commit the propagation; start the GUI (operator).** The entry `ai-local/` is taken out of `.gitignore`.
+- [ ] **R4 Screens (FR-06, FR-07).** Engine: at most ten runs and **Show all runs**. Chat: only the list of sessions scrolls. Tests: the preview for target `pi` shows an entered path in the ssh command. Settings, Access: the text limits the paths to Logs and ad-hoc audits.
+- [ ] **R5 Work item (FR-01).** A small new work item up to the approved prompt, each document written in the item's session. Expected: every document has the item's UUID, also when the planner leaves it out.
+- [ ] **R6 Audit before the first loop run (FR-04, FR-05).** An ad-hoc audit of the item with one entry in the index. Expected: the entry is in the report, no valid append is refused, and after SHIP the Engine screen offers no **Review and accept**.
+- [ ] **R7 Loop run and acceptance (FR-03, FR-05).** Run to SHIP. Expected: **Review and accept** is offered. After the acceptance the register row is gone, and **Render to trace** is available for the session.
+- [ ] **R8 Reply without an answer (FR-02).** A new session with a task that needs more tool rounds than the limit. Expected: a notice with the reason; the next message is answered.
+- [ ] **R9 Clean-up.** Close the item's documents, Reset, commit, key scan as in K1 and K2.
+
+| Step | Result |
+|---|---|
+| R1–R9 | Open |
+
+[Return to Table of Contents](#table-of-contents)
+
+---
+
 ## References
 
 No external sources were used.
@@ -390,6 +413,7 @@ No external sources were used.
 | 1.3 | 2026-12-23 | §12.0: results of P1 to W3; §12.1 Observations |
 | 1.4 | 2026-12-24 | §12.0: results of all steps, check complete; §12.1: LC7-08 to LC7-21, assessment |
 | 1.5 | 2026-12-26 | §2.0 P3: `ai-local/` is not committed (governance P10.2, P10.6; report-a2b5b289 Finding 1). The run of 2026-12-23 had committed it in solax-modbus 49a7ebc; it is taken out of the repository there |
+| 1.6 | 2026-12-26 | §13.0: short check of change-78bead3c and change-69f29917 |
 
 ---
 
