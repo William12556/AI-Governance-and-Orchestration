@@ -26,6 +26,9 @@
 #   - ai/deprecated/RELOCATED.md logs every move and copy, labelled 'retired
 #     framework file' (safe to delete), 'project content' or 'local
 #     modification'. Review ai/deprecated/ and delete what is not needed.
+#   - ai/deprecated/.gitignore keeps the folder out of git without an entry in
+#     the project's own .gitignore. It is created when missing; an existing one
+#     is never changed (change-69f29917, FR-02).
 #   - Refuses a target still in the pre-5bcd46ad layout (ai/ael/ or a file
 #     at ai/governance.md); run bin/migrate-layout.sh first (change-5bcd46ad).
 #   - Seeds ai/config.yaml, ai/context.md and ai/task.md when absent, from
@@ -432,8 +435,18 @@ STAMP="$(date +%Y%m%d-%H%M%S)"
 PLAN_ERR=""
 IDX=0
 
+# change-69f29917 (FR-02): names directly in ai/deprecated/ that belong to the
+# quarantine itself, in every letter case; no relocated file gets one.
+is_reserved() {
+    case "$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')" in
+        relocated.md|.gitignore) return 0 ;;
+    esac
+    return 1
+}
+
 check_dir_chain() {
     local cur="${LOCAL_ROOT}" part rest="$1"
+    is_reserved "${rest%%/*}" && return 1
     while [[ -n "${rest}" && "${rest}" != "." ]]; do
         part="${rest%%/*}"
         if [[ "${rest}" == */* ]]; then rest="${rest#*/}"; else rest=""; fi
@@ -446,7 +459,7 @@ check_dir_chain() {
 dest_for() {
     local rel="$1" dst="$1" n=0
     IDX=$((IDX + 1))
-    while [[ "${dst}" == "${LOG_NAME}" || -e "${LOCAL_ROOT}/${dst}" || -L "${LOCAL_ROOT}/${dst}" ]]; do
+    while is_reserved "${dst}" || [[ -e "${LOCAL_ROOT}/${dst}" || -L "${LOCAL_ROOT}/${dst}" ]]; do
         n=$((n + 1))
         dst="${rel}.relocated-${STAMP}-${IDX}-${n}"
     done
@@ -601,12 +614,27 @@ else
     fi
 fi
 
+# --- Quarantine folder (change-69f29917, FR-02) --------------------------------
+# The rule for git comes before the first file. A run that relocates nothing
+# does not create the folder, but adds a missing rule to an existing one.
+
+make_quarantine() {
+    local rule="${LOCAL_ROOT}/.gitignore"
+    mkdir -p -- "${LOCAL_ROOT}" || return 1
+    [[ -e "${rule}" || -L "${rule}" ]] && return 0
+    printf '%s\n' "# Relocated by AI-G&O propagation; review, then delete. Nothing here is committed (governance P10.6)." \
+        '*' > "${rule}"
+}
+
+if [[ "${CAND_COUNT}" -gt 0 || "${BACKUP_COUNT}" -gt 0 || -d "${LOCAL_ROOT}" ]]; then
+    make_quarantine || { echo "Error: cannot create ${LOCAL_DIR}/ or its .gitignore. Nothing applied." >&2; exit 3; }
+fi
+
 # --- Relocate and back up ----------------------------------------------------
 # Before the copy. Each row is logged before its action; a failed action is
 # logged as such and stops the run before the copy (exit 3).
 
 if [[ "${CAND_COUNT}" -gt 0 || "${BACKUP_COUNT}" -gt 0 ]]; then
-    mkdir -p "${LOCAL_ROOT}" || { echo "Error: cannot create ${LOCAL_ROOT}. Nothing applied." >&2; exit 3; }
     if [[ ! -f "${LOG}" ]]; then
         {
             echo "# Relocated from ai/"
@@ -675,6 +703,13 @@ if [[ "${CAND_COUNT}" -gt 0 || "${BACKUP_COUNT}" -gt 0 ]]; then
     done < <(cd "${PROJECT_AI}" && find . -mindepth 1 \( -path ./workspace -o -path ./state -o -path ./logs \
                  -o -path ./deprecated \) -prune -o -type d -empty -print0 | LC_ALL=C sort -rz)
     echo ""
+fi
+
+# change-69f29917 (FR-02): an own .gitignore in ai/deprecated/ may let git see the
+# folder. That file itself is not reported.
+if [[ "${IN_GIT}" == "true" && -d "${LOCAL_ROOT}" ]] \
+   && [[ -n "$(git -C "${LOCAL_ROOT}" ls-files --others --exclude-standard -- . ':!.gitignore' 2>/dev/null || true)" ]]; then
+    echo "WARNING: ${LOCAL_DIR}/ is not ignored now. Check before committing."
 fi
 
 # --- Propagate ---------------------------------------------------------------

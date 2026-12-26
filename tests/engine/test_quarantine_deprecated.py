@@ -321,3 +321,80 @@ def test_q1_without_a_change_during_the_prompt_the_run_applies(world):
     code, text = _at_prompt(world, lambda: None)
     assert code == 0, text
     assert (world.project / "ai/deprecated/notes.md").read_text() == "mine\n"
+
+
+# --- Q2 (FR-02): the rule for git ----------------------------------------------------------------
+
+def test_q2_git_shows_nothing_of_the_folder(world):
+    world.project_git()
+    _write(world.project, {"ai/notes.md": "mine\n", "ai/a/.gitignore": "!*\n"})
+    proc = world.run()
+    rule = (world.project / "ai/deprecated/.gitignore").read_text().splitlines()
+    assert len(rule) == 2 and rule[0].startswith("#") and rule[1] == "*"
+    assert (world.project / "ai/deprecated/notes.md").is_file()
+    assert world.status() == [] and "WARNING: ai/deprecated" not in proc.stdout
+    assert not (world.project / ".gitignore").exists()
+
+
+def test_q2_own_gitignore_stays_and_gives_the_warning(world):
+    world.project_git()
+    _write(world.project, {"ai/notes.md": "mine\n", "ai/deprecated/.gitignore": "# nothing\n"})
+    proc = world.run()
+    assert (world.project / "ai/deprecated/.gitignore").read_text() == "# nothing\n"
+    assert "WARNING: ai/deprecated/ is not ignored now. Check before committing." in proc.stdout
+
+
+def test_q2_own_gitignore_that_ignores_the_content_gives_no_warning(world):
+    world.project_git()
+    _write(world.project, {"ai/notes.md": "mine\n", "ai/deprecated/.gitignore": "*\n!.gitignore\n"})
+    assert "WARNING" not in world.run().stdout
+    assert (world.project / "ai/deprecated/.gitignore").read_text() == "*\n!.gitignore\n"
+
+
+def test_q2_a_link_named_gitignore_stays(world):
+    (world.project / "ai/deprecated").mkdir()
+    (world.project / "ai/deprecated/.gitignore").symlink_to("nowhere")
+    _write(world.project, {"ai/notes.md": "mine\n"})
+    world.run()
+    assert os.readlink(world.project / "ai/deprecated/.gitignore") == "nowhere"
+    assert not (world.project / "ai/deprecated/nowhere").exists()
+
+
+def test_q2_a_missing_rule_is_added_by_a_run_that_only_updates(world):
+    world.project_git()
+    _write(world.project, {"ai/deprecated/x.md": "x\n"})
+    world.run()  # up to date: nothing is applied, so nothing is written
+    assert not (world.project / "ai/deprecated/.gitignore").exists()
+    _write(world.root, {"ai/engine/new.py": "new\n"})
+    world.run()
+    assert (world.project / "ai/deprecated/.gitignore").read_text().endswith("\n*\n")
+    assert world.status() == ["?? ai/engine/new.py"]
+
+
+def test_q2_a_run_that_relocates_nothing_creates_no_folder(world):
+    _write(world.root, {"ai/engine/new.py": "new\n"})
+    world.run()
+    assert (world.project / "ai/engine/new.py").is_file()
+    assert not (world.project / "ai/deprecated").exists()
+
+
+def test_q2_without_git(world):
+    _write(world.project, {"ai/notes.md": "mine\n"})
+    proc = world.run()
+    assert (world.project / "ai/deprecated/.gitignore").is_file()
+    assert "WARNING: ai/deprecated" not in proc.stdout and proc.stderr == ""
+
+
+def test_q2_a_relocated_gitignore_does_not_take_the_place_of_the_rule(world):
+    world.project_git()
+    _write(world.project, {"ai/.gitignore": "!*\n", "ai/notes.md": "mine\n"})
+    world.run()
+    folder = world.project / "ai/deprecated"
+    assert (folder / ".gitignore").read_text().endswith("\n*\n")
+    assert [p.read_text() for p in folder.glob(".gitignore.relocated-*")] == ["!*\n"]
+    assert world.status() == []
+
+
+def test_q2_a_folder_with_a_reserved_name_is_refused(world):
+    _write(world.project, {"ai/.gitignore/a.md": "a\n"})
+    _refused(world, "a path component is a file or symlink")
