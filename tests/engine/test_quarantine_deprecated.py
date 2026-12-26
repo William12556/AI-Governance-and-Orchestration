@@ -103,7 +103,7 @@ class World:
 
     def commit(self, where, message="state"):
         self.git(where, "add", "-A")
-        self.git(where, "commit", "-q", "-m", message)
+        self.git(where, "commit", "-q", "--allow-empty", "-m", message)
 
     def project_git(self, ignore=None):
         if ignore is not None:
@@ -663,3 +663,113 @@ def test_q3_failure_of_a_destination_that_cannot_be_written(world, closed):
         _everything_once(world, content)
     finally:
         os.chmod(world.project / closed, 0o755)
+
+
+# --- Q4 (FR-04): the other scripts (the tar list of release.sh: test_release_script.py) ----------
+
+def _old_layout(world):
+    """The project in the layout before change-5bcd46ad."""
+    shutil.rmtree(world.project / "ai")
+    _write(world.project, {"ai/ael/config.yaml": 'loop:\n  state_dir: "ai/state/ralph"\n', "ai/ael/src/run.py": "ael\n",
+                           "ai/governance.md": "old\n", "ai/src/govwatch.py": "watch\n", "ai/templates/T.md": "t\n"})
+    world.project_git()
+
+
+RETIRED = {"ael/src/run.py": "ael\n", "governance.md": "old\n", "src/govwatch.py": "watch\n", "templates/T.md": "t\n"}
+
+
+def _retired(world):
+    folder = world.project / "ai/deprecated/retired-5bcd46ad"
+    return {p.relative_to(folder).as_posix(): p.read_text() for p in folder.rglob("*") if p.is_file()}
+
+
+@pytest.mark.parametrize("with_old", [False, True])
+def test_q4_migrate_layout_then_propagate(world, with_old):
+    _old_layout(world)
+    content = {}
+    if with_old:  # with a destination name that this migration uses too
+        content = _old(world, {"retired-5bcd46ad/governance.md": "earlier\n"})
+        world.commit(world.project, "ai-local")
+    before = _tree(world.project)
+    plan = world.script("migrate-layout.sh")
+    assert plan.returncode == 0 and "move   ai/ael -> ai/deprecated/retired-5bcd46ad/ael" in plan.stdout
+    assert _tree(world.project) == before
+    outside = _outside(world.project)
+    proc = world.script("migrate-layout.sh", "--apply")
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert _outside(world.project) == outside and _retired(world) == RETIRED
+    assert (world.project / "ai/config.yaml").read_text() == 'loop:\n  state_dir: "ai/state"\n'
+    assert (world.project / "ai/deprecated/.gitignore").read_text().endswith("\n*\n")
+    assert not [line for line in world.status() if "deprecated" in line]
+    assert ["ai/ael", "ai/deprecated/retired-5bcd46ad/ael", "retired framework path (contents not verified)"] in [
+        row[1:4] for row in world.rows()]
+
+    world.run("--yes", "--allow-major")
+    assert _retired(world) == RETIRED and (world.project / "ai/engine/run.py").read_text() == "second\n"
+    if with_old:
+        _moved_as_folder(world, content)
+    assert "Target is up to date" in world.run().stdout
+
+
+def test_q4_log_header_and_rule_are_those_of_propagate():
+    texts = [(REPO / "bin" / name).read_text() for name in ("propagate.sh", "migrate-layout.sh")]
+    headers = [re.search(r'^        echo "# Relocated from ai/"\n(?:        echo .*\n)+', t, re.M).group(0) for t in texts]
+    rules = [re.search(r'"# Relocated by .*"', t).group(0) for t in texts]
+    assert headers[0] == headers[1] and rules[0] == rules[1]
+
+
+@pytest.mark.parametrize("obstacle, message", [
+    ("link", "ai/deprecated: is a symlink or not a folder"), ("file", "ai/deprecated: is a symlink or not a folder"),
+    ("log", "ai/deprecated/RELOCATED.md: exists but is not a regular file"),
+    ("case", "differs from ai/deprecated only by letter case"),
+    ("inner link", "ai/deprecated/retired-5bcd46ad: is a symlink or not a folder"),
+    ("name", "ai/deprecated/retired-5bcd46ad/governance.md already exists")])
+def test_q4_migrate_layout_refusals(world, tmp_path, obstacle, message):
+    _old_layout(world)
+    folder = world.project / "ai/deprecated"
+    (tmp_path / "elsewhere").mkdir()
+    if obstacle == "link":
+        folder.symlink_to(tmp_path / "elsewhere")
+    elif obstacle == "file":
+        folder.write_text("a file\n")
+    elif obstacle == "case":
+        _write(world.project, {"ai/Deprecated/a.md": "a\n"})
+    else:
+        folder.mkdir()
+        if obstacle == "log":
+            (folder / "RELOCATED.md").mkdir()
+        elif obstacle == "inner link":
+            (folder / "retired-5bcd46ad").symlink_to(tmp_path / "elsewhere")
+        else:
+            _write(folder, {"retired-5bcd46ad/governance.md": "earlier\n"})
+    world.commit(world.project)
+    before = _tree(world.project)
+    proc = world.script("migrate-layout.sh", "--apply")
+    assert proc.returncode == 3 and message in proc.stderr, proc.stdout + proc.stderr
+    assert _tree(world.project) == before and list((tmp_path / "elsewhere").iterdir()) == []
+
+
+def test_q4_migrate_layout_checks_uncommitted_changes_first(world):
+    _old_layout(world)
+    _write(world.project, {"ai/governance.md": "edited\n"})
+    proc = world.script("migrate-layout.sh", "--apply")
+    assert proc.returncode == 3 and "uncommitted changes under ai/" in proc.stderr
+    assert not (world.project / "ai/deprecated").exists()
+
+
+def test_q4_migrate_terms_leaves_out_only_ai_deprecated(world):
+    term = "the Strategic Domain\n"
+    _write(world.root, {"ai/deprecated/a.md": term, "ai/engine/deprecated/b.md": term, "docs/deprecated/c.md": term,
+                        "docs/ai/deprecated/d.md": term, "ai/ai-local/e.md": term})
+    terms = [sys.executable, str(world.root / "bin/migrate-terms.py")]
+    proc = subprocess.run([*terms, "--apply"], capture_output=True, text=True)
+    assert proc.returncode == 0, proc.stderr
+    changed = {p for p in ("ai/deprecated/a.md", "ai/engine/deprecated/b.md", "docs/deprecated/c.md",
+                           "docs/ai/deprecated/d.md", "ai/ai-local/e.md") if (world.root / p).read_text() != term}
+    assert changed == {"ai/engine/deprecated/b.md", "docs/deprecated/c.md", "docs/ai/deprecated/d.md"}
+
+    _write(world.project, {"ai/deprecated/a.md": term, "ai/workspace/deprecated/b.md": term, "deprecated/c.md": term,
+                           "ai-local/d.md": term})
+    proc = subprocess.run([*terms, "--scan", str(world.project)], capture_output=True, text=True)
+    assert {line.split(":")[0] for line in proc.stdout.splitlines()[:-1]} == {
+        "ai/workspace/deprecated/b.md", "deprecated/c.md"}

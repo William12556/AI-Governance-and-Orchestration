@@ -14,9 +14,13 @@
 #   - Retired framework paths (ai/ael/, ai/governance.md, ai/workflow.md,
 #     ai/primer.md, ai/templates/, ai/skills/, ai/doc/, ai/index.md,
 #     ai/src/govwatch.py, ai/src/requirements-govwatch.txt) move to
-#     ai-local/retired-5bcd46ad/ and are logged in ai-local/RELOCATED.md.
+#     ai/deprecated/retired-5bcd46ad/ and are logged in
+#     ai/deprecated/RELOCATED.md. ai/deprecated/.gitignore keeps the folder out
+#     of git (change-69f29917, FR-04).
 #     Rows are labelled 'retired framework path (contents not verified)':
 #     a moved directory may hold project files, so review before deleting.
+#   - An existing ai-local/, the former place of these files, is left for
+#     bin/propagate.sh, which moves it into ai/deprecated/.
 #   - Never deletes, never overwrites (mv -n; every destination checked first).
 #   - In a git work tree, refuses uncommitted changes under ai/.
 #   - ai/state/ralph/ (runtime state) is left in place and reported.
@@ -42,7 +46,8 @@ fi
 
 PROJECT_ROOT="$(cd "${POSITIONAL[0]}" && pwd)"
 AI="${PROJECT_ROOT}/ai"
-LOCAL="${PROJECT_ROOT}/ai-local"
+# change-69f29917 (FR-04): the quarantine is inside ai/, as in propagate.sh.
+LOCAL="${AI}/deprecated"
 RETIRED_REL="retired-5bcd46ad"
 LOG="${LOCAL}/RELOCATED.md"
 
@@ -76,12 +81,26 @@ for rel in "${RETIRED[@]}"; do
     [[ -e "${AI}/${rel}" || -L "${AI}/${rel}" ]] || continue
     dst="${LOCAL}/${RETIRED_REL}/${rel}"
     if [[ -e "${dst}" || -L "${dst}" ]]; then
-        ERR+="  ai-local/${RETIRED_REL}/${rel} already exists"$'\n'
+        ERR+="  ai/deprecated/${RETIRED_REL}/${rel} already exists"$'\n'
     fi
     MOVES+=("${rel}" "${dst}")
 done
-if [[ -L "${LOCAL}" || ( -e "${LOCAL}" && ! -d "${LOCAL}" ) ]]; then
-    ERR+="  ai-local is not a directory"$'\n'
+# change-69f29917 (FR-04): the refusals of propagate.sh. A link in the path would
+# lead out of ai/.
+for d in "${LOCAL}" "${LOCAL}/${RETIRED_REL}" "${LOCAL}/${RETIRED_REL}/src"; do
+    if [[ -L "${d}" || ( -e "${d}" && ! -d "${d}" ) ]]; then
+        ERR+="  ${d#"${PROJECT_ROOT}/"}: is a symlink or not a folder; resolve manually"$'\n'
+        break
+    fi
+done
+for d in "${AI}"/*; do
+    if [[ "${d##*/}" != "deprecated" \
+          && "$(printf '%s' "${d##*/}" | tr '[:upper:]' '[:lower:]')" == "deprecated" ]]; then
+        ERR+="  ai/${d##*/}: differs from ai/deprecated only by letter case; rename manually"$'\n'
+    fi
+done
+if [[ -e "${LOG}" || -L "${LOG}" ]] && [[ ! -f "${LOG}" || -L "${LOG}" ]]; then
+    ERR+="  ai/deprecated/RELOCATED.md: exists but is not a regular file"$'\n'
 fi
 
 echo "=== Plan: ${AI} ==="
@@ -136,9 +155,22 @@ fi
 # --- Apply ---------------------------------------------------------------------
 
 mkdir -p "${LOCAL}/${RETIRED_REL}"
+# change-69f29917 (FR-04): the rule for git and the log header of propagate.sh.
+if [[ ! -e "${LOCAL}/.gitignore" && ! -L "${LOCAL}/.gitignore" ]]; then
+    printf '%s\n' "# Relocated by AI-G&O propagation; review, then delete. Nothing here is committed (governance P10.6)." \
+        '*' > "${LOCAL}/.gitignore"
+fi
 if [[ ! -f "${LOG}" ]]; then
     {
         echo "# Relocated from ai/"
+        echo ""
+        echo "Files moved or copied from their place in ai/ to ai/deprecated/ by AI-G&O"
+        echo "bin/propagate.sh and bin/migrate-layout.sh (governance P10.6)."
+        echo "'retired framework file': content matches framework history at that path; safe to delete."
+        echo "'project content': review, then keep elsewhere or delete."
+        echo "'local modification': an edited framework file, saved before propagation overwrote it."
+        echo "'retired framework path (contents not verified)': moved by the layout migration; review before deleting."
+        echo "'quarantine folder': the former ai-local/, moved here."
         echo ""
         echo "| Date | From | To | Label | Note |"
         echo "|---|---|---|---|---|"
@@ -150,7 +182,7 @@ while [[ ${i} -lt ${#MOVES[@]} ]]; do
     mkdir -p "$(dirname -- "${dst}")"
     mv -n -- "${src}" "${dst}"
     if [[ -e "${src}" || -L "${src}" ]]; then
-        echo "Error: could not move ai/${MOVES[i]}; stopped. Moves so far are logged in ai-local/RELOCATED.md." >&2
+        echo "Error: could not move ai/${MOVES[i]}; stopped. Moves so far are logged in ai/deprecated/RELOCATED.md." >&2
         exit 3
     fi
     if [[ "${dst}" == "${LOCAL}/"* ]]; then
@@ -167,4 +199,4 @@ fi
 
 echo ""
 echo "Done. Next: bin/propagate.sh --allow-major ${PROJECT_ROOT}"
-echo "Then review ai-local/${RETIRED_REL}/ and commit. This script deleted nothing."
+echo "Then review ai/deprecated/${RETIRED_REL}/ and commit. This script deleted nothing."

@@ -17,7 +17,7 @@ Mapping:
     anchors (<#... strategic domain>) follow their headings
 
 Excluded: closed/ folders, Version History rows (table rows starting with a
-version number), dev/, ai-local/, .git/. Template field names such as
+version number), dev/, ai/deprecated/, ai-local/, .git/. Template field names such as
 tactical_brief do not contain the terms and are unchanged.
 """
 
@@ -30,6 +30,8 @@ import sys
 
 SCOPE = ["CLAUDE.md", "README.md", "ai", "docs"]
 EXCLUDED_DIRS = {"closed", "__pycache__", ".git", "ai-local", "dev"}
+# Quarantine of bin/propagate.sh; a folder of this name elsewhere is read (change-69f29917, FR-04).
+QUARANTINE = os.path.join("ai", "deprecated")
 SUFFIXES = (".md", ".py", ".yaml", ".yml", ".sh", ".txt")
 VERSION_ROW = re.compile(r"^\|\s*\d+\.\d+")
 TERM = re.compile(r"(Strategic|Tactical) Domains?")
@@ -83,7 +85,8 @@ def iter_files(root: str, scope: list[str]):
             yield path
             continue
         for dirpath, dirnames, filenames in os.walk(path):
-            dirnames[:] = sorted(d for d in dirnames if d not in EXCLUDED_DIRS)
+            dirnames[:] = sorted(d for d in dirnames if d not in EXCLUDED_DIRS
+                                 and os.path.relpath(os.path.join(dirpath, d), root) != QUARANTINE)
             for f in sorted(filenames):
                 if f.endswith(SUFFIXES):
                     yield os.path.join(dirpath, f)
@@ -121,7 +124,7 @@ def scan(project: str) -> int:
         rel_dir = os.path.relpath(dirpath, project)
         dirnames[:] = [d for d in dirnames
                        if d not in {".git", "venv", ".venv", "node_modules", "ai-local", "__pycache__"}
-                       and os.path.normpath(os.path.join(rel_dir, d)) not in framework]
+                       and os.path.normpath(os.path.join(rel_dir, d)) not in framework | {QUARANTINE}]
         for f in filenames:
             if not f.endswith(SUFFIXES):
                 continue

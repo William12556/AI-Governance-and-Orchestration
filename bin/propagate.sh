@@ -750,6 +750,7 @@ make_log() {
         echo "'retired framework file': content matches framework history at that path; safe to delete."
         echo "'project content': review, then keep elsewhere or delete."
         echo "'local modification': an edited framework file, saved before propagation overwrote it."
+        echo "'retired framework path (contents not verified)': moved by the layout migration; review before deleting."
         echo "'quarantine folder': the former ai-local/, moved here."
         echo ""
         echo "| Date | From | To | Label | Note |"

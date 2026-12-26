@@ -69,12 +69,14 @@ echo "==> Archiving ai/ as ${ASSET}..."
 
 # change-b82c3087: ai/chat/ (GUI profiles and sessions, design-7d400678 §9.1) is project-owned.
 # change-9d647a8e (FR-05): ai/dashboard-alerts.md is no longer a project file.
+# change-69f29917 (FR-04): ai/deprecated/ is the quarantine of propagation.
 tar -cz \
     --exclude='ai/state' \
     --exclude='ai/logs' \
     --exclude='ai/config.yaml' \
     --exclude='ai/workspace' \
     --exclude='ai/chat' \
+    --exclude='ai/deprecated' \
     --exclude='__pycache__' \
     --exclude='*.pyc' \
     --exclude='*.pyo' \
