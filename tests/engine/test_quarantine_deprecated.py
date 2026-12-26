@@ -398,3 +398,268 @@ def test_q2_a_relocated_gitignore_does_not_take_the_place_of_the_rule(world):
 def test_q2_a_folder_with_a_reserved_name_is_refused(world):
     _write(world.project, {"ai/.gitignore/a.md": "a\n"})
     _refused(world, "a path component is a file or symlink")
+
+
+# --- Q3 (FR-03): the move of ai-local/ -----------------------------------------------------------
+
+OLD_LOG = f"{FIRST_LINE}\n\n| Date | From | To | Label | Note |\n|---|---|---|---|---|\n" \
+          "| 2026-11-04 | ai/src/a.py | ai-local/src/a.py | retired framework file |  |\n"
+OLD_FILES = {"RELOCATED.md": OLD_LOG, "src/a.py": "a\n", "with blank/b c.md": "b\n", "line\nfeed.md": "c\n",
+             "-n": "dash\n", "--help/-rf": "dashes\n", ".hidden": "hidden\n", "..two": "dots\n", "ä|*?.md": "signs\n"}
+MOVE_LINE = "move         ai-local/ -> ai/deprecated/ (quarantine folder)"
+NOT_OURS = "note: ai-local/ was not created by propagation; left in place"
+
+
+def _old(world, extra=None):
+    """Create ai-local/ as the former script left it; returns {name: checksum} without the log."""
+    _write(world.project / "ai-local", {**OLD_FILES, **(extra or {})})
+    (world.project / "ai-local/link").symlink_to("src/a.py")
+    (world.project / "ai-local/empty").mkdir()
+    return {k: v for k, v in _tree(world.project / "ai-local").items() if k != "RELOCATED.md"}
+
+
+def _moved_as_content(world, content):
+    now = _tree(world.project / "ai/deprecated")
+    assert not os.path.lexists(world.project / "ai-local")
+    assert {k: now.get(k) for k in content} == content
+    assert world.log().startswith(OLD_LOG)  # the rows from before are not changed
+    assert [row[1:] for row in world.rows() if "quarantine folder" in row] == [
+        ["ai-local", "ai/deprecated", "quarantine folder", "rows before this one name the former folder"]]
+
+
+def _moved_as_folder(world, content):
+    folders = [p for p in (world.project / "ai/deprecated").iterdir() if p.name.startswith("ai-local-")]
+    assert len(folders) == 1 and not os.path.lexists(world.project / "ai-local")
+    now = _tree(folders[0])
+    assert now.pop("RELOCATED.md") == hashlib.sha256(OLD_LOG.encode()).hexdigest() and now == content
+    rows = [row[1:4] for row in world.rows() if "quarantine folder" in row]
+    assert rows == [["ai-local", f"ai/deprecated/{folders[0].name}", "quarantine folder"]]
+    assert "rows before this one" not in world.log()
+    return folders[0]
+
+
+def test_q3_nothing_else_to_do_and_no_ai_deprecated(world):
+    content = _old(world)
+    outside = {k: v for k, v in _outside(world.project).items() if not k.startswith("ai-local")}
+    before = _tree(world.project)
+    preview = world.preview()
+    assert preview.returncode == 2 and MOVE_LINE in preview.stdout and "up to date" not in preview.stdout
+    assert _tree(world.project) == before
+    world.run()
+    _moved_as_content(world, content)
+    assert set(_tree(world.project / "ai/deprecated")) == {*content, "RELOCATED.md", ".gitignore"}
+    assert _outside(world.project) == outside
+    assert "Target is up to date" in world.run().stdout
+
+
+def test_q3_the_folder_holds_only_gitignore_and_ds_store(world):
+    """Both names of ai-local/ meet one: they get a free name, and the ones in ai/deprecated/ stay."""
+    content = _old(world, {".gitignore": "old rule\n", ".DS_Store": "old finder\n"})
+    for name in (".gitignore", ".DS_Store"):
+        content.pop(name)
+    _write(world.project, {"ai/deprecated/.gitignore": "*\n# mine\n", "ai/deprecated/.DS_Store": "finder\n"})
+    world.run()
+    _moved_as_content(world, content)
+    folder = world.project / "ai/deprecated"
+    assert (folder / ".gitignore").read_text() == "*\n# mine\n" and (folder / ".DS_Store").read_text() == "finder\n"
+    assert [p.read_text() for p in folder.glob(".gitignore.*")] == ["old rule\n"]
+    assert [p.read_text() for p in folder.glob(".DS_Store.*")] == ["old finder\n"]
+
+
+def test_q3_an_empty_folder_exists(world):
+    (world.project / "ai/deprecated").mkdir()
+    content = _old(world, {".gitignore": "old rule\n", ".DS_Store": "old finder\n"})
+    content.pop(".gitignore")
+    world.run()
+    _moved_as_content(world, content)
+    folder = world.project / "ai/deprecated"
+    assert (folder / ".gitignore").read_text().endswith("\n*\n")
+    assert [p.read_text() for p in folder.glob(".gitignore.*")] == ["old rule\n"]
+
+
+@pytest.mark.parametrize("used", ["with a log", "without a log"])
+def test_q3_the_folder_is_used(world, used):
+    content = _old(world)
+    present = {"ai/deprecated/src/a.py": "other\n"}
+    if used == "with a log":
+        present["ai/deprecated/RELOCATED.md"] = f"{FIRST_LINE}\n\n| 2026-12-01 | x | y | project content |  |\n"
+    _write(world.project, present)
+    preview = world.preview()
+    assert MOVE_LINE in preview.stdout and "ai-local/ becomes ai/deprecated/ai-local-" in preview.stdout
+    world.run()
+    _moved_as_folder(world, content)
+    assert (world.project / "ai/deprecated/src/a.py").read_text() == "other\n"
+    assert world.log().startswith(present.get("ai/deprecated/RELOCATED.md", FIRST_LINE))
+    assert "Target is up to date" in world.run().stdout
+
+
+def test_q3_the_same_run_relocates_names_of_ai_local(world):
+    """engine/old.py and .gitignore are in ai-local/ too: every file is there once afterwards."""
+    content = _old(world, {"engine/old.py": "earlier\n", ".gitignore": "earlier rule\n"})
+    content.pop(".gitignore")
+    _write(world.project, {"ai/engine/old.py": "old\n", "ai/.gitignore": "rule\n", "ai/src/new.py": "new\n"})
+    world.run()
+    _moved_as_content(world, content)
+    folder = world.project / "ai/deprecated"
+    assert (folder / "src/new.py").read_text() == "new\n"
+    assert [p.read_text() for p in folder.glob("engine/old.py.relocated-*")] == ["old\n"]
+    assert sorted(p.read_text() for p in folder.glob(".gitignore.relocated-*")) == ["earlier rule\n", "rule\n"]
+    froms = [row[1] for row in world.rows()]
+    assert froms[:2] == ["ai/src/a.py", "ai-local"] and sorted(froms[2:]) == [
+        "ai/.gitignore", "ai/engine/old.py", "ai/src/new.py"]
+
+
+def test_q3_a_file_of_ai_local_in_the_way_is_refused_before_the_first_change(world):
+    _old(world, {"notes": "a file\n"})
+    _write(world.project, {"ai/notes/a.md": "a\n"})
+    before = _tree(world.project)
+    assert "a path component is a file or symlink" in world.run(code=3).stderr
+    assert _tree(world.project) == before
+
+
+@pytest.mark.parametrize("entry", ["ai-local/", "/ai-local", "ai-local/**"])
+def test_q3_tracked_by_git_and_named_in_gitignore(world, entry):
+    world.project_git()
+    _old(world)
+    world.commit(world.project, "with ai-local")
+    count = len(world.git(world.project, "ls-files", "ai-local").splitlines())
+    (world.project / ".gitignore").write_text(f"*.log\n{entry}\n")
+    world.commit(world.project, "ignored")
+    out = world.run().stdout
+    assert f"note: git tracks {count} file(s) in ai-local/; they stay on disk, and your next commit removes them " \
+           "from the repository" in out and count == len(OLD_FILES) + 1
+    assert "note: the entry ai-local/ in .gitignore is no longer needed" in out
+    status = world.status()
+    assert len(status) == count and all(line.startswith(" D ") and "ai-local/" in line for line in status)
+    assert (world.project / ".gitignore").read_text() == f"*.log\n{entry}\n"
+
+
+def test_q3_no_git_notes_without_a_reason(world):
+    world.project_git("*.log\n# ai-local/\nnot-ai-local/\n")
+    _old(world)
+    out = world.run().stdout
+    assert "note: git tracks" not in out and "no longer needed" not in out
+    assert world.status() == []
+
+
+def test_q3_a_project_with_the_former_entry_in_gitignore(world):
+    """Edge case: after one run git status shows only framework files."""
+    world.project_git("ai-local/\n")
+    _old(world)
+    _write(world.root, {"ai/engine/new.py": "new\n"})
+    _write(world.project, {"ai/engine/old.py": "old\n"})
+    world.run()
+    assert world.status() == ["?? ai/engine/new.py"]
+
+
+def _foreign(world, kind, tmp_path):
+    old = world.project / "ai-local"
+    if kind == "no log":
+        _write(old, {"a.md": "a\n"})
+    elif kind == "foreign first line":
+        _write(old, {"a.md": "a\n", "RELOCATED.md": f"# My notes\n{FIRST_LINE}\n"})
+    elif kind == "longer first line":
+        _write(old, {"RELOCATED.md": f"{FIRST_LINE} and more\n"})
+    elif kind == "empty log":
+        _write(old, {"RELOCATED.md": ""})
+    elif kind == "log is a link":
+        _write(old, {"a.md": OLD_LOG})
+        (old / "RELOCATED.md").symlink_to("a.md")
+    elif kind == "link":
+        _write(tmp_path / "elsewhere", {"RELOCATED.md": OLD_LOG})
+        old.symlink_to(tmp_path / "elsewhere")
+    elif kind == "dangling link":
+        old.symlink_to("nowhere")
+    else:
+        old.write_text(OLD_LOG)
+
+
+@pytest.mark.parametrize("kind", ["no log", "foreign first line", "longer first line", "empty log", "log is a link",
+                                  "link", "dangling link", "file"])
+def test_q3_an_ai_local_of_another_origin_stays(world, kind, tmp_path):
+    _foreign(world, kind, tmp_path)
+    outside = _outside(world.project)
+    out = world.run().stdout
+    assert out.count(NOT_OURS) == 1 and "Target is up to date" in out
+    _write(world.project, {"ai/notes.md": "mine\n"})
+    out = world.run().stdout
+    assert out.count(NOT_OURS) == 1 and "move  " not in out
+    assert (world.project / "ai/deprecated/notes.md").read_text() == "mine\n"
+    assert _outside(world.project) == outside
+
+
+def test_q3_a_log_without_a_final_line_end(world):
+    _write(world.project, {"ai-local/RELOCATED.md": FIRST_LINE})
+    world.run()
+    assert world.log().splitlines()[0] == FIRST_LINE and len(world.rows()) == 1
+
+
+def test_q3_at_the_prompt(world):
+    content = _old(world)
+    before = _tree(world.project)
+    code, text = _at_prompt(world, lambda: None, answer="n\n")
+    assert code == 0 and "Aborted" in text and _tree(world.project) == before
+    code, text = _at_prompt(world, lambda: None)
+    assert code == 0, text
+    _moved_as_content(world, content)
+
+
+def _everything_once(world, content):
+    """Every file of content exists exactly once, by its checksum, outside .git."""
+    sums = [v for v in _tree(world.project).values() if v != "folder"]
+    assert {v: sums.count(v) for v in content.values() if v != "folder"} == {
+        v: 1 for v in content.values() if v != "folder"}
+
+
+def _failing_mv(world, tmp_path, name):
+    """A mv that fails for the source name; the other calls work."""
+    folder = tmp_path / "failing"
+    folder.mkdir()
+    (folder / "mv").write_text(f'#!/usr/bin/env bash\nfor a in "$@"; do\n  case "$a" in */ai-local{name}) '
+                               f'echo "mv: refused" >&2; exit 1;; esac\ndone\nexec "{shutil.which("mv")}" "$@"\n')
+    (folder / "mv").chmod(0o755)
+    return {**world.env, "PATH": f"{folder}{os.pathsep}{world.env['PATH']}"}
+
+
+@pytest.mark.parametrize("name", ["/src", "/RELOCATED.md"])
+def test_q3_failure_of_one_move_stops_before_the_copy_and_the_next_run_completes(world, tmp_path, name):
+    content = _old(world)
+    _write(world.root, {"ai/engine/new.py": "new\n"})
+    _write(world.project, {"ai/notes.md": "mine\n"})
+    env, world.env = world.env, _failing_mv(world, tmp_path, name)
+    proc = world.run(code=3)
+    assert "Copy not applied" in proc.stderr and "| FAILED |" in world.log()
+    assert not (world.project / "ai/engine/new.py").exists() and (world.project / "ai/notes.md").exists()
+    assert (world.project / "ai-local/RELOCATED.md").read_text() == OLD_LOG
+    _everything_once(world, content)
+    world.env = env
+    world.run()
+    assert not (world.project / "ai-local").exists() and (world.project / "ai/engine/new.py").exists()
+    _everything_once(world, {**content, "log": hashlib.sha256(OLD_LOG.encode()).hexdigest()})
+
+
+def test_q3_failure_of_the_move_as_a_folder(world, tmp_path):
+    content = _old(world)
+    _write(world.project, {"ai/deprecated/x.md": "x\n"})
+    _write(world.root, {"ai/engine/new.py": "new\n"})
+    world.env = _failing_mv(world, tmp_path, "")
+    world.run(code=3)
+    assert "| FAILED |" in world.log() and not (world.project / "ai/engine/new.py").exists()
+    assert {k: v for k, v in _tree(world.project / "ai-local").items() if k != "RELOCATED.md"} == content
+
+
+@pytest.mark.skipif(hasattr(os, "geteuid") and os.geteuid() == 0, reason="root writes everywhere")
+@pytest.mark.parametrize("closed", ["ai", "ai/deprecated", "ai-local"])
+def test_q3_failure_of_a_destination_that_cannot_be_written(world, closed):
+    content = _old(world)
+    (world.project / "ai/deprecated").mkdir()
+    _write(world.root, {"ai/new.py": "new\n"})
+    if closed == "ai":
+        (world.project / "ai/deprecated").rmdir()
+    os.chmod(world.project / closed, 0o555)
+    try:
+        world.run(code=3)
+        assert not (world.project / "ai/new.py").exists()
+        _everything_once(world, content)
+    finally:
+        os.chmod(world.project / closed, 0o755)

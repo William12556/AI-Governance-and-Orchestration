@@ -29,6 +29,9 @@
 #   - ai/deprecated/.gitignore keeps the folder out of git without an entry in
 #     the project's own .gitignore. It is created when missing; an existing one
 #     is never changed (change-69f29917, FR-02).
+#   - Moves an ai-local/ that an earlier version of this script created into
+#     ai/deprecated/, once, with its log (change-69f29917, FR-03). An ai-local/
+#     of another origin stays where it is.
 #   - Refuses a target still in the pre-5bcd46ad layout (ai/ael/ or a file
 #     at ai/governance.md); run bin/migrate-layout.sh first (change-5bcd46ad).
 #   - Seeds ai/config.yaml, ai/context.md and ai/task.md when absent, from
@@ -435,6 +438,67 @@ STAMP="$(date +%Y%m%d-%H%M%S)"
 PLAN_ERR=""
 IDX=0
 
+# change-69f29917 (FR-03): the former quarantine ai-local/ moves into
+# ai/deprecated/. It is recognised by its log. OLD_MOVE is empty (no move),
+# 'content' (a: its entries move into the unused ai/deprecated/) or 'folder'
+# (b: it moves as a whole to ai/deprecated/${OLD_SUB}).
+OLD_MOVE=""
+OLD_SUB=""
+OLD_NOTE=""
+OLD_LIST="${WORK}/old.list"      # entries of ai-local/, NUL-terminated (a)
+OLD_RENAMED=()                   # their new names, where the name is taken (a)
+
+list_old() {
+    # $1 directory, $2 output file, further arguments: find tests
+    local dir="$1" out="$2"; shift 2
+    if ! (cd "${dir}" && find . -mindepth 1 -maxdepth 1 "$@" -print0) > "${out}" 2> "${WORK}/find.err"; then
+        echo "Error: cannot list $(disp "${dir}"):" >&2
+        sed 's/^/  /' "${WORK}/find.err" >&2
+        echo "Fix permissions and re-run. Nothing applied." >&2
+        exit 3
+    fi
+}
+
+if [[ -e "${OLD_ROOT}" || -L "${OLD_ROOT}" ]]; then
+    first=""
+    if [[ -d "${OLD_ROOT}" && ! -L "${OLD_ROOT}" \
+          && -f "${OLD_ROOT}/${LOG_NAME}" && ! -L "${OLD_ROOT}/${LOG_NAME}" ]] \
+       && exact_exists "${OLD_ROOT}" "${LOG_NAME}"; then
+        { IFS= read -r first < "${OLD_ROOT}/${LOG_NAME}"; } 2>/dev/null || true
+    fi
+    if [[ "${first}" == "# Relocated from ai/" ]]; then
+        OLD_MOVE="content"
+        list_old "${OLD_ROOT}" "${OLD_LIST}"
+        if [[ -d "${LOCAL_ROOT}" && ! -L "${LOCAL_ROOT}" ]]; then
+            list_old "${LOCAL_ROOT}" "${WORK}/used.list" ! -name .gitignore ! -name .DS_Store
+            [[ -s "${WORK}/used.list" ]] && OLD_MOVE="folder"
+        fi
+    else
+        OLD_NOTE="note: ${OLD_DIR}/ was not created by propagation; left in place"
+    fi
+fi
+if [[ "${OLD_MOVE}" == "folder" ]]; then
+    # Free in ai/ too, so that no relocation of this run gets a path below it.
+    OLD_SUB="${OLD_DIR}-${STAMP}"; n=0
+    while [[ -e "${LOCAL_ROOT}/${OLD_SUB}" || -L "${LOCAL_ROOT}/${OLD_SUB}" \
+             || -e "${PROJECT_AI}/${OLD_SUB}" || -L "${PROJECT_AI}/${OLD_SUB}" ]]; do
+        n=$((n + 1)); OLD_SUB="${OLD_DIR}-${STAMP}-${n}"
+    done
+fi
+
+# True if $1, relative to ai/deprecated/, exists there now or after the move.
+is_taken() {
+    local x
+    [[ -e "${LOCAL_ROOT}/$1" || -L "${LOCAL_ROOT}/$1" ]] && return 0
+    if [[ "${OLD_MOVE}" == "content" ]]; then
+        [[ -e "${OLD_ROOT}/$1" || -L "${OLD_ROOT}/$1" ]] && return 0
+        for x in ${OLD_RENAMED[@]+"${OLD_RENAMED[@]}"}; do
+            [[ "$1" == "${x}" ]] && return 0
+        done
+    fi
+    return 1
+}
+
 # change-69f29917 (FR-02): names directly in ai/deprecated/ that belong to the
 # quarantine itself, in every letter case; no relocated file gets one.
 is_reserved() {
@@ -444,8 +508,10 @@ is_reserved() {
     return 1
 }
 
+# change-69f29917 (FR-03): $2 is ai/deprecated/, or ai-local/ whose content will
+# be there after the move.
 check_dir_chain() {
-    local cur="${LOCAL_ROOT}" part rest="$1"
+    local cur="$2" part rest="$1"
     is_reserved "${rest%%/*}" && return 1
     while [[ -n "${rest}" && "${rest}" != "." ]]; do
         part="${rest%%/*}"
@@ -459,12 +525,36 @@ check_dir_chain() {
 dest_for() {
     local rel="$1" dst="$1" n=0
     IDX=$((IDX + 1))
-    while is_reserved "${dst}" || [[ -e "${LOCAL_ROOT}/${dst}" || -L "${LOCAL_ROOT}/${dst}" ]]; do
+    while is_reserved "${dst}" || is_taken "${dst}"; do
         n=$((n + 1))
         dst="${rel}.relocated-${STAMP}-${IDX}-${n}"
     done
     printf '%s' "${dst}"
 }
+
+# change-69f29917 (FR-03): new names for the entries of ai-local/ that meet one in
+# ai/deprecated/. The rule .gitignore is there before the move in any case.
+new_name() {
+    local rel="$1" dst="$1" n=0
+    while [[ "$(printf '%s' "${dst}" | tr '[:upper:]' '[:lower:]')" == ".gitignore" \
+             || -e "${LOCAL_ROOT}/${dst}" || -L "${LOCAL_ROOT}/${dst}" \
+             || ( "${dst}" != "${rel}" && ( -e "${OLD_ROOT}/${dst}" || -L "${OLD_ROOT}/${dst}" ) ) ]]; do
+        n=$((n + 1)); dst="${rel}.relocated-${STAMP}-${n}"
+    done
+    NEW_NAME="${dst}"
+}
+OLD_RECS="${WORK}/old.recs"      # name in ai-local/, name in ai/deprecated/; the log is last
+: > "${OLD_RECS}"
+if [[ "${OLD_MOVE}" == "content" ]]; then
+    while IFS= read -r -d '' p; do
+        rel="${p#./}"
+        [[ "${rel}" == "${LOG_NAME}" ]] && continue
+        new_name "${rel}"
+        [[ "${NEW_NAME}" == "${rel}" ]] || OLD_RENAMED+=("${NEW_NAME}")
+        printf '%s\0%s\0' "${rel}" "${NEW_NAME}" >> "${OLD_RECS}"
+    done < "${OLD_LIST}"
+    printf '%s\0%s\0' "${LOG_NAME}" "${LOG_NAME}" >> "${OLD_RECS}"
+fi
 
 IN_GIT="false"
 git -C "${PROJECT_ROOT}" rev-parse --is-inside-work-tree >/dev/null 2>&1 && IN_GIT="true"
@@ -475,7 +565,9 @@ RECS="${WORK}/recs"
 add_rec() {
     local kind="$1" rel="$2" lab="$3" dst ign="false" note="" d lc
     dst="$(dest_for "${rel}")"
-    if ! check_dir_chain "$(dirname -- "${dst}")"; then
+    d="$(dirname -- "${dst}")"
+    if ! check_dir_chain "${d}" "${LOCAL_ROOT}" \
+       || { [[ "${OLD_MOVE}" == "content" ]] && ! check_dir_chain "${d}" "${OLD_ROOT}"; }; then
         PLAN_ERR+="  $(disp "${LOCAL_DIR}/${dst}"): a path component is a file or symlink"$'\n'
     fi
     lc="$(printf '%s' "${rel}" | tr '[:upper:]' '[:lower:]')"
@@ -537,8 +629,9 @@ fi
 
 echo "=== Preview: ai -> ${PROJECT_AI} ==="
 echo ""
+[[ -n "${OLD_NOTE}" ]] && echo "${OLD_NOTE}"
 
-if [[ "${UPDATE_COUNT}" -eq 0 && "${CAND_COUNT}" -eq 0 && "${BACKUP_COUNT}" -eq 0 \
+if [[ -z "${OLD_MOVE}" && "${UPDATE_COUNT}" -eq 0 && "${CAND_COUNT}" -eq 0 && "${BACKUP_COUNT}" -eq 0 \
       && "${NEEDS_SEED_CONFIG}" == "false" && "${NEEDS_SEED_CONTEXT}" == "false" \
       && "${NEEDS_SEED_TASK}" == "false" && ${#MISSING_WS[@]} -eq 0 ]]; then
     echo "Target is up to date. No changes to apply."
@@ -549,6 +642,22 @@ while IFS= read -r -d '' kind && IFS= read -r -d '' rel; do
     printf '%-12s %s\n' "${kind}" "$(disp "${rel}")"
 done < "${WORK}/p1/updates"
 [[ "${UPDATE_COUNT}" -eq 0 ]] && echo "(no framework files differ)"
+
+# change-69f29917 (FR-03): the move of ai-local/ and what it means for git.
+if [[ -n "${OLD_MOVE}" ]]; then
+    echo "move         ${OLD_DIR}/ -> ${LOCAL_DIR}/ (quarantine folder)"
+    [[ "${OLD_MOVE}" == "folder" ]] \
+        && echo "note: ${LOCAL_DIR}/ is in use; ${OLD_DIR}/ becomes ${LOCAL_DIR}/${OLD_SUB}/"
+    if [[ "${IN_GIT}" == "true" ]]; then
+        git -C "${PROJECT_ROOT}" ls-files -z -- "${OLD_DIR}" > "${WORK}/tracked" 2>/dev/null || true
+        n="$(count0 "${WORK}/tracked")"
+        [[ "${n}" -gt 0 ]] && echo "note: git tracks ${n} file(s) in ${OLD_DIR}/; they stay on disk, and your next commit removes them from the repository"
+    fi
+    if [[ -f "${PROJECT_ROOT}/.gitignore" ]] \
+       && grep -Eq '^(\*\*)?/?ai-local(/\**)?[[:space:]]*$' "${PROJECT_ROOT}/.gitignore" 2>/dev/null; then
+        echo "note: the entry ${OLD_DIR}/ in .gitignore is no longer needed"
+    fi
+fi
 
 RELOC_GITIGNORE="false"
 while IFS= read -r -d '' kind && IFS= read -r -d '' rel && IFS= read -r -d '' dst \
@@ -626,8 +735,64 @@ make_quarantine() {
         '*' > "${rule}"
 }
 
-if [[ "${CAND_COUNT}" -gt 0 || "${BACKUP_COUNT}" -gt 0 || -d "${LOCAL_ROOT}" ]]; then
+if [[ "${CAND_COUNT}" -gt 0 || "${BACKUP_COUNT}" -gt 0 || -n "${OLD_MOVE}" || -d "${LOCAL_ROOT}" ]]; then
     make_quarantine || { echo "Error: cannot create ${LOCAL_DIR}/ or its .gitignore. Nothing applied." >&2; exit 3; }
+fi
+
+# Creates ai/deprecated/RELOCATED.md when it is missing.
+make_log() {
+    [[ -f "${LOG}" ]] && return 0
+    {
+        echo "# Relocated from ai/"
+        echo ""
+        echo "Files moved or copied from their place in ai/ to ai/deprecated/ by AI-G&O"
+        echo "bin/propagate.sh and bin/migrate-layout.sh (governance P10.6)."
+        echo "'retired framework file': content matches framework history at that path; safe to delete."
+        echo "'project content': review, then keep elsewhere or delete."
+        echo "'local modification': an edited framework file, saved before propagation overwrote it."
+        echo "'quarantine folder': the former ai-local/, moved here."
+        echo ""
+        echo "| Date | From | To | Label | Note |"
+        echo "|---|---|---|---|---|"
+    } > "${LOG}"
+}
+
+# --- Move ai-local/ (change-69f29917, FR-03) -----------------------------------
+# Before the relocations. (a) moves the log last: after a failure ai-local/ is
+# still recognised, and the next run moves the rest as (b). One row is logged.
+
+old_failed() {
+    { make_log && echo "| $(date +%Y-%m-%d) | ${OLD_DIR} | — | FAILED | the move of the quarantine folder did not complete |" >> "${LOG}"; } 2>/dev/null || true
+    echo "Error: could not move ${OLD_DIR}/ to ${LOCAL_DIR}/ completely ($(disp "$1")). Nothing is lost: the rest is in ${OLD_DIR}/. Copy not applied; see ${LOCAL_DIR}/${LOG_NAME}." >&2
+    exit 3
+}
+# mv -n would move into a folder at the destination, so that is tested before.
+move_old() {
+    [[ -e "$2" || -L "$2" ]] && return 1
+    mv -n -- "$1" "$2" || return 1
+    [[ ! -e "$1" && ! -L "$1" ]]
+}
+
+if [[ "${OLD_MOVE}" == "content" ]]; then
+    while IFS= read -r -d '' rel && IFS= read -r -d '' dst; do
+        if [[ "${rel}" == "${LOG_NAME}" ]]; then
+            list_old "${OLD_ROOT}" "${OLD_LIST}" ! -name "${LOG_NAME}"
+            [[ -s "${OLD_LIST}" ]] && old_failed "new files in ${OLD_DIR}/"
+        fi
+        move_old "${OLD_ROOT}/${rel}" "${LOCAL_ROOT}/${dst}" || old_failed "${rel}"
+        [[ "${rel}" == "${dst}" ]] || echo "renamed      ${OLD_DIR}/$(disp "${rel}") -> ${LOCAL_DIR}/$(disp "${dst}")"
+    done < "${OLD_RECS}"
+    # A last line without a line end does not take up the row.
+    [[ -n "$(tail -c 1 "${LOG}")" ]] && echo "" >> "${LOG}"
+    echo "| $(date +%Y-%m-%d) | ${OLD_DIR} | ${LOCAL_DIR} | quarantine folder | rows before this one name the former folder |" >> "${LOG}" \
+        || old_failed "${LOG_NAME}"
+    rmdir -- "${OLD_ROOT}" || old_failed "the empty folder"
+    echo "moved        ${OLD_DIR}/ -> ${LOCAL_DIR}/"
+elif [[ "${OLD_MOVE}" == "folder" ]]; then
+    make_log || old_failed "${LOG_NAME}"
+    echo "| $(date +%Y-%m-%d) | ${OLD_DIR} | ${LOCAL_DIR}/${OLD_SUB} | quarantine folder |  |" >> "${LOG}" || old_failed "${LOG_NAME}"
+    move_old "${OLD_ROOT}" "${LOCAL_ROOT}/${OLD_SUB}" || old_failed "the folder"
+    echo "moved        ${OLD_DIR}/ -> ${LOCAL_DIR}/${OLD_SUB}/"
 fi
 
 # --- Relocate and back up ----------------------------------------------------
@@ -635,20 +800,7 @@ fi
 # logged as such and stops the run before the copy (exit 3).
 
 if [[ "${CAND_COUNT}" -gt 0 || "${BACKUP_COUNT}" -gt 0 ]]; then
-    if [[ ! -f "${LOG}" ]]; then
-        {
-            echo "# Relocated from ai/"
-            echo ""
-            echo "Files moved or copied from their place in ai/ to ai/deprecated/ by AI-G&O"
-            echo "bin/propagate.sh and bin/migrate-layout.sh (governance P10.6)."
-            echo "'retired framework file': content matches framework history at that path; safe to delete."
-            echo "'project content': review, then keep elsewhere or delete."
-            echo "'local modification': an edited framework file, saved before propagation overwrote it."
-            echo ""
-            echo "| Date | From | To | Label | Note |"
-            echo "|---|---|---|---|---|"
-        } > "${LOG}"
-    fi
+    make_log
     row() { local r="${1//|/\\|}"; r="${r//[[:cntrl:]]/?}"; printf '%s' "${r}"; }
     while IFS= read -r -d '' kind && IFS= read -r -d '' rel && IFS= read -r -d '' dst \
           && IFS= read -r -d '' lab && IFS= read -r -d '' ign && IFS= read -r -d '' note; do
