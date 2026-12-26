@@ -163,6 +163,13 @@ change-3a3db5d6 (FR-01): summarise() posts the project summary
 as an event {type: summary, text, time}. The event is no message: the
 planner gets the latest one with the operator's next message
 (context.decision_prefixes).
+
+change-78bead3c (FR-01): a document proposal without a uuid follows the rule
+of proposals.for_session with the session's work item when it is recorded,
+edited and accepted (_for_session). (FR-02): a reply that ends without text
+is followed by an error event that names the reason. (FR-03): the sessions of
+a finished work item (items.finished) can be archived, deleted and rendered.
+(FR-05): _approvals_of passes the run history on, as items() does.
 """
 
 from __future__ import annotations
@@ -204,6 +211,10 @@ BOUND_TTL = 10.0  # change-3a3db5d6 (FR-03): seconds an answer of bound_models i
 MAX_ROUNDS_LIMIT = 32  # change-b6ea5352 (FR-03): the largest tool round limit of a session
 ROUND_LIMIT_NOTE = ("\n\n[The tool round limit of {n} is reached. Give your final answer now; "
                     "no tools are available.]")
+# change-78bead3c (FR-02): the error event after a reply without text
+NO_ANSWER_LIMIT = ("No answer: the planner asked for another tool call after the limit of {n} tool rounds. "
+                   "Send a message to continue.")
+NO_ANSWER_EMPTY = "No answer: the model returned an empty reply."
 
 
 # change-4ada53af (FR-06): the commit-first request of a review card
@@ -489,8 +500,9 @@ class ChatService:
         """
         The refusals of archive and remove (change-d94195f2, FR-03), in this
         order: the Project session; for remove, a session that is not
-        archived; a session linked to a work item that is not closed; a
-        pending proposal; an open review. Blocking.
+        archived; a session linked to a work item that is not finished
+        (items.finished, change-78bead3c FR-03); a pending proposal; an open
+        review. Blocking.
         """
         if session_id == sessions.PROJECT:
             raise RequestError(409, "The Project session cannot be archived or deleted")
@@ -499,7 +511,7 @@ class ChatService:
         uuid = entry.get("uuid")
         if uuid:
             found = self.item_status(uuid)
-            if found is not None and not found.get("closed"):
+            if found is not None and not items_service.finished(found):
                 raise RequestError(409, f"The session belongs to the open work item {uuid}")
         self._check_decided(self.store.visible(session_id)[0])
 
@@ -554,14 +566,16 @@ class ChatService:
     def _item_states(self) -> Callable[[str], str]:
         """
         A function uuid -> 'closed', 'open' or 'not found' for one request
-        (each item read once); closed as _check_removable reads it. Blocking.
+        (each item read once); 'closed' for a finished item, as
+        _check_removable reads it. Blocking.
         """
         known: dict[str, str] = {}
 
         def state(uuid: str) -> str:
             if uuid not in known:
                 found = self.item_status(uuid) if sessions.UUID_PATTERN.match(uuid) else None
-                known[uuid] = "not found" if found is None else "closed" if found.get("closed") else "open"
+                known[uuid] = ("not found" if found is None
+                               else "closed" if items_service.finished(found) else "open")
             return known[uuid]
         return state
 
@@ -1473,6 +1487,18 @@ class ChatService:
             return proposals.record(self.store, session_id, proposal)
         return record
 
+    def _session_uuid(self, session_id: str) -> str | None:
+        """change-78bead3c (FR-01): the uuid of the session's entry now, or None."""
+        return (self.store.get(session_id) or {}).get("uuid") or None
+
+    def _for_session(self, session_id: str, manifest: Any, args: dict) -> tuple[dict | None, list[str]]:
+        """
+        change-78bead3c (FR-01): (proposal, problems) of proposals.validate
+        after the rule of proposals.for_session for this session. Blocking.
+        """
+        args, problem = proposals.for_session(self.project_root, manifest, args, self._session_uuid(session_id))
+        return (None, [problem]) if problem else proposals.validate(self.project_root, manifest, args)
+
     def _audit_request(self, session_id: str, target: Any) -> dict | None:
         """change-6a18c2a1 (FR-05): the session's audit_request when it is for target, else None."""
         request = (self.store.get(session_id) or {}).get("audit_request")
@@ -1533,6 +1559,9 @@ class ChatService:
         waits. A proposal for a new work item links the session to the chosen
         uuid only when the session's kind is new (FR-04); linked is that uuid
         and linked_session the session, else both None.
+        change-78bead3c (FR-01): the validation inside the lock applies the
+        rule of proposals.for_session, so a proposal recorded without a uuid
+        before the session was linked is written to the session's work item.
         """
         proposal_id = self._proposal_id(proposal_id)
         session_id = self._session_of(body)
@@ -1556,7 +1585,8 @@ class ChatService:
 
             def validate() -> dict:  # change-b93e1a9b (FR-01): inside writer.LOCK
                 raw.update(self._pending(session_id, proposal_id)["proposal"])
-                proposal, problems = proposals.validate(self.project_root, manifest, {
+                # change-78bead3c (FR-01): the session's work item as it is now
+                proposal, problems = self._for_session(session_id, manifest, {
                     key: raw.get(key) for key in ("op", "uuid", "doc", "fields", "groups", "summary")})
                 if problems:
                     raise RequestError(422, "Proposal no longer valid: " + "; ".join(problems))
@@ -2072,7 +2102,7 @@ class ChatService:
                 if body.get(key) is not None:
                     args[key] = body[key]
             args["summary"] = proposals.edited_summary(str(raw.get("summary") or ""))
-            proposal, problems = proposals.validate(self.project_root, self.manifest(), args)
+            proposal, problems = self._for_session(session_id, self.manifest(), args)  # change-78bead3c (FR-01)
             if problems:
                 raise RequestError(400, "Edit not valid: " + "; ".join(problems), "groups")
             pid = proposals.record(self.store, session_id, proposal, origin="operator",
@@ -2159,7 +2189,8 @@ class ChatService:
         closed = bool(work_item.documents) and all(d.closed for d in work_item.documents)
         engine = engine_control.engine_state(paths.state_dir(self.project_root),
                                              project_root=self.project_root)  # as items(): change-ee853b77 (FR-01)
-        return work_item, items_service.approval_stages(manifest, work_item, closed, engine)
+        return work_item, items_service.approval_stages(manifest, work_item, closed, engine,
+                                                        lambda: engine_control.runs(self.project_root))
 
     @staticmethod
     def _unless_locked(fn: Callable[[], Any], default: Any = None) -> Any:
@@ -2398,7 +2429,8 @@ class ChatService:
                 await self._append(session_id, {"type": "error", "text": notice, "time": _now()})
             toolset = await asyncio.to_thread(tools.ToolSet, self.project_root, manifest, client, self.hub,
                                               self._recorder(session_id),  # change-22173e83 (FR-01)
-                                              self._assessor(session_id))  # change-6e97d1c0 (FR-03)
+                                              self._assessor(session_id),  # change-6e97d1c0 (FR-03)
+                                              lambda: self._session_uuid(session_id))  # change-78bead3c (FR-01)
             self._offered = toolset.offered  # change-b6ea5352 (FR-06, FR-11)
             window = await self.window(provider_name, model)
             entry = self.entry(session_id) or {"kind": sessions.kind_of(session_id)}
@@ -2430,6 +2462,9 @@ class ChatService:
                     rounds += 1
                     continue
                 await self._append(session_id, {**base, "time": _now()})
+                if not text.strip():  # change-78bead3c (FR-02): calls were asked for after the round limit
+                    reason = NO_ANSWER_LIMIT.format(n=limit) if calls else NO_ANSWER_EMPTY
+                    await self._append(session_id, {"type": "error", "text": reason, "time": _now()})
                 break
         except asyncio.CancelledError:
             raise

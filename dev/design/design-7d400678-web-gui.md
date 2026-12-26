@@ -3,8 +3,8 @@
 Created: 2026 November 30
 
 **UUID:** `7d400678`
-**Status:** Approved 2026-11-30 (v1.0); amended 2026-12-03 (v1.1 to v1.3) and 2026-12-04 (v1.4 to v1.6) and 2026-12-07 (v1.7 and v1.8) and 2026-12-08 (v1.9) and 2026-12-11 (v1.10 and v1.11) and 2026-12-12 (v1.12 and v1.13) and 2026-12-16 (v1.14 and v1.15) and 2026-12-17 (v1.16 to v1.21) and 2026-12-18 (v1.22); 2026-12-19 (v1.23 to v1.25, approved by the operator); 2026-12-20 (v1.26, operator decisions); 2026-12-22 (v1.27 to v1.31, operator decisions).
-**Requirements:** `dev/requirements/requirements-7d400678-web-gui.md` v1.2 (v1.0 approved 2026-11-30)
+**Status:** Approved 2026-11-30 (v1.0); amended 2026-12-03 (v1.1 to v1.3) and 2026-12-04 (v1.4 to v1.6) and 2026-12-07 (v1.7 and v1.8) and 2026-12-08 (v1.9) and 2026-12-11 (v1.10 and v1.11) and 2026-12-12 (v1.12 and v1.13) and 2026-12-16 (v1.14 and v1.15) and 2026-12-17 (v1.16 to v1.21) and 2026-12-18 (v1.22); 2026-12-19 (v1.23 to v1.25, approved by the operator); 2026-12-20 (v1.26, operator decisions); 2026-12-22 (v1.27 to v1.31, operator decisions); 2026-12-24 (v1.32, change-78bead3c).
+**Requirements:** `dev/requirements/requirements-7d400678-web-gui.md` v1.4 (v1.0 approved 2026-11-30)
 **Prototype:** `dev/mockups/webui-prototype.html`
 
 ---
@@ -186,13 +186,14 @@ Each service is a Python module in `ai/webui/src/services/`, used by one or more
   - Engine status follows the engine's run record `run.json` with the rules Overwatch applies today (running, blocked, ship, ended, unknown, idle; stale markers ignored); the rules and the context-budget reading move to `ai/core/src/engine_control.py`. `engine-mcp` uses its state-file, BLOCKED and finished helpers with unchanged output; Overwatch keeps its copy until its removal.
   - A work item's title is the `title` field of its earliest-stage document (`<class>_info.title`), read by `ai/core/src/docs.py`, else the file-name part after the UUID.
   - The details panel lists each stage of the item's path with its evidence document and state, and the item's documents; related documents, audit reports, engine runs and document actions come with increments 2 to 4.
-  - An item is closed when all its documents are in `closed/` folders.
+  - An item is closed when all its documents are in `closed/` folders. An item is finished (v1.32) when it is closed or when no stage of its path is left (it is accepted), also while documents of it are open; an item without a path is not finished. The task register (§7.6), the session archive and the trace rendering (§9.1) use this rule; the Work items screen still shows an item as closed only when its documents are.
 - Amendment v1.10 (operator decisions 2026-12-11, increment 3 change 1): a stage with evidence also needs approval when an open document of it has the status that approval completes (`approval_status.from`), as after a status reset. The next action names the first stage that needs approval before any other missing entry, and "complete the <stage> document" when the stage's document exists. Each work item carries the engine result (`status`, `rc`) when the current run names it.
 - Amendment v1.30 (operator decision 2026-12-22, change-3a3db5d6; FR-01-07, FR-06-04, FR-06-05, FR-08):
   - Waiting for you also lists the pending proposals that are no document (commit message, task entry, dispositions, audit index) and the open audit reports that need dispositions or closure.
   - The recent GUI actions are recorded in memory by one middleware with one table from POST route to text; the texts hold ids, paths, names and counts, never free text. The list starts empty with each start of the GUI.
   - Related documents of a work item are the files below `ai/workspace/` whose name holds its UUID or that its documents name; they are shown as text, read-only.
   - A document proposal of the open session opens in Documents when the reply ends, unless the operator has typed text in the active screen.
+- Amendment v1.32 (change-78bead3c FR-05): the SHIP of an ad-hoc audit run (task file `audit-<text>-task.md`) is no evidence for a stage without a document after the loop stage. Such a stage then awaits approval only when the item's latest loop run in the run history (§7.5) ended SHIPPED.
 
 ### 7.2 Documents and Templates
 
@@ -204,6 +205,7 @@ Each service is a Python module in `ai/webui/src/services/`, used by one or more
 ### 7.3 Proposals
 
 - A proposal is created by a planner tool call (§8.4) and stored as an event in the session file (§9.1).
+- Session of a work item (v1.32, change-78bead3c FR-01): a create proposal without `uuid`, of a kind with coupled documents, belongs to the session's work item when the item has no document of that kind, active or closed; the GUI fills in the UUID. It starts a new work item when the kind started this one (no document of an earlier stage). Otherwise it is refused, with the UUID and the path of the existing document. The rule applies when the proposal is recorded, edited and accepted; a stated `uuid` is never changed.
 - Accept: apply to the document (§7.2), leave the changed file for the Git screen of increment 3 (v1.8), reset the stage's approval if the document's content changed (FR-04-05), append an `accepted` event. For a new work item, the first accepted document creates the UUID: the service chooses an unused 8-character UUID (checked against `ai/workspace/`), links a new session to it with a `settings` event (v1.8: sessions are never renamed, NFR-05; the project session and item sessions are not linked) and, from increment 4, links the task-register row (FR-06-01, FR-10-06). All accepts and direct edits run under one writer lock (v1.8).
 - Reject: append a `rejected` event with the reason and return the reason to the planner as the next user message (FR-04-02). A rejection whose reply cannot start (its model or profile is not usable) is refused before it is recorded (v1.13).
 - Proposal actions (v1.12): the main action of every action row (Accept, Save, Send rejection) is filled in the accent colour. In Documents, Accept, Edit and Reject of a proposed new document sit in the details heading, which stays in view while the details area is at least 160 px high (below that it scrolls with the content, v1.13), and an editor's Save and Cancel stay in view at the bottom of the details while the editor is open.
@@ -226,13 +228,14 @@ Review binding (v1.10, operator decisions 2026-12-11): a review records the cont
 - Start: through `ai/core/engine_control.py`, extracted from `engine-mcp`'s `start_engine` (detached `orchestrator.py`, `run.json`); `engine-mcp` uses the same module. Per-run model overrides pass `--worker-model` and `--reviewer-model` (FR-09-02). A paused or not-ready item is refused (FR-10-05).
 - Monitor: watches `run.json`, `iteration.txt`, `BLOCKED.md`, `context-budget.md` and the current `engine_*.LOG`; new log lines go out as `engine.log` events; gate results are parsed from the log's gate lines (DP-03, decided v1.23: no gate record file; a gate line that cannot be parsed is shown as unknown, not hidden).
 - Stop: §12.0. Reset: `orchestrator.py --mode reset`.
-- History: archived logs in `ai/logs/` plus `run.json` records.
+- History: archived logs in `ai/logs/` plus `run.json` records. The Engine screen shows the ten newest runs and a selected older one; a button shows all (v1.32). A forced stop (§12.0) also writes its line to the run's log, so the outcome stays "stopped" after a reset or a later run (v1.32).
+- After SHIP, Review and accept is offered only while the item's acceptance awaits approval; a BLOCKED audit run offers no Return to stage (v1.32, change-78bead3c FR-05).
 - Audit runs (FR-11-01): the same start path with the audit task (the `audit-index.md` in the state directory selects the audit recipes, as today).
 
 ### 7.6 Task Register
 
 - Parses and writes the four-column table of `ai/task.md` (P00.20).
-- Applies the manifest's task-register rules (§10.2): initial status for new rows, `Active` for rows of work items in progress, removal on acceptance, actions per status with reasons (FR-10).
+- Applies the manifest's task-register rules (§10.2): initial status for new rows, `Active` for rows of work items in progress, removal when the work item is finished (accepted, or all its documents closed; v1.32, §7.1), actions per status with reasons (FR-10).
 - Every write is one atomic replacement of the file.
 
 ### 7.7 Git
@@ -304,7 +307,7 @@ Not taken from the prototype:
 
 ## 8.0 Planner Chat
 
-The conversation header offers Archive for a session other than the Project session, and Restore and Delete permanently for an archived one, each confirmed; the Sessions pane has an Archived toggle (change-d94195f2). An archived session is shown read-only: the composer, the pickers and the message and card actions are disabled until it is restored (change-dc05ba17).
+The conversation header offers Archive for a session other than the Project session, and Restore and Delete permanently for an archived one, each confirmed; the Sessions pane has an Archived toggle (change-d94195f2). An archived session is shown read-only: the composer, the pickers and the message and card actions are disabled until it is restored (change-dc05ba17). In the Sessions pane only the list scrolls; its heading, buttons and search field stay in view (v1.32).
 
 ### 8.1 Providers and Streaming
 
@@ -325,6 +328,8 @@ Project summary (v1.30, FR-08-06): the summary is a session event, not a message
 Context block additions (v1.10): for a work-item session, the engine result when the current run names the item and the stages that need approval; when the run shipped and a stage without evidence needs approval, the state folder's `work-summary.txt` and `awaiting-approval.md` (at most 8,000 characters each). The `approve.py` commands in the stage report's missing entries are replaced by a pointer to Review and approve. The review request is marked `origin: review`; it reaches the model as an operator message and cannot be edited or deleted.
 
 Context window and request (v1.14): the window of the session's model is the provider's live value (oMLX `settings.max_context_window`, the Models API's `max_context_length`), else `context.model_context_windows`, else `context.context_window`, else 32,768; the Model tab names the source. Consecutive operator messages are merged into one in the request (contents joined by a blank line), so chat templates that require alternating roles accept a session with failed replies; the session file is unchanged (change-0ba10345). An operator message that follows a tool result directly (a reply that failed after its tool round) is preceded in the request by one assistant message stating that no reply was given, because some chat templates check alternation without tool calls and results (change-16b7d8f8). When messages are summarised, the summary ends before an operator message, so the request continues with an operator message (change-c618f79d).
+
+Reply without an answer (v1.32, change-78bead3c FR-02): when a reply ends without text, an error event after the message names the reason: the model asked for another tool call after the limit of tool rounds, or it returned an empty reply. The message event is stored unchanged; in the request an assistant message without text and tool calls has the same placeholder as after an unanswered tool round, because providers refuse an empty one.
 
 Model choice (v1.11): a change of the model picker is saved to the session at once as a settings event. When the session's model is not usable, it stays selected and is marked unavailable with the reason, Send is disabled, and no other model is chosen without the operator. The model list can be refreshed, which builds the providers again.
 
@@ -351,7 +356,7 @@ Proposal tools change no file: they record a proposal for the operator (CON-09).
 id: p-<8 hex>
 kind: document | commit | task | dispositions
 op: create | group              # document proposals
-uuid: <8 hex> | null            # null: first document of a new work item
+uuid: <8 hex> | null            # null: first document of a new work item (in a session of a work item: §7.3)
 doc: issue | change | prompt | test | result
 fields: {…}                      # create
 groups: {<group>: {…}}           # create or group
@@ -376,9 +381,9 @@ The GUI validates a proposal against the template metadata before showing it; an
 | `ai/chat/sessions/index.json` | Session id, kind (`project`, `item`, `new`), work item, title, profile, model, last use | Ignored |
 
 - Sessions are append-only: a decision on a proposal is a new event, so a crash never corrupts earlier content (NFR-05).
-- A `delete` event hides events; a `settings` event records changes of Custom Parameters, the tool round limit, the profile and the title, so a rebuilt `index.json` keeps them (v1.7). Deleted text leaves the file only when the session is deleted permanently or rendered to the trace (FR-13-05). A session can be archived (a settings event archived: true; hidden from the session list, its file kept) and restored (archived: null). An archived session can be deleted permanently: its file and index entry are removed; this is the one exception to NFR-05. Archive and delete are refused for the Project session, a session linked to an open work item, a session with a pending proposal or an open review, and while a reply runs (change-d94195f2). Requests that write to an archived session are refused with 409, opening a review included; the exceptions are archive, restore and permanent delete, and a rename or delete of the session's profile, which keeps its profile reference valid (change-dc05ba17, change-ed2e387d).
+- A `delete` event hides events; a `settings` event records changes of Custom Parameters, the tool round limit, the profile and the title, so a rebuilt `index.json` keeps them (v1.7). Deleted text leaves the file only when the session is deleted permanently or rendered to the trace (FR-13-05). A session can be archived (a settings event archived: true; hidden from the session list, its file kept) and restored (archived: null). An archived session can be deleted permanently: its file and index entry are removed; this is the one exception to NFR-05. Archive and delete are refused for the Project session, a session linked to a work item that is not finished (§7.1, v1.32), a session with a pending proposal or an open review, and while a reply runs (change-d94195f2). Requests that write to an archived session are refused with 409, opening a review included; the exceptions are archive, restore and permanent delete, and a rename or delete of the session's profile, which keeps its profile reference valid (change-dc05ba17, change-ed2e387d).
 - Propagation (DEP-03): `ai/chat/` is added to the declared project-owned paths; `bin/propagate.sh` never writes it; `.gitignore` gains `ai/chat/sessions/`.
-- Trace rendering (FR-13-05; batch B2, v1.27): a session of a closed work item is rendered once to `ai/workspace/trace/session-<uuid>.md` (Markdown, with the document conventions; further sessions of the same item `session-<uuid>.2.md`, `.3` and so on) and removed from `sessions/`. The file holds the visible messages, tool names with arguments, proposals with their outcome, reviews and approvals; the planner's reasoning, tool results and deleted messages are left out (operator decision 2026-12-22). The names match no pattern of `linter.py`, so quoted text is not checked as a document (DP-01). Keys of the configured providers are replaced in the file, and a trace folder that is or passes through a symbolic link is refused (v1.29).
+- Trace rendering (FR-13-05; batch B2, v1.27): a session of a finished work item (§7.1, v1.32) is rendered once to `ai/workspace/trace/session-<uuid>.md` (Markdown, with the document conventions; further sessions of the same item `session-<uuid>.2.md`, `.3` and so on) and removed from `sessions/`. The file holds the visible messages, tool names with arguments, proposals with their outcome, reviews and approvals; the planner's reasoning, tool results and deleted messages are left out (operator decision 2026-12-22). The names match no pattern of `linter.py`, so quoted text is not checked as a document (DP-01). Keys of the configured providers are replaced in the file, and a trace folder that is or passes through a symbolic link is refused (v1.29).
 
 ### 9.2 `ai/config.yaml` Additions
 
@@ -505,7 +510,7 @@ Requirement FR-09-03, DEP-01: end a run and keep its state.
 | Check | The orchestrator checks for `STOP` before each model call and between tool calls, phases and iterations |
 | Exit | On `STOP` it finishes the current tool call, writes `STOPPED.md` (iteration, phase, reason), archives the log, records `stopped` in `run.json`, removes `STOP` and exits with a dedicated exit code |
 | State | All other state files stay; a later start resumes nothing automatically, so the next run starts afresh from the same task |
-| Fallback | If the process has not exited 60 seconds after `STOP`, the GUI sends `SIGTERM` to the process group and records `stopped (forced)` |
+| Fallback | If the process has not exited 60 seconds after `STOP`, the GUI sends `SIGTERM` to the process group and records `stopped (forced)` in `run.json` and, as one line, at the end of the run's log; a log that is or lies in a symbolic link is not written (v1.32) |
 | Reset | `--mode reset` also removes `STOP` and `STOPPED.md` |
 
 Changes to `orchestrator.py`, the state-file list and `engine-mcp` (a `stop_engine` tool) are part of batch A (§14.1).
@@ -657,7 +662,7 @@ The second of two parallel branches to merge is merged with `--no-ff` (CLAUDE.md
 
 Internal documents only:
 
-- `dev/requirements/requirements-7d400678-web-gui.md` v1.2
+- `dev/requirements/requirements-7d400678-web-gui.md` v1.4
 - `dev/proposals/proposal-5bcd46ad-ai-go-pivot.md` v0.12
 - `dev/design/design-14e05e35-engine-generalisation.md` (manifest, providers, stage tracking)
 - `dev/mockups/webui-prototype.html`
@@ -703,6 +708,7 @@ Internal documents only:
 | 1.29 | 2026-12-22 | §6.0 Origin rule for GET; §7.9 complete listing of findings, protected audit folder; §9.1 keys replaced and links refused in trace rendering (change-9dac8a16; approved by the operator 2026-12-22) |
 | 1.30 | 2026-12-22 | §5.2, §7.1 project summary, recent GUI actions, load state, complete Waiting for you, related documents, opening of proposals; §8.2, §9.1 `summary` event; §11.0 `badge(api)` (change-3a3db5d6; operator decision 2026-12-22) |
 | 1.31 | 2026-12-22 | §7.2 no Table of Contents in documents of one YAML block; requirements v1.2 (report-3a3db5d6 §1.0; operator decision 2026-12-22) |
+| 1.32 | 2026-12-24 | §7.1 finished work items, SHIP of an audit run; §7.3, §8.4 proposals of a linked session; §7.5 run history, buttons after a run; §7.6 removal of a row; §8.0 session list; §8.2 reply without an answer; §9.1 sessions of finished items; §12.0 log line of a forced stop; requirements v1.4 (change-78bead3c) |
 
 ---
 

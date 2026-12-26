@@ -531,6 +531,9 @@ export async function render(api) {
       box.append(line);
       return box;
     }));
+    // change-78bead3c (FR-06)
+    out.push(note('These paths limit the Logs screen and ad-hoc audits. The planner reads files with the MCP servers of '
+      + 'ai/config.yaml, as a rule in the whole project folder.'));
     out.push(el('div', 'lbl settings-gap', 'Log patterns (within the readable paths)'));
     out.push(field('log_patterns', () => commaField('log-patterns', 'Log patterns, separated by commas', held.draft.log_patterns,
       list => { held.draft.log_patterns = list; }, 'settings-full')));

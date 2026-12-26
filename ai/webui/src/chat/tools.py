@@ -253,13 +253,16 @@ class ToolSet:
 
     def __init__(self, project_root: str | Path, manifest: Any, mcp_client: Any = None,
                  hub: Any = None, record: Callable[[dict], str] | None = None,
-                 assess: Callable[[dict], str] | None = None) -> None:
+                 assess: Callable[[dict], str] | None = None,
+                 session_uuid: Callable[[], str | None] | None = None) -> None:
         self.project_root = Path(project_root)
         self.manifest = manifest
         self.mcp = mcp_client
         self.hub = hub
         self.record = record  # change-22173e83: stores a valid proposal in the session; returns its id
         self.assess = assess  # change-6e97d1c0: records an assessment in the session; returns the result text
+        # change-78bead3c (FR-01): the work item of the session at the time of the call
+        self.session_uuid = session_uuid
         self.guides = guide_sources(project_root, manifest)
         self.kinds = sorted(manifest.documents)
         self.offered: list[dict] = []
@@ -459,13 +462,21 @@ class ToolSet:
         Validate and record a document proposal (change-22173e83, FR-01):
         'Proposal p-<8 hex> recorded for the operator's decision.' or
         'Error: <problems>'. No project file is written.
+        change-78bead3c (FR-01): without a uuid, the rule of
+        proposals.for_session applies; a uuid it filled in is named in the result.
         """
-        proposal, problems = proposals.validate(self.project_root, self.manifest, arguments)
+        uuid = self.session_uuid() if self.session_uuid is not None else None
+        checked, problem = proposals.for_session(self.project_root, self.manifest, arguments, uuid)
+        if problem:
+            return f"Error: {problem}"
+        proposal, problems = proposals.validate(self.project_root, self.manifest, checked)
         if problems:
             return "Error: " + "; ".join(problems)
         if self.record is None:
             return "Error: propose_document: a proposal is recorded only in a chat reply"
         pid = self.record(proposal)
+        if checked is not arguments:
+            return f"Proposal {pid} for work item {uuid} recorded for the operator's decision."
         return f"Proposal {pid} recorded for the operator's decision."
 
     def _propose_commit(self, arguments: dict) -> str:

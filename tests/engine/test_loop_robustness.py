@@ -806,7 +806,8 @@ def test_b1_audit_report_check_accepts_any_argument_shape(orch, report_state, to
         assert result == (
             f"Error: This write would discard {len(_REPORT.strip())} characters of existing "
             "audit-report.md findings. audit-report.md is append-only — use the edit "
-            "tool to append, or include the full existing content before your new entry.")
+            "tool, or create with append true and a leading line break, or include the full "
+            "existing content before your new entry.")
     else:
         assert result is None
 

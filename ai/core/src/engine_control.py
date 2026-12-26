@@ -20,7 +20,8 @@ shared by engine-mcp and the web GUI (design-7d400678 §7.5, §12.0):
   returns (record, Popen). Refusals raise EngineError.
 - request_stop(state_dir, requester): writes STOP atomically.
 - force_stop(state_dir, pid): SIGTERM to the process group, then STOPPED.md
-  (if missing) and run.json stopped "forced", rc null.
+  (if missing) and run.json stopped "forced", rc null, and the stop line at
+  the end of the run's log (change-78bead3c FR-07).
 - reset(project_root, python): orchestrator.py --mode reset; removes
   mcp-run.json on success.
 - engine_state: a valid record that is not live with stopped set gives
@@ -44,7 +45,8 @@ Engine log formats read here (orchestrator.py; format
 - iteration: 'loop iteration <i>/<n>'
 - gate:      'gate=<name> type=<type> result=<RESULT>'
 - ship:      'SHIPPED iteration=<i>'
-- stop:      'engine stopped by request at iteration <i> phase <phase>'
+- stop:      'engine stopped by request at iteration <i> phase <phase>', or
+              'engine stopped by request (forced)', written by force_stop
 - end:       'engine end rc=<n>'
 
 change-9dac8a16 (FR-03; audit-a0ffeb1d F-02): run logs, the state texts and
@@ -64,12 +66,14 @@ only the core modules atomic, paths and plainfiles.
 
 from __future__ import annotations
 
+import contextlib
 import datetime
 import errno
 import json
 import os
 import re
 import signal
+import stat
 import subprocess
 import sys
 import uuid as _uuid
@@ -564,12 +568,43 @@ def request_stop(state_dir: str | os.PathLike, requester: str) -> None:
     atomic.write_atomic(folder / STOP_FILE, f"{requester}\n{_now()}\n")
 
 
+def _log_forced_stop(folder: Path) -> None:
+    """
+    change-78bead3c (FR-07): append the line of a forced stop, in the engine's
+    log format, to the newest engine log of the state folder, so that runs()
+    gives 'stopped' after a reset or a later run too. Nothing is written when
+    there is no log, or when the folder or the newest log is a symbolic link;
+    no file is created. OSError when the log cannot be written.
+    """
+    names = [n for n in os.listdir(folder) if _LOG_NAME.match(n)]
+    if folder.is_symlink() or not names:
+        return
+    path = folder / max(names)
+    before = os.lstat(path)
+    if not stat.S_ISREG(before.st_mode):
+        return
+    flags = os.O_RDWR | os.O_APPEND
+    for name in ("O_NOFOLLOW", "O_NONBLOCK", "O_CLOEXEC"):
+        flags |= getattr(os, name, 0)
+    with os.fdopen(os.open(path, flags), "r+b", buffering=0) as fh:
+        if not os.path.samestat(before, os.fstat(fh.fileno())):
+            return  # replaced while it was opened
+        cut = b""  # the process may have ended within a line
+        if fh.seek(0, os.SEEK_END):
+            fh.seek(-1, os.SEEK_END)
+            cut = b"" if fh.read(1) == b"\n" else b"\n"
+        stamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S,%f")[:-3]
+        fh.write(cut + f"{stamp} INFO engine stopped by request (forced)\n".encode())
+
+
 def force_stop(state_dir: str | os.PathLike, pid: int) -> None:
     """
     change-4ada53af (FR-02; design §12.0 fallback): SIGTERM to the process
     group of pid (os.killpg, falling back to os.kill), then STOPPED.md if
     missing (Phase: unknown, forced) and run.json with ended, rc null and
     stopped "forced", replaced atomically, when its pid is this pid.
+    change-78bead3c (FR-07): then also the stop line in the run's log; a
+    failure to write it changes nothing else.
     """
     try:
         os.killpg(pid, signal.SIGTERM)
@@ -595,6 +630,8 @@ def force_stop(state_dir: str | os.PathLike, pid: int) -> None:
     if record is not None and record.get("pid") == pid:
         record.update(ended=_now(), rc=None, stopped="forced")
         atomic.write_atomic(folder / RUN_RECORD, json.dumps(record, indent=2) + "\n")
+        with contextlib.suppress(OSError):
+            _log_forced_stop(folder)
 
 
 def reset(project_root: str | os.PathLike, python: str | None = None,

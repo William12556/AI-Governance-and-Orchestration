@@ -41,19 +41,26 @@ never changed in place.
 change-3a3db5d6 (FR-06): related() lists the other documents of the
 workspace that belong to a work item, by their names and by what the item's
 documents name; read-only.
+
+change-78bead3c (FR-03): finished() tells whether a work item is closed or
+has no stage left on its path (accepted); the task register, the stored data
+and the session list use it. closed keeps its meaning. (FR-05): the SHIP of
+an audit run (audit_run) is no evidence for a stage after the loop stage;
+approval_stages then looks at the item's latest loop run in the run history.
 """
 
 from __future__ import annotations
 
 import contextlib
 import datetime
+import functools
 import os
 import re
 import stat
 import subprocess
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 import docs
 import engine_control
@@ -229,8 +236,28 @@ def names_item(engine: dict[str, Any] | None, uuid: str) -> bool:
     return any(names_uuid(engine.get(key), uuid) for key in ("task_ref", "task_file"))
 
 
-def approval_stages(manifest, item, closed: bool = False,
-                    engine: dict[str, Any] | None = None) -> list[str]:
+# change-78bead3c (FR-05): the task file services/audits.py writes for an ad-hoc audit
+_AUDIT_TASK = re.compile(r"audit-.+-task\.md")
+
+
+def audit_run(engine: dict[str, Any] | None) -> bool:
+    """
+    change-78bead3c (FR-05): True when the engine state is that of an ad-hoc
+    audit: the base name of task_file, else of task_ref, is audit-<text>-task.md.
+    """
+    name = (engine or {}).get("task_file") or (engine or {}).get("task_ref")
+    return isinstance(name, str) and _AUDIT_TASK.fullmatch(os.path.basename(name)) is not None
+
+
+def _loop_shipped(runs: list[dict[str, Any]], uuid: str) -> bool:
+    """The newest of runs (engine_control.runs) that names uuid and is no audit run ended SHIPPED (FR-05)."""
+    latest = next((r for r in runs if names_uuid(r.get("task"), uuid) and not audit_run({"task_file": r["task"]})),
+                  None)
+    return latest is not None and latest.get("outcome") == "SHIPPED"
+
+
+def approval_stages(manifest, item, closed: bool = False, engine: dict[str, Any] | None = None,
+                    runs: Callable[[], list[dict[str, Any]]] | None = None) -> list[str]:
     """
     The ids of the item's stages that need the operator's approval, in
     manifest stage order; none for a closed item (change-6e97d1c0, FR-01,
@@ -243,6 +270,10 @@ def approval_stages(manifest, item, closed: bool = False,
         and no evidence (SE: accept), while the loop stage is current, the
         engine state (engine_control.engine_state) is 'ship' with a run that
         names the item, and the stage has no committed approval;
+        change-78bead3c (FR-05): when that is an audit run, only if the
+        item's latest loop run in the run history ended SHIPPED. runs gives
+        the history (engine_control.runs) and is called in this case only;
+        without it an audit run gives no stage;
     (iii) change-81d5b289 (FR-01): a stage with evidence and an approval
         whose document kind (approvals.stage_kind) has approval_status, while
         an open document of the stage has the status approval_status.from
@@ -263,7 +294,8 @@ def approval_stages(manifest, item, closed: bool = False,
             wanted.add(stage_id)
     loop_id = manifest.loop_stage().id
     if (item.path is not None and item.current_stage == loop_id and engine
-            and engine.get("status") == "ship" and names_item(engine, item.uuid)):
+            and engine.get("status") == "ship" and names_item(engine, item.uuid)
+            and (not audit_run(engine) or (runs is not None and _loop_shipped(runs(), item.uuid)))):
         path_ids = manifest.paths[item.path]["stages"]
         for sid in path_ids[path_ids.index(loop_id) + 1:]:
             st = manifest.stage(sid)
@@ -284,7 +316,8 @@ def approval_stages(manifest, item, closed: bool = False,
 
 
 def _build(project_root: str | Path, manifest, item, commits: dict[str, int], dirty: set[str],
-           in_git: bool, now: float, engine: dict[str, Any] | None = None) -> dict[str, Any]:
+           in_git: bool, now: float, engine: dict[str, Any] | None = None,
+           runs: Callable[[], list[dict[str, Any]]] | None = None) -> dict[str, Any]:
     latest: float | None = None
     for d in item.documents:
         rel = d.path.replace(os.sep, "/")
@@ -298,7 +331,7 @@ def _build(project_root: str | Path, manifest, item, commits: dict[str, int], di
     # change-b572aa29: a closed item is never inactive.
     inactive = (not closed and latest is not None and item.current_stage is not None
                 and now - latest > INACTIVE_DAYS * 86400)
-    approvals = approval_stages(manifest, item, closed, engine)  # change-6e97d1c0 (FR-01)
+    approvals = approval_stages(manifest, item, closed, engine, runs)  # change-6e97d1c0 (FR-01)
     return {
         "uuid": item.uuid,
         "title": _title(project_root, manifest, item),
@@ -336,7 +369,8 @@ def _items(project_root: str | Path, manifest) -> dict[str, Any]:
     now = time.time()
     engine = engine_control.engine_state(paths.state_dir(project_root),  # change-6e97d1c0 amendment 1
                                          project_root=project_root)  # change-ee853b77 (FR-01)
-    built = [_build(project_root, manifest, report.work_items[u], commits, dirty, in_git, now, engine)
+    runs = functools.cache(lambda: engine_control.runs(project_root))  # change-78bead3c (FR-05): read at most once
+    built = [_build(project_root, manifest, report.work_items[u], commits, dirty, in_git, now, engine, runs)
              for u in sorted(report.work_items)]
     return {"items": built, "warnings": list(report.warnings)}
 
@@ -368,6 +402,15 @@ def item(project_root: str | Path, manifest, uuid: str) -> dict[str, Any] | None
 def find(result: dict[str, Any], uuid: str) -> dict[str, Any] | None:
     """The work item with this UUID in a result of items(), or None."""
     return next((i for i in result["items"] if i["uuid"] == uuid), None)
+
+
+def finished(item: dict[str, Any]) -> bool:
+    """
+    change-78bead3c (FR-03): True for an entry of items() that is closed (all
+    its documents are) or whose path has no stage left: it is accepted, also
+    while documents of it are open. An item without a path is not finished.
+    """
+    return bool(item.get("closed") or (item.get("path") is not None and item.get("current_stage") is None))
 
 
 def cached_items(project_root: str | Path, hub, manifest_fn) -> dict[str, Any]:

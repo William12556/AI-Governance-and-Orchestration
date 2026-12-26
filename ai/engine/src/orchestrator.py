@@ -377,7 +377,9 @@ def _validate_audit_report_write(tool_name: str, arguments: dict, state_dir: str
     or existing content is preserved in the new content). Returns an error
     message string otherwise. Never raises for any argument shape: non-string
     paths are ignored and a non-string content counts as empty
-    (change-b8c75bac, audit-5e8aea4f F-01).
+    (change-b8c75bac, audit-5e8aea4f F-01). An entry of files whose append is
+    the boolean true keeps the content, for the tool create only
+    (change-78bead3c, FR-04).
     """
     if tool_name not in ("write", "write_file", "create_file", "create"):
         return None
@@ -394,6 +396,8 @@ def _validate_audit_report_write(tool_name: str, arguments: dict, state_dir: str
     if isinstance(files, list):
         for f in files:
             if isinstance(f, dict):
+                if tool_name == "create" and f.get("append") is True:  # change-78bead3c (FR-04)
+                    continue
                 writes += [(p, _content(f)) for p in S.path_values(f, ("path", "file_path"))]
     existing = (_state_text(os.path.join(state_dir, "audit-report.md")) or "").strip()  # change-9981cccd (FR-01)
     if not existing:
@@ -404,7 +408,8 @@ def _validate_audit_report_write(tool_name: str, arguments: dict, state_dir: str
     return (
         f"Error: This write would discard {len(existing)} characters of existing "
         "audit-report.md findings. audit-report.md is append-only \u2014 use the edit "
-        "tool to append, or include the full existing content before your new entry."
+        "tool, or create with append true and a leading line break, or include the full "
+        "existing content before your new entry."
     )
 
 

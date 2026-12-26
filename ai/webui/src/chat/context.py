@@ -95,6 +95,9 @@ type summary) since the last operator message is put at the start of the
 next operator message, after the decision and approval lines. An earlier
 summary of that stretch, and a summary no operator message follows, is not
 sent. A summary never gives a message of its own.
+
+change-78bead3c (FR-02): a stored reply without text and tool calls is sent
+as NO_REPLY; providers refuse an assistant message that holds neither.
 """
 
 from __future__ import annotations
@@ -301,6 +304,8 @@ def to_openai(event: dict) -> dict | None:
     """
     One session message event as an OpenAI chat message; None for other
     events, decisions included (change-b93e1a9b, FR-05: decision_prefixes).
+    change-78bead3c (FR-02): an assistant event without tool calls and text
+    has the content NO_REPLY; the event is not changed.
     """
     if event.get("type") != "message":
         return None
@@ -315,6 +320,8 @@ def to_openai(event: dict) -> dict | None:
                                   "function": {"name": c["name"],
                                                "arguments": json.dumps(c.get("arguments") or {})}}
                                  for c in calls]
+        elif not out["content"].strip():
+            out["content"] = NO_REPLY  # change-78bead3c (FR-02)
         return out
     if role == "tool":
         return {"role": "tool", "tool_call_id": event.get("tool_call_id") or "",
