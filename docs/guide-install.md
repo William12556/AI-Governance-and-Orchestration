@@ -138,7 +138,7 @@ A release candidate, for example `v0.1.0-rc.1`, is published as a GitHub pre-rel
 | 0.14 | 2026-11-14 | §3.3: workspace folders listed in the preview and created after the confirmation; flow-style `workspace_folders` on one line (change-541f5c58) |
 | 0.15 | 2026-12-21 | §3.3: `dashboard-alerts.md` no longer a declared project file; `approvals.yaml` and `chat/` listed (change-9d647a8e, FR-05) |
 | 0.16 | 2026-12-22 | §3.3: leftovers of the former monitor outside `ai/` are deleted by hand (change-a4efecdd FR-07) |
-| 0.17 | 2026-12-26 | §3.3, §3.4: `ai/deprecated/` with its own `.gitignore` replaces `ai-local/`; move of an existing `ai-local/`; §3.5: release candidates (change-69f29917, FR-05, FR-06) |
+| 0.17 | 2026-12-26 | §3.3, §3.4: `ai/deprecated/` with its own `.gitignore` replaces `ai-local/`; move of an existing `ai-local/`; §3.5: release candidates (change-69f29917, FR-05, FR-06, after change-a4efecdd) |
 
 ---
 
