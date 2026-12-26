@@ -76,7 +76,7 @@ bin/propagate.sh /Users/williamwatson/Documents/GitHub/solax-modbus
 ```zsh
 cd /Users/williamwatson/Documents/GitHub/solax-modbus
 git fetch origin && git pull --ff-only origin main
-git add ai ai-local
+git add ai
 git commit -m "chore(ai): propagate AI-G&O web GUI RC1 candidate" -m "Co-authored-by: Claude <noreply@anthropic.com>"
 git push origin main
 git status -sb
@@ -389,6 +389,7 @@ No external sources were used.
 | 1.2 | 2026-12-23 | §2.0: P2 names the two expected relocations; P3 also commits `ai-local/` |
 | 1.3 | 2026-12-23 | §12.0: results of P1 to W3; §12.1 Observations |
 | 1.4 | 2026-12-24 | §12.0: results of all steps, check complete; §12.1: LC7-08 to LC7-21, assessment |
+| 1.5 | 2026-12-26 | §2.0 P3: `ai-local/` is not committed (governance P10.2, P10.6; report-a2b5b289 Finding 1). The run of 2026-12-23 had committed it in solax-modbus 49a7ebc; it is taken out of the repository there |
 
 ---
 

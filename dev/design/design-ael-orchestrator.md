@@ -314,7 +314,8 @@ Deduplicates by `(name, sorted-json-arguments)` signature within a single call.
   `search_and_replace` (change-c37198be D3). Only names in `_WRITE_TOOLS` are
   scope-checked (see §13.0).
 - `_validate_audit_report_write()` — rejects overwrite-semantics writes
-  (`write`/`write_file`/`create_file`) to `audit-report.md` that would discard
+  (`write`/`write_file`/`create_file`/`create`; not a `files` entry of `create`
+  whose `append` is the boolean true) to `audit-report.md` that would discard
   existing content not present in the new content; `edit`/`edit_file` unaffected.
 - `_is_mcp_error()` — prefix match only (`Error:`, `Error calling`, `MCP error`)
   to avoid misclassifying benign result text.
@@ -688,6 +689,7 @@ Carried from `requirements-1c1f4ef6-ael.md` §Open Issues, annotated against cur
 | 0.14 | 2026-11-14 | Layout conformance with README.md v4.5: Table of Contents formatted as a bulleted list; Table of Contents lists the H2 sections only (dev/task.md work item 7a) |
 | 0.15 | 2026-11-18 | §4.1: exclusive temporary files for state writes; the comparison with `run.json` removed (change-f68d51c2; audit-d4f527e7 F-01) |
 | 0.16 | 2026-12-03 | §2.0: `mcp_client.py` and `parser.py` moved to `ai/core/src/` (change-3ea20c48) |
+| 0.17 | 2026-12-26 | §5.7: the protection of `audit-report.md` covers `create`; an entry with `append` true may add to the report (change-78bead3c FR-04; report-78bead3c §6.0 item 7) |
 
 ---
 
