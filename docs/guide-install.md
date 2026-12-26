@@ -112,6 +112,8 @@ bin/release.sh <version>    # e.g. v0.1.0
 
 Archives `ai/`, creates a GitHub release, and attaches the tarball as a release asset. Requires `gh` authenticated to GitHub.
 
+A release candidate, for example `v0.1.0-rc.1`, is published as a GitHub pre-release. `bin/bootstrap.sh` (§2.0) installs the latest full release, not a pre-release; a release candidate reaches a project with `bin/propagate.sh`.
+
 [Return to Table of Contents](#table-of-contents)
 
 ---
@@ -136,7 +138,7 @@ Archives `ai/`, creates a GitHub release, and attaches the tarball as a release 
 | 0.14 | 2026-11-14 | §3.3: workspace folders listed in the preview and created after the confirmation; flow-style `workspace_folders` on one line (change-541f5c58) |
 | 0.15 | 2026-12-21 | §3.3: `dashboard-alerts.md` no longer a declared project file; `approvals.yaml` and `chat/` listed (change-9d647a8e, FR-05) |
 | 0.16 | 2026-12-22 | §3.3: leftovers of the former monitor outside `ai/` are deleted by hand (change-a4efecdd FR-07) |
-| 0.17 | 2026-12-26 | §3.3, §3.4: `ai/deprecated/` with its own `.gitignore` replaces `ai-local/`; move of an existing `ai-local/` (change-69f29917, FR-05) |
+| 0.17 | 2026-12-26 | §3.3, §3.4: `ai/deprecated/` with its own `.gitignore` replaces `ai-local/`; move of an existing `ai-local/`; §3.5: release candidates (change-69f29917, FR-05, FR-06) |
 
 ---
 

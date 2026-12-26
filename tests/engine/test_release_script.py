@@ -67,3 +67,22 @@ def test_q4_the_quarantine_is_not_packed(release):
         names = tar.getnames()
     assert files == ["ai/engine/deprecated/kept.py", "ai/engine/run.py"]
     assert not [n for n in names if n.rstrip("/") == "ai/deprecated" or n.startswith("ai/deprecated/")]
+
+
+@pytest.mark.parametrize("version, prerelease", [("v1.0.0", False), ("v1.0.0-rc.1", True), ("v10.20.30-rc.12", True)])
+def test_q6_release_and_release_candidate(release, version, prerelease):
+    proc = release.run(version)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    call, = release.published()
+    assert call[3] == version and ("--prerelease" in call) is prerelease
+    assert "" not in call and os.path.basename(call[-1]) == f"ai-framework-{version}.tar.gz"
+    assert ["git", "-C", str(release.root), "tag", version] in release.calls()
+    assert ["git", "-C", str(release.root), "push", "origin", version] in release.calls()
+
+
+@pytest.mark.parametrize("version", ["v1.0.0-rc.0", "v1.0.0-rc", "v1.0.0-beta.1", "1.0.0-rc.1", "v1.0.0-rc.01",
+                                     "v1.0.0-rc.1.2", "v1.0-rc.1", "v1.0.0-RC.1", "v1.0.0rc.1", "v1.0.0-rc.1\n", ""])
+def test_q6_other_forms_are_refused_before_any_call(release, version):
+    proc = release.run(version)
+    assert proc.returncode == 1 and release.calls() == []
+    assert "vX.Y.Z " in proc.stderr and "vX.Y.Z-rc.N" in proc.stderr

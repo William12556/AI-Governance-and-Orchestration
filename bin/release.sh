@@ -6,6 +6,8 @@
 #
 # Example:
 #   bin/release.sh v1.0.0
+#   bin/release.sh v1.0.0-rc.1    release candidate, published as a pre-release
+#                                 (governance P00.13; change-69f29917, FR-06)
 #
 # Prerequisites:
 #   - gh (GitHub CLI) installed and authenticated
@@ -27,10 +29,14 @@ fi
 
 VERSION="$1"
 
-if [[ ! "${VERSION}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-    echo "Error: version must be in format vX.Y.Z (e.g. v1.0.0)" >&2
+# change-69f29917 (FR-06): a release candidate is a GitHub pre-release.
+VERSION_FORM='^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[1-9][0-9]*)?$'
+if [[ ! "${VERSION}" =~ ${VERSION_FORM} ]]; then
+    echo "Error: version must be in format vX.Y.Z (e.g. v1.0.0) or vX.Y.Z-rc.N (e.g. v1.0.0-rc.1)" >&2
     exit 1
 fi
+PRERELEASE=()
+[[ "${VERSION}" == *-rc.* ]] && PRERELEASE=(--prerelease)
 
 # --- Dependency checks -----------------------------------------------------
 
@@ -99,6 +105,7 @@ echo "==> Creating GitHub release ${VERSION}..."
 gh release create "${VERSION}" \
     --title "${VERSION}" \
     --notes "ai/ framework release ${VERSION}" \
+    ${PRERELEASE[@]+"${PRERELEASE[@]}"} \
     "${TARBALL}"
 
 # --- Cleanup ---------------------------------------------------------------
