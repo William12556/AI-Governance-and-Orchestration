@@ -773,3 +773,45 @@ def test_q4_migrate_terms_leaves_out_only_ai_deprecated(world):
     proc = subprocess.run([*terms, "--scan", str(world.project)], capture_output=True, text=True)
     assert {line.split(":")[0] for line in proc.stdout.splitlines()[:-1]} == {
         "ai/workspace/deprecated/b.md", "deprecated/c.md"}
+
+
+# --- Q5 (FR-05): governance and guides -----------------------------------------------------------
+
+GOVERNANCE = REPO / "ai/governance" / MODEL
+
+
+def _with_name(path):
+    """The lines that name ai-local, without the rows of a version history."""
+    return [line for line in path.read_text(encoding="utf-8").splitlines()
+            if "ai-local" in line and not re.match(r"\| *\d+\.\d+ *\|", line)]
+
+
+def test_q5_governance():
+    text = (GOVERNANCE / "governance.md").read_text(encoding="utf-8")
+    assert yaml.safe_load((GOVERNANCE / "manifest.yaml").read_text(encoding="utf-8"))["model"]["version"] == "12.20"
+    versions = re.findall(r"^\| *(\d+\.\d+(?:\.\d+)?) *\|", text, re.M)
+    assert versions[-1] == "12.20" and re.search(r"^\| 12\.20 \| 2026-12-26 \| .*change-69f29917.*Non-breaking", text, re.M)
+    lines = _with_name(GOVERNANCE / "governance.md")
+    assert len(lines) == 1 and "moves into ai/deprecated/" in lines[0]
+    rules = text[text.index("  - P10.6 Project folder structure"):text.index("  - P10.7 ")]
+    for part in ("writes only inside ai/", "belongs outside ai/", "for review", "declared project-owned", "deprecated/)"):
+        assert part in rules, part
+    assert "        │   ├── deprecated/ " in rules
+
+
+def test_q5_guides_and_gitignore():
+    for name, count in (("guide-install.md", 3), ("guide-getting-started.md", 1)):
+        lines = _with_name(REPO / "docs" / name)
+        assert len(lines) == count and all(re.search(r"moves|moved|changes while", line) for line in lines), name
+        assert "change-69f29917" in (REPO / "docs" / name).read_text(encoding="utf-8")
+    entries = (REPO / ".gitignore").read_text(encoding="utf-8").splitlines()
+    assert "ai/deprecated/" in entries and "ai-local/" not in entries
+
+
+def test_q5_scripts():
+    code = {name: [line.strip() for line in _with_name(REPO / "bin" / name)
+                   if "ai-local" in re.sub(r"(^|\s)# .*", "", line)]
+            for name in ("propagate.sh", "migrate-layout.sh", "release.sh", "bootstrap.sh")}
+    legend = '''echo "'quarantine folder': the former ai-local/, moved here."'''
+    assert code["release.sh"] == code["bootstrap.sh"] == [] and code["migrate-layout.sh"] == [legend]
+    assert len(code["propagate.sh"]) == 3 and {'OLD_DIR="ai-local"', legend} < set(code["propagate.sh"])

@@ -159,7 +159,7 @@ def test_h2_governance_version_12_19():
     gov = (REPO / "ai" / "governance" / MODEL / "governance.md").read_text()
     assert re.search(r"^\| 12\.19 \| \d{4}-\d{2}-\d{2} \| .*change-9d647a8e", gov, re.M)
     manifest = yaml.safe_load((REPO / "ai" / "governance" / MODEL / "manifest.yaml").read_text())
-    assert str(manifest["model"]["version"]) == "12.19"
+    assert str(manifest["model"]["version"]) == "12.20"
     assert "dashboard-alerts.md" not in gov.split("## Version History")[0]
 
 

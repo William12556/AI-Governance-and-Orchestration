@@ -42,7 +42,7 @@ venv/
 workspace/report/
 workspace/proposal/
 workspace/proposal/closed/
-ai-local/
+ai/deprecated/
 
 # Engine ephemeral state
 ai/state/

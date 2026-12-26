@@ -473,7 +473,7 @@ def test_h9_the_installed_manifest_explains_each_keyword():
     controls = help_service.load_catalogue()["controls"]
     assert not [c for c in controls if c.startswith("register.")] and not set(texts.values()) & set(controls.values())
     text = (REPO / "ai" / "governance" / "software-engineering" / "manifest.yaml").read_text(encoding="utf-8")
-    assert yaml.safe_load(text)["model"]["version"] == "12.19"
+    assert yaml.safe_load(text)["model"]["version"] == "12.20"
     source = (REPO / "ai" / "webui" / "src" / "plugins" / "tasks" / "screen.js").read_text(encoding="utf-8")
     assert not [s for s in statuses if s in source]  # no keyword of one model in the screen
 

@@ -586,7 +586,6 @@ ai/workspace/report/
 ai/workspace/ai/
 ai/state/
 ai/chat/sessions/
-ai-local/
 
 # Worker and Reviewer
 CLAUDE.local.md
@@ -610,11 +609,14 @@ test.txt
   - P10.5 Traceability Matrix
      - Create skeleton trace-traceability-matrix-master.md in ai/workspace/trace/
   - P10.6 Project folder structure
-    - ai/ holds framework files plus only the project files declared in the layout below (config.yaml, context.md, task.md, approvals.yaml, state/, logs/, chat/, workspace/)
+    - ai/ holds framework files plus only the project files declared in the layout below (config.yaml, context.md, task.md, approvals.yaml, state/, logs/, chat/, workspace/, deprecated/)
     - Framework-owned folders: ai/engine/, ai/core/, ai/webui/, ai/governance/<model>/, ai/profiles/; propagation replaces their contents. All other ai/ content is project-owned (proposal-5bcd46ad)
     - A project in the pre-5bcd46ad layout (ai/ael/, ai/governance.md) is migrated once with bin/migrate-layout.sh before propagation
-    - Any other project file belongs outside ai/; bin/propagate.sh relocates such files, and retired framework files, to ai-local/ and logs them in ai-local/RELOCATED.md
-    - bin/propagate.sh never deletes a file; a locally edited framework file is copied to ai-local/ before it is overwritten; the human deletes relocated files after review
+    - bin/propagate.sh writes only inside ai/
+    - Any other project file belongs outside ai/; bin/propagate.sh moves such files, and retired framework files, to ai/deprecated/ for review and logs them in ai/deprecated/RELOCATED.md
+    - ai/deprecated/ is the quarantine of propagation, declared project-owned: propagation adds files, and never relocates, overwrites or deletes one there. Its own .gitignore keeps it out of git; the project's .gitignore needs no entry
+    - bin/propagate.sh never deletes a file; a locally edited framework file is copied to ai/deprecated/ before it is overwritten; the human deletes relocated files after review
+    - An ai-local/ in the project root, the quarantine before governance 12.20, moves into ai/deprecated/ with the next propagation
     - Layout
 ```
     └── <project name>/
@@ -632,6 +634,7 @@ test.txt
         │   ├── state/                # engine loop state (ephemeral, excluded from git)
         │   ├── logs/                 # engine run-log archive (log_archive_dir)
         │   ├── chat/                 # web GUI planner chat: profiles.yaml (git-tracked), sessions/ (excluded from git); never changed by propagation
+        │   ├── deprecated/           # Quarantine: files relocated by propagation, for review (see RELOCATED.md; excluded from git by its own .gitignore)
         │   └── workspace/            # Framework execution space
         │       ├── report/            # Reports (excluded from git)
         │       │   └── closed/
@@ -653,7 +656,6 @@ test.txt
         │       │   ├── closed/
         │       │   └── result/
         │       │       └── closed/
-        ├── ai-local/                 # Project files relocated from ai/ by propagation (see RELOCATED.md; excluded from git)
         ├── .claude/                  # Claude Code profiles only; most contents git-tracked (see P10.2 excludes)
         │   ├── settings.json         # Team-shared, git-tracked
         │   ├── hooks/                # Hook scripts (e.g. run-tests.sh), git-tracked
@@ -1316,6 +1318,7 @@ See [workflow.md](workflow.md).
 | 12.17 | 2026-12-06 | P10.6 layout: the governance model folder holds `planner-profile.yaml`, the planner profile used by the web GUI planner chat (requirements-7d400678 DEP-05; change-e534ddb0). Non-breaking. |
 | 12.18 | 2026-12-17 | P10.8 engine setup: context-window resolution order corrected to the provider's live value first, then context.model_context_windows, context.context_window and the default 32,768 (change-0ba10345; audit-0ba10345 O-06); P13.2 tactical_brief gate wording aligned. Non-breaking. |
 | 12.19 | 2026-12-21 | P10.6: the former read-only monitor (ai/webui/src/) and its ai/dashboard-alerts.md output removed; dashboard-alerts.md is no longer a declared project file and is dropped from the .gitignore template; the Dashboard and Engine screens of the web GUI show the state it reported. Propagation relocates a downstream copy to ai-local/ (change-9d647a8e, FR-05; requirements-7d400678 FR-14-03, DEP-11). Non-breaking. |
+| 12.20 | 2026-12-26 | P10.6: bin/propagate.sh writes only inside ai/; ai/deprecated/ replaces ai-local/ as quarantine for relocated files, is declared project-owned and holds its own .gitignore; an existing ai-local/ moves there with the next propagation. Layout updated. P10.2 .gitignore template: ai-local/ removed (change-69f29917, FR-05; operator decisions 2026-11-27, 2026-11-30 and 2026-12-26). Non-breaking. |
 
 ---
 [Return to Table of Contents](#table-of-contents)
