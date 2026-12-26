@@ -389,6 +389,7 @@ Confirms change-78bead3c and change-69f29917 in use. Start condition: both chang
 
 | Step | Result |
 |---|---|
+| Start condition | Met 2026-12-26: both audits done; suite on macOS (Python 3.11.14, bash 3.2.57) 3222 passed. In the run before, one test failed: `test_q4_migrate_layout_refusals` with the obstacle `name` (3221 passed). It did not fail again in 22 further runs of this test on the same Mac. The cause is not known, because the message was not kept; the script is not used in this check |
 | R1–R9 | Open |
 
 [Return to Table of Contents](#table-of-contents)

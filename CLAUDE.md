@@ -32,6 +32,7 @@ This repository is the framework itself, not a project consuming it. This file g
 
 **Branches:** Claude Code cloud sessions commit to their session branch and push it; they do not merge into `main`. The operator merges into `main` after planner review, then deletes the branch.
 **Commits:** Conventional Commits (`feat:`, `fix:`, `docs:`) with a descriptive body.
+**Questions (operator decision 2026-12-26):** Cloud sessions ask no questions in the session. A question, an open decision or a choice between readings goes into the final report (implementation report or audit report), in a section "Questions for the planner", with the options, a recommendation and the reading that the session used. If a conflict prevents one part of the work, the session leaves this part out, completes the others, reports the conflict there, pushes and stops. The planner answers.
 
 **Git workflow (operator decision 2026-12-17):**
 
@@ -70,6 +71,7 @@ Source-code changes (`ai/engine/`, `ai/webui/`, `bin/`) require the standard T06
 | 0.9 | 2026-10-23 | Component layout: ai/src/ → ai/webui/, ai/core/ added to layout; overwatch install, test and docstring paths updated (change-14cf601f) |
 | 0.10 | 2026-12-17 | §4.0: git workflow rules (fetch and pull before merging, merge commit when `main` has moved, no force-push, branch deletion with `-d`) after a rejected push caused by a nightly report commit (operator decision 2026-12-17) |
 | 0.11 | 2026-12-21 | Technology stack, install row and docstring reference: the former read-only monitor removed; web GUI named instead (change-9d647a8e, FR-05) |
+| 0.12 | 2026-12-26 | §4.0: cloud sessions ask no questions in the session; questions go into the final report for the planner (operator decision 2026-12-26) |
 
 ---
 
