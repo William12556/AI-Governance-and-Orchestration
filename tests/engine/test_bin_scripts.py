@@ -286,7 +286,7 @@ def test_t4_propagate_plan_error_precedes_folder_creation(tmp_path, framework):
     project, folders = _up_to_date_target(tmp_path, root)
     absent = project / "ai" / "workspace" / _leaf(folders)
     absent.rmdir()
-    (project / "ai-local" / "RELOCATED.md").mkdir(parents=True)  # a plan error
+    (project / "ai" / "deprecated" / "RELOCATED.md").mkdir(parents=True)  # a plan error
     proc = _propagate(root, env, project, "--yes")
     assert proc.returncode == 3, proc.stdout + proc.stderr
     assert "cannot proceed safely" in proc.stderr
@@ -384,7 +384,7 @@ def test_b82_t4_propagate_never_touches_ai_chat(tmp_path, framework):
     assert profiles.read_text() == "profiles: []\n"
     assert session.read_text() == '{"type": "message"}\n'
     assert sorted(p.name for p in (project / "ai" / "chat").rglob("*")) == ["a.jsonl", "profiles.yaml", "sessions"]
-    assert not (project / "ai-local").exists() or not any((project / "ai-local").rglob("*chat*"))
+    assert not (project / "ai" / "deprecated").exists() or not any((project / "ai" / "deprecated").rglob("*chat*"))
 
 
 def test_b82_t5_release_excludes_ai_chat_and_scripts_parse():

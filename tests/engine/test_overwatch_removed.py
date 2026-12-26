@@ -134,12 +134,12 @@ def test_h1_propagate_relocates_retired_module_and_keeps_alerts_file(tmp_path):
                           capture_output=True, text=True, env=env, stdin=subprocess.DEVNULL)
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert not (project / "ai" / MODULE_REL).exists()
-    log = (project / "ai-local" / "RELOCATED.md").read_text()
+    log = (project / "ai" / "deprecated" / "RELOCATED.md").read_text()
     module_line = next(line for line in log.splitlines() if MODULE_REL in line)
     assert "retired framework file" in module_line
     alerts_line = next(line for line in log.splitlines() if "dashboard-alerts.md" in line)
     assert "project content" in alerts_line
-    kept = [p for p in (project / "ai-local").rglob("dashboard-alerts.md*") if p.is_file()]
+    kept = [p for p in (project / "ai" / "deprecated").rglob("dashboard-alerts.md*") if p.is_file()]
     assert [p.read_text() for p in kept] == [alerts]
 
 

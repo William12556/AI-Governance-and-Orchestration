@@ -73,7 +73,7 @@ def test_p10_version_of_a_merge_is_a_framework_version(tmp_path, merged, git):
         env = _old_git(tmp_path, env)
     proc = _propagate(root, env, project, "--yes")
     assert proc.returncode == 0, proc.stdout + proc.stderr
-    local = project / "ai-local"
+    local = project / "ai" / "deprecated"
     kept = sorted(p.name for p in local.rglob("*.md") if p.name != "RELOCATED.md")
     assert kept == ["edited.md", "retired.md"]  # no copy of merged.md
     log = (local / "RELOCATED.md").read_text()

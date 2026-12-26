@@ -18,12 +18,14 @@
 #   - Never deletes a file. rsync copies ai/ into <project-root>/ai/ without
 #     --delete. Declared project paths (see Excludes) are never touched.
 #   - Every other target entry absent from the source, or of a different type,
-#     is moved to <project-root>/ai-local/ before the copy.
+#     is moved to <project-root>/ai/deprecated/ before the copy
+#     (change-69f29917, FR-01; formerly <project-root>/ai-local/). The script
+#     writes nothing outside ai/.
 #   - A target file at a framework path whose content was edited locally is
-#     copied to ai-local/ before the copy overwrites it.
-#   - ai-local/RELOCATED.md logs every move and copy, labelled 'retired
+#     copied to ai/deprecated/ before the copy overwrites it.
+#   - ai/deprecated/RELOCATED.md logs every move and copy, labelled 'retired
 #     framework file' (safe to delete), 'project content' or 'local
-#     modification'. Review ai-local/ and delete what is not needed.
+#     modification'. Review ai/deprecated/ and delete what is not needed.
 #   - Refuses a target still in the pre-5bcd46ad layout (ai/ael/ or a file
 #     at ai/governance.md); run bin/migrate-layout.sh first (change-5bcd46ad).
 #   - Seeds ai/config.yaml, ai/context.md and ai/task.md when absent, from
@@ -34,7 +36,7 @@
 #     also when no framework file differs (change-541f5c58).
 #
 # Exit codes: 0 done or up to date; 1 usage; 2 confirmation required;
-#   3 refused before the copy (unsafe ai-local/ or declared path, target or
+#   3 refused before the copy (unsafe ai/deprecated/ or declared path, ai/ or
 #   ai-local/ changed during the prompt or could not be snapshotted,
 #   enumeration or relocation failed);
 #   4 the copy failed after relocation.
@@ -71,9 +73,13 @@ fi
 
 PROJECT_ROOT="$(cd "${POSITIONAL[0]}" && pwd)"
 PROJECT_AI="${PROJECT_ROOT}/ai"
-LOCAL_DIR="ai-local"
+# change-69f29917 (FR-01): the quarantine for relocated files is inside ai/;
+# before, it was <project-root>/ai-local/.
+LOCAL_DIR="ai/deprecated"
 LOCAL_ROOT="${PROJECT_ROOT}/${LOCAL_DIR}"
 LOG_NAME="RELOCATED.md"
+OLD_DIR="ai-local"
+OLD_ROOT="${PROJECT_ROOT}/${OLD_DIR}"
 
 if [[ ! -d "${AI_SRC}" ]]; then
     echo "Error: ai/ not found at ${AI_SRC}" >&2
@@ -188,6 +194,7 @@ EXCLUDES=(
     --exclude='/logs'                # engine run-log archive (log_archive_dir)
     --exclude='/approvals.yaml'      # operator approvals, committed by approve.py (change-ee5357ec)
     --exclude='/chat'                # GUI profiles and sessions (design-7d400678 §9.1) (change-b82c3087)
+    --exclude='/deprecated'          # quarantine of relocated files (change-69f29917, FR-01)
     --exclude='.DS_Store'
     --exclude='__pycache__'
     --exclude='*.pyc'
@@ -199,6 +206,7 @@ is_declared() {
         config.yaml|context.md|task.md|approvals.yaml) return 0 ;;
         workspace|workspace/*|state|state/*|logs|logs/*) return 0 ;;
         chat|chat/*) return 0 ;;  # GUI profiles and sessions (change-b82c3087)
+        deprecated|deprecated/*) return 0 ;;  # quarantine (change-69f29917, FR-01)
     esac
     return 1
 }
@@ -283,13 +291,14 @@ is_framework_version() {
 # --- Enumeration -------------------------------------------------------------
 # find runs to a file and its exit status is checked; any enumeration error
 # stops the run before any change (audit-b170cf6a A2). Declared directories
-# are pruned, so their contents are never read.
+# are pruned, so their contents are never read; ./deprecated is the quarantine
+# (change-69f29917, FR-01).
 
 list0() {
     # $1 directory, $2 output file, $3 find type test ("! -type d" or "-type d")
     local err="${WORK}/find.err"
-    if ! (cd "$1" && find . -mindepth 1 \( -path ./workspace -o -path ./state -o -path ./logs \) -prune \
-            -o $3 -print0) > "$2" 2> "${err}"; then
+    if ! (cd "$1" && find . -mindepth 1 \( -path ./workspace -o -path ./state -o -path ./logs \
+            -o -path ./deprecated \) -prune -o $3 -print0) > "$2" 2> "${err}"; then
         echo "Error: cannot list $(disp "$1"):" >&2
         sed 's/^/  /' "${err}" >&2
         echo "Fix permissions and re-run. Nothing applied." >&2
@@ -347,13 +356,15 @@ plan() {
 # directories ai/workspace, ai/state and ai/logs are recorded by entry and
 # type only and never read: the script never writes them (B5).
 # A symlinked ai/ is recorded and followed, as every other step follows it
-# (B1); a symlinked ai-local/ is recorded only (refused by check_dir_chain).
+# (B1); a symlinked ai-local/ is recorded only.
+# change-69f29917 (FR-01): ai/deprecated/ is recorded with the rest of ai/;
+# ai-local/, the former quarantine, is recorded while it exists.
 # Any failure returns non-zero; the caller exits 3 (B3).
 SNAP_FILE="${WORK}/snapshot"
 snapshot() {
     local d l x pw ps pl
     : > "${SNAP_FILE}" || return 1
-    for d in "${PROJECT_AI}" "${LOCAL_ROOT}"; do
+    for d in "${PROJECT_AI}" "${OLD_ROOT}"; do
         printf '== %s\n' "${d}" >> "${SNAP_FILE}" || return 1
         if [[ -L "${d}" ]]; then
             l="$(readlink -- "${d}")" || return 1
@@ -392,7 +403,7 @@ snapshot() {
     cksum < "${SNAP_FILE}"
 }
 snapshot_failed() {
-    echo "Error: cannot snapshot ai/ or ${LOCAL_DIR}/ for the prompt guard. Nothing applied; fix and re-run." >&2
+    echo "Error: cannot snapshot ai/ or ${OLD_DIR}/ for the prompt guard. Nothing applied; fix and re-run." >&2
     exit 3
 }
 count0() { tr -cd '\0' < "$1" | wc -c | tr -d ' '; }
@@ -412,17 +423,17 @@ UPDATE_COUNT="$(( $(count0 "${WORK}/p1/updates") / 2 ))"
 
 # --- Destinations ------------------------------------------------------------
 # Fixed before the first change. Never overwrite; reserve the log file name;
-# suffix with timestamp and index until free (N-05). ai-local/ and every
+# suffix with timestamp and index until free (N-05). ai/deprecated/ and every
 # existing component of a destination directory must be a real directory.
+# change-69f29917 (FR-01): ai/deprecated itself is checked once, below, also
+# when nothing is relocated.
 
 STAMP="$(date +%Y%m%d-%H%M%S)"
 PLAN_ERR=""
 IDX=0
 
 check_dir_chain() {
-    local d="$1" cur="${LOCAL_ROOT}" part rest
-    if [[ -L "${cur}" || ( -e "${cur}" && ! -d "${cur}" ) ]]; then return 1; fi
-    rest="${d}"
+    local cur="${LOCAL_ROOT}" part rest="$1"
     while [[ -n "${rest}" && "${rest}" != "." ]]; do
         part="${rest%%/*}"
         if [[ "${rest}" == */* ]]; then rest="${rest#*/}"; else rest=""; fi
@@ -483,7 +494,13 @@ for f in config.yaml context.md task.md; do
         PLAN_ERR+="  ai/${f}: is a symlink with no regular file behind it; seeding would follow it; resolve manually"$'\n'
     fi
 done
-if [[ -e "${LOG}" || -L "${LOG}" ]] && [[ ! -f "${LOG}" || -L "${LOG}" ]]; then
+# change-69f29917 (FR-01): refusals for the quarantine. The second one is met on
+# a case-insensitive file system only; elsewhere ai/Deprecated/ is another folder.
+if [[ -L "${LOCAL_ROOT}" || ( -e "${LOCAL_ROOT}" && ! -d "${LOCAL_ROOT}" ) ]]; then
+    PLAN_ERR+="  ${LOCAL_DIR}: is a symlink or not a folder; resolve manually"$'\n'
+elif [[ -e "${LOCAL_ROOT}" ]] && ! exact_exists "${PROJECT_AI}" "${LOCAL_DIR#ai/}"; then
+    PLAN_ERR+="  ${LOCAL_DIR}: exists in another letter case; rename manually"$'\n'
+elif [[ -e "${LOG}" || -L "${LOG}" ]] && [[ ! -f "${LOG}" || -L "${LOG}" ]]; then
     PLAN_ERR+="  ${LOCAL_DIR}/${LOG_NAME}: exists but is not a regular file"$'\n'
 fi
 
@@ -576,10 +593,10 @@ else
         echo "Aborted."
         exit 0
     fi
-    # Nothing under ai/ or ai-local/ may change between the baseline and here.
+    # Nothing under ai/ (with ai/deprecated/) or ai-local/ may change between the baseline and here.
     SNAP_AFTER="$(snapshot)" && [[ -n "${SNAP_AFTER}" ]] || snapshot_failed
     if [[ "${SNAP_AFTER}" != "${SNAP_BEFORE}" ]]; then
-        echo "Error: ai/ or ${LOCAL_DIR}/ changed while the prompt was open. Nothing applied; re-run." >&2
+        echo "Error: ai/ or ${OLD_DIR}/ changed while the prompt was open. Nothing applied; re-run." >&2
         exit 3
     fi
 fi
@@ -594,7 +611,8 @@ if [[ "${CAND_COUNT}" -gt 0 || "${BACKUP_COUNT}" -gt 0 ]]; then
         {
             echo "# Relocated from ai/"
             echo ""
-            echo "Files moved or copied out of ai/ by AI-G&O bin/propagate.sh (governance P10.6)."
+            echo "Files moved or copied from their place in ai/ to ai/deprecated/ by AI-G&O"
+            echo "bin/propagate.sh and bin/migrate-layout.sh (governance P10.6)."
             echo "'retired framework file': content matches framework history at that path; safe to delete."
             echo "'project content': review, then keep elsewhere or delete."
             echo "'local modification': an edited framework file, saved before propagation overwrote it."
@@ -646,15 +664,16 @@ if [[ "${CAND_COUNT}" -gt 0 || "${BACKUP_COUNT}" -gt 0 ]]; then
             echo "WARNING: ${LOCAL_DIR}/$(disp "${dst}") was gitignored in ai/ and is not ignored now. Check before committing."
         fi
     done < "${RECS}"
-    # Remove only empty directories at or below a path where the source has a file.
+    # Remove only empty directories at or below a path where the source has a file;
+    # never inside ai/deprecated/ (change-69f29917, FR-01).
     while IFS= read -r -d '' d; do
         rel="${d#./}"
         if ancestor_conflict "${rel}" \
            || { exact_exists "${AI_SRC}" "${rel}" && [[ ! -d "${AI_SRC}/${rel}" ]]; }; then
             rmdir -- "${PROJECT_AI}/${rel}" 2>/dev/null || true
         fi
-    done < <(cd "${PROJECT_AI}" && find . -mindepth 1 \( -path ./workspace -o -path ./state -o -path ./logs \) -prune \
-                 -o -type d -empty -print0 | LC_ALL=C sort -rz)
+    done < <(cd "${PROJECT_AI}" && find . -mindepth 1 \( -path ./workspace -o -path ./state -o -path ./logs \
+                 -o -path ./deprecated \) -prune -o -type d -empty -print0 | LC_ALL=C sort -rz)
     echo ""
 fi
 
