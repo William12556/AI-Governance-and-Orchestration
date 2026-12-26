@@ -17,27 +17,21 @@ Created: 2026 December 24
 
 ## 1.0 Summary
 
-prompt-78bead3c (change-78bead3c) is implemented except FR-04. FR-04 conflicts with an existing assertion and needs a decision of the operator.
+prompt-78bead3c (change-78bead3c) is implemented completely. FR-04 followed on 2026-12-26, after the planner had decided on its conflict with an existing assertion (§5.0).
 
 | Requirement | State |
 |---|---|
 | FR-01 Proposal of a linked session without a UUID | Met |
 | FR-02 Reply without an answer | Met |
 | FR-03 Accepted work item counts as finished | Met |
-| FR-04 Append to the audit report with `create` | **Not implemented** (conflict, §5.0) |
+| FR-04 Append to the audit report with `create` | Met (after the planner's decision, §5.0) |
 | FR-05 SHIP of an audit run is no evidence for acceptance | Met |
 | FR-06 Texts | Met |
 | FR-07 Forced stop, run history, session list | Met |
 
-**FR-04, conflict.** `tests/engine/test_loop_robustness.py::test_b1_audit_report_check_accepts_any_argument_shape` compares the whole refusal text of `_validate_audit_report_write` by equality. The prompt requires another ending of the same text. Both cannot hold, and existing assertions do not change. `orchestrator.py`, R4 and V8 are therefore left out, and the design and the guide do not mention FR-04. In an audit run, a `create` with `append: true` is still refused as before.
+**FR-04.** A `files` entry of the tool `create` whose `append` is the boolean true may add to `audit-report.md`. Every other write that would lose content is refused as before, and the refusal names `append` as a way.
 
-**Decision needed for FR-04:**
-
-1. Allow the expected text of that one assertion to change (recommended). The code change is small: a `files` entry with `append` being the boolean true keeps the content, and the refusal gets the new ending.
-2. Accept `append: true` and keep the present refusal text. No assertion changes, but a refused model is not told about `append`.
-3. Leave FR-04 out of RC1.
-
-**Result:** full suite 3114 passed, 2 skipped, 0 failed with Python 3.11.18 and with 3.13.18. R1 to R3 and R5 to R7 pass. V1 to V7 and V9 to V12 are each detected. The smoke shows the expected results without a console error. Both checkers report 0 errors.
+**Result:** full suite 3141 passed, 2 skipped, 0 failed with Python 3.11.18 and with 3.13.18. R1 to R7 pass. V1 to V12 are each detected. The smoke shows the expected results without a console error. Both checkers report 0 errors.
 
 [Return to Table of Contents](#table-of-contents)
 
@@ -59,14 +53,17 @@ prompt-78bead3c (change-78bead3c) is implemented except FR-04. FR-04 conflicts w
 | `ai/webui/src/plugins/settings/screen.js` | Note of the Access tab (FR-06) |
 | `ai/webui/static/app.css` | Session list (FR-07) |
 | `ai/core/src/engine_control.py` | `force_stop` writes the stop line to the log (FR-07) |
+| `ai/engine/src/orchestrator.py` | `_validate_audit_report_write`: entry with `append` true; refusal text (FR-04) |
 | `ai/webui/doc/guide-webui.md` | Version 1.7 |
 | `dev/design/design-7d400678-web-gui.md` | Version 1.32; requirements v1.4 |
 | `tests/webui/test_webui_rc1_live_check.py` | New: R1, R2, R3, R5, R6, R7 (screens, layout) |
 | `tests/core/test_engine_control_forced_stop.py` | New: R7 (forced stop) |
+| `tests/engine/test_audit_report_append.py` | New: R4 |
+| `tests/engine/test_loop_robustness.py` | Expected refusal text of one assertion (§5.0, decision on FR-04) |
 | `dev/reports/report-78bead3c-webui-rc1-live-check-corrections.md` | This report |
 | `dev/prompt/closed/prompt-78bead3c-webui-rc1-live-check-corrections.md` | Moved from `dev/prompt/` |
 
-Deliverable files not changed: `ai/engine/src/orchestrator.py` and `tests/engine/test_audit_report_append.py` (FR-04); `ai/webui/src/help-catalogue.yaml` (the test of the help texts asks for no entry).
+Deliverable file not changed: `ai/webui/src/help-catalogue.yaml` (the test of the help texts asks for no entry).
 
 [Return to Table of Contents](#table-of-contents)
 
@@ -76,14 +73,15 @@ Deliverable files not changed: `ai/engine/src/orchestrator.py` and `tests/engine
 
 **Full suite** (Linux, pytest 9.2.0):
 
-| Python | Start `de8b1ae` | End `ce5c2dc` |
-|---|---|---|
-| 3.11.18 | 3024 passed, 2 skipped, 0 failed, 1 warning | 3114 passed, 2 skipped, 0 failed, 1 warning |
-| 3.13.18 | 3024 passed, 2 skipped, 0 failed | 3114 passed, 2 skipped, 0 failed |
+| Python | Start `de8b1ae` | Without FR-04, `ce5c2dc` | End `ea6dd0a` |
+|---|---|---|---|
+| 3.11.18 | 3024 passed, 2 skipped, 0 failed, 1 warning | 3114 passed, 2 skipped, 0 failed, 1 warning | 3141 passed, 2 skipped, 0 failed |
+| 3.13.18 | 3024 passed, 2 skipped, 0 failed | 3114 passed, 2 skipped, 0 failed | 3141 passed, 2 skipped, 0 failed |
 
-- The difference of 90 is the number of new tests. After `ce5c2dc` only this report and the move of the prompt were committed.
-- The suite ran as three pytest processes side by side (core with engine, and two halves of the web GUI tests); every test file ran once.
-- The warning with 3.11 comes from a subprocess transport of the standard library and is there at the starting commit too. I did not trace it to a test.
+- The differences of 90 and 27 are the numbers of new tests. After `ea6dd0a` only this report was committed.
+- The suite ran as separate pytest processes (core with engine, and the web GUI tests in parts), up to four at a time, so not without other load as the prompt asks; every test file is counted once.
+- **Run at `ea6dd0a`:** in clean clones of the commit. A fault in my run script started one part with 3.11 without its file list and did not start core with engine; these parts ran again and are the ones counted.
+- The warning with 3.11 comes from a subprocess transport of the standard library and is there at the starting commit too. I did not trace it to a test. It did not appear in the run at `ea6dd0a`.
 - **First final run, at `ea910be`:** 4 failures per Python version, all caused by the wording of the guide: two button names and one heading in bold that are no literal control label, and a version row without `change-a4efecdd`. `ce5c2dc` corrects the guide; no test was changed.
 
 **Scenarios:**
@@ -93,12 +91,12 @@ Deliverable files not changed: `ai/engine/src/orchestrator.py` and `tests/engine
 | R1 (FR-01) | Pass |
 | R2 (FR-02) | Pass |
 | R3 (FR-03) | Pass, with another case for the revision (§5.0, item 4) |
-| R4 (FR-04) | Not written |
+| R4 (FR-04) | Pass: 27 tests, one of them through `run_loop` |
 | R5 (FR-05) | Pass |
 | R6 (FR-06) | Pass |
 | R7 (FR-07) | Pass; the layout is checked statically in the suite and was measured in the smoke |
 
-**Mutations** (each in its own clone, not committed; the two new test files were run, 90 tests):
+**Mutations** (each in its own clone, not committed; the new test files were run: 90 tests, for V8 the 27 of R4):
 
 | Id | Mutation | Failing tests |
 |---|---|---|
@@ -109,13 +107,15 @@ Deliverable files not changed: `ai/engine/src/orchestrator.py` and `tests/engine
 | V5 | `to_openai` unchanged | R2: 9 |
 | V6 | `finished` without the check of the path | R3: 3 |
 | V7 | `_apply_facts` with `closed` | R3: 1 |
-| V8 | `append` by truth value | Not applicable (FR-04) |
+| V8 | `append` by truth value | R4: 3 |
 | V9 | `audit_run` always False | R5: 13 |
 | V10 | Latest run of any type | R5: 7 |
 | V11 | Log line also for another pid | R7: 1 |
 | V12 | Selected older run hidden | R7: 1 |
 
-**Smoke** (headless Chromium, 1280 × 800, fixture project, stub provider, no engine process):
+Three further mutations of FR-04 are detected as well: `append` honoured for every write tool (3 tests), `append` at the top level honoured (1), `append` ignored (4).
+
+**Smoke** (at `ce5c2dc`; FR-04 changes no screen, so it was not repeated; headless Chromium, 1280 × 800, fixture project, stub provider, no engine process):
 
 | Subject | Result |
 |---|---|
@@ -133,7 +133,7 @@ Deliverable files not changed: `ai/engine/src/orchestrator.py` and `tests/engine
 
 ## 4.0 Governance Checks
 
-| Check | Start | End |
+| Check | Start | End (both Python versions) |
 |---|---|---|
 | `linter.py dev` | 0 errors, 4 warnings | 0 errors, 4 warnings |
 | `protocol_checker.py dev` | 0 errors, 0 warnings | 0 errors, 0 warnings |
@@ -146,7 +146,14 @@ Deliverable files not changed: `ai/engine/src/orchestrator.py` and `tests/engine
 
 **Deviations:**
 
-1. **FR-04** is not implemented (§1.0).
+None.
+
+**Decision of the planner on FR-04 (2026-12-26):**
+
+- **Conflict.** `tests/engine/test_loop_robustness.py::test_b1_audit_report_check_accepts_any_argument_shape` compares the whole refusal text by equality; the prompt requires another ending of that text and lets no existing assertion change. Version 1.0 of this report left FR-04 out and offered three options.
+- **Decision.** Option 1: FR-04 is implemented completely with the new refusal text. The expected text of this one assertion may change; no other existing assertion may. `tests/engine/test_loop_robustness.py` is thereby part of `deliverable.files`.
+- **Done.** Only the expected text of that assertion changed. The closed prompt was not edited; this section is the record.
+- **Design and guide.** Under the decision FR-04 is added only where the protection is described. `design-7d400678` and `guide-webui.md` do not describe it, so both are unchanged.
 
 **Judgement calls:**
 
@@ -159,6 +166,8 @@ Deliverable files not changed: `ai/engine/src/orchestrator.py` and `tests/engine
 7. **FR-07, linked folder.** `force_stop` has no project root. It recognises a state folder that is itself a link, but not a link in a folder above it.
 8. **Guide.** The two buttons of the run history stand in quotation marks, not in bold, because the guide test accepts bold for literal labels only and these labels hold a number.
 
+9. **FR-04, form of the refusal.** The prompt gives the ending of the text. The beginning is kept up to "append-only —"; the ending follows directly after the dash.
+
 [Return to Table of Contents](#table-of-contents)
 
 ---
@@ -170,6 +179,8 @@ Deliverable files not changed: `ai/engine/src/orchestrator.py` and `tests/engine
 3. **Preview of test commands.** Inside a longer argument the preview joins the paths with blanks, as specified. It does not show the shell quoting that the run applies to them.
 4. **Forced stops before this change.** Logs of earlier forced stops hold no stop line. Their outcome in the run history is as before.
 5. **macOS.** The suite and the smoke ran on Linux. The run on macOS follows after the merge, as the prompt's notes say.
+6. **Hint after the refusal (FR-04).** `run_phase` adds an older hint to every refusal of this check: "Do not retry write/write_file/create_file on this file. Call edit or edit_file instead: …". The model therefore reads the new way with `append` first and then an advice that names the edit tools only. The hint is no part of FR-04 or of the decision and is unchanged. Whether a model takes the way with `append` after a refusal can be seen in the live check; a `create` with `append` true at the first attempt is not affected.
+7. **Engine design.** `design-ael-orchestrator.md` §5.7 describes the protection and names `write`, `write_file` and `create_file`, but neither `create` nor `append`. It is no deliverable file and is unchanged.
 
 [Return to Table of Contents](#table-of-contents)
 
@@ -189,7 +200,9 @@ Branch `claude/friendly-davinci-9p7way`, starting commit `de8b1ae8a6285fca266b9a
 | `04cb983` | FR-07 |
 | `ea910be` | Design v1.32, guide v1.7 |
 | `ce5c2dc` | Guide: names of controls |
-| The commit of this report | Report 1.0; prompt closed |
+| `f471c14` | Report 1.0; prompt closed |
+| `ea6dd0a` | FR-04 with R4; expected text of one existing assertion |
+| The commit of this version | Report 1.1 |
 
 [Return to Table of Contents](#table-of-contents)
 
@@ -200,6 +213,7 @@ Branch `claude/friendly-davinci-9p7way`, starting commit `de8b1ae8a6285fca266b9a
 | Version | Date | Description |
 |---|---|---|
 | 1.0 | 2026-12-24 | Initial report (prompt-78bead3c) |
+| 1.1 | 2026-12-26 | FR-04 implemented after the planner's decision; R4, V8 and the final run at `ea6dd0a` added |
 
 ---
 
