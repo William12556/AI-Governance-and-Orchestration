@@ -72,7 +72,7 @@ graph TD
     CFG["config.yaml"]
     MAIN["main_async()"]
     CTXR["resolve_context_window()<br/>tiered resolver"]
-    OMLXADMIN["oMLX admin API<br/>(live context window query)"]
+    OMLXADMIN["Provider of the role<br/>(live context window)"]
     LLM["oMLX /v1<br/>(AsyncOpenAI client)"]
     MCPC["MCPClient"]
     MCPS["MCP servers<br/>(stdio, e.g. filesystem, mcp-ripgrep)"]
@@ -86,7 +86,7 @@ graph TD
     T04 --> MAIN
     CFG --> MAIN
     MAIN --> CTXR
-    CTXR -->|tier 3 query| OMLXADMIN
+    CTXR -->|tier 1 query| OMLXADMIN
     MAIN --> MCPC
     MCPC -->|stdio| MCPS
     MAIN --> RUNLOOP
@@ -140,16 +140,16 @@ All paths relative to `state_dir` (`ai/state/` by default, per `config.yaml`
 | File | Written by | Read by | Purpose |
 |---|---|---|---|
 | `task.md` | `main_async` | `main_async` (fallback when `--task` absent) | Resolved task text with runtime-context header |
-| `iteration.txt` | `run_loop` | — (human/govwatch reference) | Current outer loop iteration number |
+| `iteration.txt` | `run_loop` | — (human reference) | Current outer loop iteration number |
 | `work-summary.txt` | `run_phase` (worker only) | `_run_syntax_gate` | Worker's final response text |
 | `work-complete.txt` | Tactical Domain, via MCP write during worker phase | `run_phase` (completion signal) | Signals worker phase is done |
 | `review-result.txt` | Tactical Domain, via MCP write during review phase | `run_loop` (verdict, precedence source) | Raw `SHIP`/`REVISE` text |
 | `review-feedback.txt` | Tactical Domain, via MCP; or `run_loop` fallback extraction | `run_loop` (next iteration task input) | Reviewer notes for next work phase |
-| `.complete` | `run_loop` | Strategic Domain / govwatch | Success marker (SHIP) |
-| `.timeout` | `run_loop` | Strategic Domain / govwatch | Duration-limit exit sentinel |
+| `.complete` | `run_loop` | Strategic Domain | Success marker (SHIP) |
+| `.timeout` | `run_loop` | Strategic Domain | Duration-limit exit sentinel |
 | `BLOCKED.md` | `run_phase`, `run_loop`, `_completion_with_retry` | Strategic Domain (T03 issue seed) | Failure detail; loop exits non-zero |
 | `context-budget.md` | `write_context_report` (startup) | Strategic Domain (T04 authoring precondition) | Context window, thresholds, headroom, guidance |
-| `run.json` | `main_async` (start of the run, and in the final `finally`) | Overwatch (engine status, govwatch FR-02-06 (requirements-govwatch, closed)) | Run record: mode, task file, pid, start, end, exit code, or null with `error` naming the exception type when the run ends with an exception (change-86c958dd); written atomically; protected from worker writes (change-b8a6c445) |
+| `run.json` | `main_async` (start of the run, and in the final `finally`) | `ai/core/src/engine_control.py`, for the web GUI and engine-mcp (engine status) | Run record: mode, task file, pid, start, end, exit code, or null with `error` naming the exception type when the run ends with an exception (change-86c958dd); written atomically; protected from worker writes (change-b8a6c445) |
 | `audit-index.md` | Strategic Domain (pre-loop, audit runs only) | `run_phase`, `run_loop` (item injection, scope lock) | Checklist of audit items; presence selects audit recipe pair |
 | `audit-report.md` | Tactical Domain, via MCP append; initialised zero-byte by `main_async` | `_archive_audit_artifacts` | Accumulated audit findings; append-only guarded (§5.7). After SHIP it is copied with the index to `<project root>/ai/workspace/audit/`; an existing archive is not overwritten, a later one takes the suffix `-2`, `-3`, … (change-d4f527e7) |
 | `ael_YYYYMMDD-HHMMSS.LOG` | `setup_logging` | Strategic Domain (post-mortem) | Structured DEBUG/INFO/WARNING/ERROR log; final line always `engine end rc=N` |
@@ -182,10 +182,10 @@ Derived from `ai/config.yaml`. CLI flags override where noted (§8.1).
 | `execution.max_completion_tokens` | int \| null | null | Opt-in output cap; passed as `max_tokens` when set (b5e9d240) |
 | `execution.max_tool_result_chars` | int \| null | null | Opt-in head/tail truncation of tool results when set (b5e9d240) |
 | `execution.strict_tactical_brief` | bool | false | When true + `ael` profile, fail fast on a missing brief instead of raw-document fallback (b5e9d240) |
-| `context.context_window` | int \| null | null | Tier 1 explicit override (§7.0) |
+| `context.context_window` | int \| null | null | Tier 3 global value (§7.0) |
 | `context.budget_warn_pct` | float | 0.80 | Warn threshold fraction |
 | `context.budget_abort_pct` | float | 0.95 | Abort threshold fraction |
-| `context.model_context_windows.<model>` | int | — | Tier 2 per-model override |
+| `context.model_context_windows.<model>` | int | — | Tier 2 per-model value |
 
 [Return to Table of Contents](#table-of-contents)
 
@@ -199,8 +199,9 @@ Responsibility: resolve the model's context window, estimate token usage, and
 enforce/report budget thresholds.
 
 - `resolve_context_window()` — four-tier chain (§7.0).
-- `_query_omlx_context_window()` — tier 3 live query against the oMLX admin API;
-  never raises, returns `None` on any failure (logged at WARNING).
+- The role provider's `live_context_window` (`ai/core/src/providers.py`) — tier 1
+  live query. `_query_omlx_context_window()` queries the oMLX admin API; it never
+  raises and returns `None` on any failure (logged at WARNING).
 - `estimate_tokens()` — `len(content) // 4` heuristic over message content plus
   serialized tool-schema JSON; intentionally biased toward overestimation.
 - `check_context_budget()` — pure function returning `(status, fraction)` where
@@ -405,14 +406,15 @@ check `work-complete.txt`. No tool calls in the response ends the phase.
 
 ## 7.0 Context Window Resolution
 
-`resolve_context_window()` implements a four-tier chain (FR-AEL-005, FR-AEL-008):
+`resolve_context_window()` implements a four-tier chain (FR-AEL-005, FR-AEL-008;
+order and default since change-0ba10345). It runs once for each role:
 
 | Tier | Source | Condition |
 |---|---|---|
-| 1 | `config.context.context_window` | Non-null explicit global override |
+| 1 | Live value of the role's provider (oMLX `settings.max_context_window`; the Models API's `max_context_length` for `openai_compatible`) | The query succeeds and returns a positive integer |
 | 2 | `config.context.model_context_windows.<model_name>` | Entry present for the active model |
-| 3 | Live oMLX admin API query (`settings.max_context_window`) | Provider of kind `omlx` with a base URL; query succeeds and returns non-null |
-| 4 | Unresolved | Returns `None`; budget tracking disabled, `context-budget.md` states the window could not be determined |
+| 3 | `config.context.context_window` | Non-null global value |
+| 4 | `providers.DEFAULT_CONTEXT_WINDOW` (32,768) | No other tier gives a value; a WARNING lists the tiers tried |
 
 This supersedes the retired standalone `budget.py` file-existence gate
 (governance change-d42e64a9): the resolver is fully contained in
@@ -515,7 +517,7 @@ underscore denotes module-private.
 
 | Element | Signature |
 |---|---|
-| `resolve_context_window` | `(model_name: str, config: dict) -> int \| None` |
+| `resolve_context_window` | `(model_name: str, config: dict, live_query=…, kind: str \| None = None) -> int \| None` |
 | `_query_omlx_context_window` | `(model_name: str, base_url: str) -> int \| None` |
 | `estimate_tokens` | `(messages: list[dict], tools: list[dict] \| None = None) -> int` |
 | `check_context_budget` | `(estimated: int, context_window: int, warn_pct: float, abort_pct: float) -> tuple[str, float]` |
@@ -693,6 +695,7 @@ Carried from `requirements-1c1f4ef6-ael.md` §Open Issues, annotated against cur
 | 0.16 | 2026-12-03 | §2.0: `mcp_client.py` and `parser.py` moved to `ai/core/src/` (change-3ea20c48) |
 | 0.17 | 2026-12-26 | §5.7: the protection of `audit-report.md` covers `create`; an entry with `append` true may add to the report (change-78bead3c FR-04; report-78bead3c §6.0 item 7) |
 | 0.18 | 2026-12-28 | §5.7 and the verdict step of the loop: `_normalize_verdict` described with its two passes, as built since change-3b9e6d72 (report-ad5c9c8f Finding 1) |
+| 0.19 | 2026-12-28 | §3.1, §4.2, §5.1, §7.0, §11.0: context-window order as built since change-0ba10345 (report-da56535d Finding 1); §4.1: readers of the state files without the removed monitor (report-52008531 Finding 3) |
 
 ---
 

@@ -2,7 +2,7 @@ Created: 2026 September 25
 
 # Proposal: AI-G&O Strategic Pivot
 
-**Status:** Accepted 2026-09-25; amended 2026-09-29 (D-16) and 2026-11-25 (D-17). Phase 1 implemented and verified; change-5bcd46ad closed 2026-09-29 (audit-5bcd46ad). Phase 2 implemented and verified; closed 2026-10-01 (requirements-14e05e35 §6.1, audit-14e05e35 and follow-ups, change-82dbf16a). The former Phase 3 was withdrawn 2026-11-25 (D-17). Phase 3 (web GUI) not started.
+**Status:** Accepted 2026-09-25; amended 2026-09-29 (D-16) and 2026-11-25 (D-17). Phase 1 implemented and verified; change-5bcd46ad closed 2026-09-29 (audit-5bcd46ad). Phase 2 implemented and verified; closed 2026-10-01 (requirements-14e05e35 §6.1, audit-14e05e35 and follow-ups, change-82dbf16a). The former Phase 3 was withdrawn 2026-11-25 (D-17). Phase 3 (web GUI) implemented; its changes closed 2026-12-28 (requirements-7d400678).
 **UUID:** `5bcd46ad`
 **Coupled change:** `dev/change/closed/change-5bcd46ad-layout-migration.md`
 
@@ -53,7 +53,7 @@ This document records the decisions of the 2026-09-25 brainstorming session and 
 | D-14 | The migration uses one abbreviated change record (no issue or prompt document) and one independent review at the end. |
 | D-15 | ael-mcp is adapted as engine-mcp and moved into this repository. A rebuild is deferred to Phase 2. |
 | D-16 | Provider choice at every level; Anthropic and Mistral AI have equal weight, neither preferred. Planner: Claude Desktop, Mistral Vibe, or an MCP-capable client with a local open-weight model. Manual tactical profile: Claude Code or Mistral Vibe. Engine worker and reviewer: each bound separately to the Anthropic API, the Mistral API, or a local OpenAI-compatible server (oMLX; LM Studio a possible future provider, OQ-06). |
-| D-17 | The second governance model (document authoring), planned as a demonstrator, is withdrawn. A further governance model is added only when a concrete use exists. The web GUI becomes Phase 3. It has write access, which supersedes the read-only constraint (CON-07) and the static-HTML, no-server architecture of Project Overwatch for the GUI. Its requirements include an open architecture: governance-model content is taken from the manifest and not hard-coded; extensibility (a plugin concept) is decided in its design. |
+| D-17 | The second governance model (document authoring), planned as a demonstrator, is withdrawn. A further governance model is added only when a concrete use exists. The web GUI becomes Phase 3. It has write access, which supersedes the read-only constraint (CON-01), the document-authorship constraint (CON-07) and the static-HTML, no-server architecture of Project Overwatch for the GUI. Its requirements include an open architecture: governance-model content is taken from the manifest and not hard-coded; extensibility (a plugin concept) is decided in its design. |
 
 [Return to Table of Contents](#table-of-contents)
 
@@ -235,6 +235,7 @@ The former Phase 3 (second governance model: document authoring) was withdrawn (
 | 0.10 | 2026-10-01 | Status: Phase 2 closed |
 | 0.11 | 2026-11-14 | Layout conformance with README.md v4.5: Table of Contents formatted as a bulleted list (dev/task.md work item 7a) |
 | 0.12 | 2026-11-25 | D-17: former Phase 3 (document authoring) withdrawn; web GUI becomes Phase 3 with write access and an open-architecture requirement; §4.0 and §5.0 layout updated (`webui/`, `core/` replace `src/`); OQ-01 (Mistral Vibe profile present) and OQ-03 updated; §6.0 aligned; status updated |
+| 0.13 | 2026-12-28 | D-17: the superseded Overwatch constraints named correctly (report-7aca6ac1 F-04); status of Phase 3 |
 
 ---
 

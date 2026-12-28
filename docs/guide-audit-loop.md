@@ -182,7 +182,8 @@ Severity guidance. Disposition follows governance P02.11:
 
 | Severity | Meaning | Disposition |
 |---|---|---|
-| critical, high | Security risk, data loss potential, or critical conformance violation | Remediated before audit closure |
+| critical | Security risk, data loss potential, or critical conformance violation | Remediated before audit closure |
+| high | Security risk, data loss potential, or critical conformance violation | Remediated, or mitigated with documented human acceptance, before audit closure |
 | medium | Degraded quality; correctness or maintainability concern | Remediated before the next release |
 | low | Style or documentation gap | Recorded in the task register as deferred; a security-relevant low is treated as medium |
 | info | Observation without a defect | Recorded in the task register only when an action is recommended |
@@ -227,7 +228,7 @@ python ai/engine/src/orchestrator.py --mode reset
 
 **7.5 Close the audit**
 
-When remediation of all critical and high-severity findings is complete, close the audit document per P02.8:
+When all critical findings are remediated and all high-severity findings are remediated or mitigated with documented human acceptance, close the audit document per P02.8:
 
 ```bash
 mv ai/workspace/audit/audit-<uuid>-<name>.md ai/workspace/audit/closed/
@@ -265,6 +266,7 @@ mv ai/workspace/audit/audit-<uuid>-<name>.md ai/workspace/audit/closed/
 | 1.7 | 2026-11-14 | §2.1: the `audit-uml.md` example uses a four-backtick outer fence, so the nested Mermaid fence no longer ends it (report-0419b48d). The copy in `ai/governance/software-engineering/doc/` aligned with `docs/guide-audit-loop.md` (it lacked the 1.4 edit of 2026-07-16) |
 | 1.8 | 2026-11-14 | Layout conformance with README.md v4.5: Table of Contents formatted as a bulleted list; Table of Contents lists the H2 sections only (dev/task.md work item 7a) |
 | 1.9 | 2026-11-25 | §6.0 severity scale and dispositions aligned with governance P02.4.1 and P02.11 (report-2d9784da F-01) |
+| 1.10 | 2026-12-28 | §6.0, §7.5: critical and high findings have separate dispositions, as in governance P02.11 (report-7aca6ac1 F-02) |
 
 ---
 

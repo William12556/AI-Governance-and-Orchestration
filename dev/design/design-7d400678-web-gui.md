@@ -3,7 +3,7 @@
 Created: 2026 November 30
 
 **UUID:** `7d400678`
-**Status:** Approved 2026-11-30 (v1.0); amended 2026-12-03 (v1.1 to v1.3) and 2026-12-04 (v1.4 to v1.6) and 2026-12-07 (v1.7 and v1.8) and 2026-12-08 (v1.9) and 2026-12-11 (v1.10 and v1.11) and 2026-12-12 (v1.12 and v1.13) and 2026-12-16 (v1.14 and v1.15) and 2026-12-17 (v1.16 to v1.21) and 2026-12-18 (v1.22); 2026-12-19 (v1.23 to v1.25, approved by the operator); 2026-12-20 (v1.26, operator decisions); 2026-12-22 (v1.27 to v1.31, operator decisions); 2026-12-24 (v1.32, change-78bead3c).
+**Status:** Approved 2026-11-30 (v1.0); amended 2026-12-03 (v1.1 to v1.3) and 2026-12-04 (v1.4 to v1.6) and 2026-12-07 (v1.7 and v1.8) and 2026-12-08 (v1.9) and 2026-12-11 (v1.10 and v1.11) and 2026-12-12 (v1.12 and v1.13) and 2026-12-16 (v1.14 and v1.15) and 2026-12-17 (v1.16 to v1.21) and 2026-12-18 (v1.22); 2026-12-19 (v1.23 to v1.25, approved by the operator); 2026-12-20 (v1.26, operator decisions); 2026-12-22 (v1.27 to v1.31, operator decisions); 2026-12-24 (v1.32, change-78bead3c); 2026-12-28 (v1.33, corrections of statements).
 **Requirements:** `dev/requirements/requirements-7d400678-web-gui.md` v1.4 (v1.0 approved 2026-11-30)
 **Prototype:** `dev/mockups/webui-prototype.html`
 
@@ -97,7 +97,7 @@ browser ──HTTP/SSE──> GUI server (one process, asyncio)
 | Markdown and diff display | Small built-in renderers; no external libraries | Offline, no third-party code in the browser |
 | Theme | CSS `light-dark()` following the system setting (FR-01-09) | As in the prototype |
 
-`ai/webui/requirements.txt` lists `aiohttp` and `pyyaml`; the chat additionally uses the engine's `openai`, `anthropic` and `mcp` packages. The start command uses `webui.python` from `ai/config.yaml`, else the engine's interpreter (`~/.venvs/ael` on the operator's machine).
+`ai/webui/requirements.txt` lists `aiohttp` and `pyyaml`; the chat additionally uses the engine's `openai`, `anthropic` and `mcp` packages. The start command uses `$AIGO_PYTHON` if set, else `webui.python` from `ai/config.yaml`, else `python3`.
 
 [Return to Table of Contents](#table-of-contents)
 
@@ -567,7 +567,7 @@ Amendment v1.4 (operator decisions 2026-12-04):
 
 - Increment 2 is four work items, 2a to 2d (table above). DEP-05 (planner profile) is delivered with 2b, the first user of the profile; `atomic.py` with 2c, the first GUI write.
 - Approvals (§7.4) run `approve.py <uuid> <stage>` as a subprocess with the engine's interpreter; the GUI does not import engine code.
-- "Commit documents, then approve" (FR-07-03) and `propose_commit_message` come with the Git service in increment 3; until then the review card approves only committed documents and otherwise says that the documents must be committed first.
+- "Commit documents, then approve" (FR-07-03) and `propose_commit_message` come with the Git service (delivered with batch A, §14.1); before that, Approve was allowed with uncommitted documents (§7.4, v1.9).
 - Template metadata (§10.1) follows one rule, checked by a test against the templates: each top-level key of a template's YAML other than the root, `version_history` and `metadata` is a group, holding that key's sub-keys; `fields` are the root's keys other than the generated ones.
 
 ### 14.1 RC1 Batches (v1.23)
@@ -709,6 +709,7 @@ Internal documents only:
 | 1.30 | 2026-12-22 | §5.2, §7.1 project summary, recent GUI actions, load state, complete Waiting for you, related documents, opening of proposals; §8.2, §9.1 `summary` event; §11.0 `badge(api)` (change-3a3db5d6; operator decision 2026-12-22) |
 | 1.31 | 2026-12-22 | §7.2 no Table of Contents in documents of one YAML block; requirements v1.2 (report-3a3db5d6 §1.0; operator decision 2026-12-22) |
 | 1.32 | 2026-12-24 | §7.1 finished work items, SHIP of an audit run; §7.3, §8.4 proposals of a linked session; §7.5 run history, buttons after a run; §7.6 removal of a row; §8.0 session list; §8.2 reply without an answer; §9.1 sessions of finished items; §12.0 log line of a forced stop; requirements v1.4 (change-78bead3c) |
+| 1.33 | 2026-12-28 | §3.2 interpreter order as built (report-52008531 Finding 2); §14.0 commit-first statement aligned with §7.4 (report-c43bcc5c Finding 1) |
 
 ---
 

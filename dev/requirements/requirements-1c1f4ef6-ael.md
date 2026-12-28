@@ -76,7 +76,7 @@ The orchestrator shall connect to one or more MCP servers defined in `config.yam
 The orchestrator shall parse Mistral plain-text tool call format (`[TOOL_CALLS]...[ARGS]...` in the `content` field with `tool_calls: null`) in addition to the OpenAI structured `tool_calls` format.
 
 **FR-AEL-005 — Context budget enforcement**
-The orchestrator shall estimate message token count per iteration and enforce configurable warn and abort thresholds expressed as fractions of the model context window, where the context window is resolved via a tiered chain: config.yaml explicit override → live oMLX query (settings.max_context_window) → config.yaml per-model override → unresolved (warn).
+The orchestrator shall estimate message token count per iteration and enforce configurable warn and abort thresholds expressed as fractions of the model context window, where the context window is resolved as stated in FR-AEL-008.
 
 **FR-AEL-006 — State directory management**
 The orchestrator shall read and write loop state files (`task.md`, `iteration.txt`, `work-summary.txt`, `work-complete.txt`, `review-result.txt`, `review-feedback.txt`, `.complete`, `BLOCKED.md`) to the configured state directory.
@@ -85,7 +85,7 @@ The orchestrator shall read and write loop state files (`task.md`, `iteration.tx
 The orchestrator shall extract the `tactical_brief` field from a T04 prompt document passed via `--task`. Pass 1: scan YAML fenced blocks for `tactical_brief` root key. Pass 2 (fallback): extract first fenced block beneath a `## N.N Tactical Brief` section header. If neither pass succeeds, fall back to the raw document.
 
 **FR-AEL-008 — Context window resolution**
-The orchestrator shall resolve the model context window in this order: the global `context.context_window` setting; the per-model `context.model_context_windows` entry; the provider's live query (oMLX admin API); otherwise unresolved. Reading `config.json` on disk was retired (change-d42e64a9); the order was set by change-86c958dd.
+The orchestrator shall resolve the model context window in this order: the live value of the role's provider (oMLX `settings.max_context_window`; the Models API's `max_context_length` for `openai_compatible`); the per-model `context.model_context_windows` entry; the global `context.context_window` setting; otherwise the default of 32,768 tokens, with a warning. Reading `config.json` on disk was retired (change-d42e64a9); the order was set by change-0ba10345.
 
 **FR-AEL-009 — Model readiness polling**
 The orchestrator shall poll the inference endpoint until the model is listed or the endpoint is reachable, before submitting any completion request. Timeout and interval are configurable.
@@ -97,7 +97,7 @@ On SHIP, the orchestrator shall write `.complete` to the state directory. On BLO
 The orchestrator shall write a timestamped log file (`ael_YYYYMMDD-HHMMSS.LOG`) to the state directory. The log shall include INFO, WARNING, DEBUG, and ERROR levels. The final log entry shall be `engine end rc=N` on all exits including unexpected termination.
 
 **FR-AEL-012 — Context budget report**
-At startup, the orchestrator shall write `context-budget.md` to the state directory with context window size (as resolved per FR-AEL-005's tiered chain), thresholds, headroom estimate, and guidance for the Strategic Domain. This file is retained for human/govwatch visibility; the Strategic Domain's T04-authoring precondition instead calls `omlx_model_status` directly rather than checking for this file's presence (P09 §1.10.2).
+At startup, the orchestrator shall write `context-budget.md` to the state directory with context window size (as resolved per FR-AEL-008), thresholds, headroom estimate, and guidance for the Strategic Domain. This file is retained for human/govwatch visibility; the Strategic Domain's T04-authoring precondition instead calls `omlx_model_status` directly rather than checking for this file's presence (P09 §1.10.2).
 
 **FR-AEL-013 — MCP error handling**
 The orchestrator shall detect MCP tool errors, append corrective guidance to the tool result returned to the model, and write `BLOCKED.md` after a configurable consecutive error threshold is reached.
@@ -221,6 +221,7 @@ The tasks directory path shall be configurable via `config.yaml` under `pipeline
 | 1.4 | 2026-11-05 | FR-AEL-013, NFR-AEL-001 and NFR-AEL-005 amended to the behaviour as built (audit-caab2052 OQ-03, operator decision) |
 | 1.5 | 2026-11-06 | FR-AEL-008 amended to the context-window order as built (change-86c958dd, operator approval) |
 | 1.6 | 2026-11-14 | Layout conformance with README.md v4.5: Table of Contents lists the H2 sections only (dev/task.md work item 7a) |
+| 1.7 | 2026-12-28 | FR-AEL-005, FR-AEL-008 and FR-AEL-012: context-window order as built since change-0ba10345, stated once in FR-AEL-008 (report-da56535d Finding 2) |
 
 ---
 

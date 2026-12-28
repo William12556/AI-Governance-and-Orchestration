@@ -26,7 +26,7 @@ Work is divided among three roles:
 
 | Role | Function |
 |---|---|
-| Planner | Plans work, authors governance documents and task briefs, validates results. Runs in an MCP-capable chat client (currently Claude Desktop; see 2.2). |
+| Planner | Plans work, authors governance documents and task briefs, validates results. Runs in an MCP-capable chat client (currently Claude Desktop) or in the web interface (see 2.2 and 2.3). |
 | Worker | Executes an approved task brief. |
 | Reviewer | Checks the worker's output and returns a verdict. |
 
@@ -49,26 +49,25 @@ Items marked *Planned* do not yet exist.
 | Model | Status |
 |---|---|
 | Software engineering | Available |
-| Document authoring | *Planned* |
 | User-defined models | *Planned* |
 
 ### 2.2 Model Choice per Role
 
 | Role                         | Anthropic                 | Mistral AI               | Open-weight (local)                                           |
 | ---------------------------- | ------------------------- | ------------------------ | ------------------------------------------------------------- |
-| Planner                      | Claude Desktop            | Mistral Vibe (*Planned*) | MCP-capable client with a local server (*Planned*)            |
+| Planner                      | Claude Desktop            | Mistral API in the web interface (2.3); Mistral Vibe (*Planned*) | oMLX in the web interface (2.3)            |
 | Worker and reviewer (engine) | Anthropic API (live check pending) | Mistral API              | oMLX; LM Studio or other OpenAI-compatible server (*Planned*) |
 | Worker (manual)              | Claude Code               | Mistral Vibe ([profile](ai/profiles/mistral-vibe.md); not tested) | Claude Code with oMLX                                         |
 
 The engine's worker and reviewer are each bound to a provider and a model in `ai/config.yaml` (`providers:` and `roles:`; [operations guide](ai/engine/doc/guide-engine-operations.md) §3.0), so the two roles may use different providers. The Anthropic API provider has been exercised only against a local Anthropic-compatible endpoint so far. Assigning a role to a frontier provider sends task content to that provider.
 
-### 2.3 Other Planned Items
+### 2.3 Web Interface
 
-- Web interface for managing governance models and engine runs (*Planned*)
+The web interface is part of the release candidate `v1.0.0-rc.1`; the latest full release does not contain it. It runs on the local machine, one instance per project, and covers the planner chat, documents and approvals, engine runs, tests, audits, logs, Git and settings. See the [web interface guide](ai/webui/doc/guide-webui.md). The installation in 4.0 uses the latest full release; a release candidate is installed as described in [docs/guide-install.md](docs/guide-install.md) §3.3.
 
 ![Web interface prototype: Dashboard with the planner chat and its settings drawer](docs/images/webui-prototype.png)
 
-*Planned:* prototype of the web interface with simulated data ([dev/mockups/webui-prototype.html](dev/mockups/webui-prototype.html)). The interface is in development and not yet released.
+The image shows the prototype with simulated data ([dev/mockups/webui-prototype.html](dev/mockups/webui-prototype.html)); the delivered interface differs in details.
 
 [Return to Table of Contents](#table-of-contents)
 
@@ -195,6 +194,7 @@ This framework is experimental, serving as a learning exercise in AI agent gover
 | 4.6 | 2026-11-14 | §2.2: manual worker with Mistral Vibe has a profile (documented, not tested) |
 | 4.7 | 2026-12-08 | §2.3: web interface prototype image, marked *Planned* |
 | 4.8 | 2026-12-21 | §6.0: monitoring row points to the web GUI; the former read-only monitor is removed (change-9d647a8e, FR-05) |
+| 4.9 | 2026-12-28 | §1.0, §2.2, §2.3: web interface in the release candidate v1.0.0-rc.1; §2.1: document authoring removed, withdrawn by D-17 of proposal-5bcd46ad (report-7aca6ac1 F-03) |
 
 ---
 

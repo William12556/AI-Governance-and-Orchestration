@@ -224,6 +224,7 @@ properties:
           - engine
           - claude_code
           - claude_omlx
+          - mistral_vibe
           - ael
         description: "worker/reviewer profile this prompt targets. Governs whether tactical_brief is required (see root-level allOf). ael is deprecated (legacy value in closed documents, read as engine); do not use it in new prompts."
       date:
@@ -555,6 +556,7 @@ properties:
 | 1.15 | 2026-10-01 | Header comment: worker/reviewer compound (audit-14e05e35 L-05, change-82dbf16a) |
 | 1.16 | 2026-11-14 | Layout conformance with README.md v4.5: Return to Table of Contents links added (dev/task.md work item 7a) |
 | 1.17 | 2026-11-25 | `target_profile` value `mistral_vibe` (governance 12.14; report-b80f9e6e F-01) |
+| 1.18 | 2026-12-28 | Schema: `mistral_vibe` added to the `target_profile` enum (report-7aca6ac1 F-01) |
 
 ---
 
