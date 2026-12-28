@@ -264,8 +264,7 @@ boundary condition fires. Key behaviours:
 2. Optional pre-flight check.
 3. Per outer iteration: work phase → audit scope lock check → review phase.
 4. Verdict resolution: `review-result.txt` takes precedence over the reviewer's
-   final message (both normalized via `_normalize_verdict()`, which matches
-   only an exact leading `SHIP` token).
+   final message (both normalized via `_normalize_verdict()`, see §5.7).
 5. On `SHIP`: audit scope-lock and unchecked-item gates can override to
    `REVISE` before acceptance (audit runs only).
 6. On `REVISE`: stall detection via SHA-256 hash of feedback content — N
@@ -319,8 +318,11 @@ Deduplicates by `(name, sorted-json-arguments)` signature within a single call.
   existing content not present in the new content; `edit`/`edit_file` unaffected.
 - `_is_mcp_error()` — prefix match only (`Error:`, `Error calling`, `MCP error`)
   to avoid misclassifying benign result text.
-- `_normalize_verdict()` — exact leading-token match against `SHIP`; anything
-  else (including empty) normalizes to `REVISE`.
+- `_normalize_verdict()` — two passes: first the lines that hold nothing but a
+  verdict (decoration such as `**SHIP**` is allowed), of which the last one
+  counts; if there is none, the first word of the text. Anything else (including
+  empty, and a verdict after other words such as `### Decision: SHIP`)
+  normalizes to `REVISE`.
 
 ### 5.8 Audit Support
 
@@ -690,6 +692,7 @@ Carried from `requirements-1c1f4ef6-ael.md` §Open Issues, annotated against cur
 | 0.15 | 2026-11-18 | §4.1: exclusive temporary files for state writes; the comparison with `run.json` removed (change-f68d51c2; audit-d4f527e7 F-01) |
 | 0.16 | 2026-12-03 | §2.0: `mcp_client.py` and `parser.py` moved to `ai/core/src/` (change-3ea20c48) |
 | 0.17 | 2026-12-26 | §5.7: the protection of `audit-report.md` covers `create`; an entry with `append` true may add to the report (change-78bead3c FR-04; report-78bead3c §6.0 item 7) |
+| 0.18 | 2026-12-28 | §5.7 and the verdict step of the loop: `_normalize_verdict` described with its two passes, as built since change-3b9e6d72 (report-ad5c9c8f Finding 1) |
 
 ---
 

@@ -390,7 +390,15 @@ Confirms change-78bead3c and change-69f29917 in use. Start condition: both chang
 | Step | Result |
 |---|---|
 | Start condition | Met 2026-12-26: both audits done; suite on macOS (Python 3.11.14, bash 3.2.57) 3222 passed. In the run before, one test failed: `test_q4_migrate_layout_refusals` with the obstacle `name` (3221 passed). It did not fail again in 22 further runs of this test on the same Mac. The cause is not known, because the message was not kept; the script is not used in this check |
-| R1–R9 | Open |
+| R1–R3 | Passed 2026-12-26 (solax-modbus commit 2a3bb4d; the second run said "Target is up to date"). The content of `ai-local/` and its log are in `ai/deprecated/`, with one new row in the log |
+| R4 | Passed 2026-12-26 (10 of 22 runs shown, all on request) |
+| R5 | Passed 2026-12-26 (work item a8a958f2). The planner was told to leave out the UUID: the change (p-8155f5f6) and the prompt (p-59e1b330) were assigned to the item. The test result (p-0efcb4e2), asked for with the GUI's own request, belongs to the item too. The request for the result holds the start and end time of the test run |
+| R6 | Passed. Audit before the first loop run 2026-12-26 (engine_20261226-140943): SHIP, no **Review and accept**, the item stays at implement. The report was empty at its only append, so the protection was checked with a second audit of two entries on 2026-12-27 (engine_20261227-115741): the append to a report with content was accepted and both entries are in the report. After this audit **Review and accept** was offered, because the latest loop run had ended SHIPPED. The index needs readable paths or deliverables of the item; `tests` was a readable path during the check only |
+| R7 | Passed 2026-12-27 (engine_20261227-115503, `mistral-medium-3.5` in both roles, SHIP in iteration 1; full suite 33 passed; commit 0ef1df5, approval 38e3165). The register row is gone, and **Render to trace** is available while the documents are open |
+| R8 | Passed 2026-12-26. At the limit of 8 tool rounds the notice "No answer: the planner asked for another tool call after the limit of 8 tool rounds. Send a message to continue." appears, and the next message was answered |
+| R9 | Passed 2026-12-28 (key scan: 46 characters with the line end, no file; the documents of a8a958f2 and its two audits are in `closed/`, seven audit findings without action and with a reason; engine state reset; `ai/config.yaml` unchanged) |
+
+Observation LC7-22 (not assessed as a defect that blocks the release; older than both changes): the reviewer Devstral wrote its decision three times as `### Decision: SHIP` or `**Final Verdict**: SHIP`. `orchestrator.py` (`_normalize_verdict`) accepts a line that holds only the verdict or a message that starts with it, so these counted as REVISE and cost one or two more iterations per run. No unfinished work can pass because of it.
 
 [Return to Table of Contents](#table-of-contents)
 
@@ -415,6 +423,8 @@ No external sources were used.
 | 1.4 | 2026-12-24 | §12.0: results of all steps, check complete; §12.1: LC7-08 to LC7-21, assessment |
 | 1.5 | 2026-12-26 | §2.0 P3: `ai-local/` is not committed (governance P10.2, P10.6; report-a2b5b289 Finding 1). The run of 2026-12-23 had committed it in solax-modbus 49a7ebc; it is taken out of the repository there |
 | 1.6 | 2026-12-26 | §13.0: short check of change-78bead3c and change-69f29917 |
+| 1.7 | 2026-12-27 | §13.0: results of R1 to R8; observation LC7-22 |
+| 1.8 | 2026-12-28 | §13.0: R9, check complete |
 
 ---
 
