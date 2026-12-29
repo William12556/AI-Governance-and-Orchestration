@@ -1,16 +1,23 @@
 # AI Governance and Orchestration
 
+AI Governance and Orchestration (AI-G&O) lets you plan, approve and check the work of AI agents, using frontier or open-weight models. Its web GUI brings the planner chat, documents, approvals and agent runs of one project together on your own computer.
+
+![Web GUI prototype: Dashboard with the planner chat and its settings drawer](docs/images/webui-prototype.png)
+
+*Prototype with simulated data; the delivered web GUI differs in details. The web GUI is part of the [release candidate](#41-user-installation), not yet of the stable release.*
+
 ---
 
 ## Table of Contents
 
 - [1.0 Overview](#10-overview)
-- [2.0 Status](#20-status)
+- [2.0 Web GUI](#20-web-gui)
 - [3.0 Requirements](#30-requirements)
 - [4.0 Installation](#40-installation)
 - [5.0 First Use](#50-first-use)
-- [6.0 Documentation](#60-documentation)
-- [7.0 Important Notice](#70-important-notice)
+- [6.0 Models and Providers](#60-models-and-providers)
+- [7.0 Documentation](#70-documentation)
+- [8.0 Important Notice](#80-important-notice)
 - [References](#references)
 - [Version History](#version-history)
 
@@ -18,15 +25,19 @@
 
 ## 1.0 Overview
 
-AI Governance and Orchestration (AI-G&O) runs AI agents under a governance model. A governance model defines how work proceeds: stages, document templates, and gates that must pass before work continues. One governance model is loaded per project.
+AI agents can produce work faster than one person can check it, and without defined steps it is hard to tell what was planned, approved or tested. AI Governance and Orchestration (AI-G&O) addresses this by running AI agents under a governance model. A governance model defines how work proceeds: stages, document templates, and gates that must pass before work continues. One governance model is loaded per project.
 
 AI-G&O governs how agent work proceeds; it does not address organisational compliance. It is single-user and local-first.
+
+A piece of work passes through these steps:
+
+**Plan → approve → worker and reviewer loop → test → accept**
 
 Work is divided among three roles:
 
 | Role | Function |
 |---|---|
-| Planner | Plans work, authors governance documents and task briefs, validates results. Runs in an MCP-capable chat client (currently Claude Desktop) or in the web interface (see 2.2 and 2.3). |
+| Planner | Plans work, authors governance documents and task briefs, validates results. Runs in an MCP-capable chat client (currently Claude Desktop) or in the web GUI (see [2.0](#20-web-gui) and [6.0](#60-models-and-providers)). |
 | Worker | Executes an approved task brief. |
 | Reviewer | Checks the worker's output and returns a verdict. |
 
@@ -40,34 +51,17 @@ For an example of AI-G&O in use, see [GTach](https://github.com/William12556/GTa
 
 ---
 
-## 2.0 Status
+## 2.0 Web GUI
 
-Items marked *Planned* do not yet exist.
+The web GUI is the operator console of one project. It runs on the local machine, opens in the browser and covers the planner chat, documents and approvals, engine runs, tests, audits, logs, Git and settings. The planner proposes; a proposal changes no file until you accept it.
 
-### 2.1 Governance Models
+After installing the release candidate ([4.1](#41-user-installation)) and the dependencies ([5.0](#50-first-use)), start it from the project root:
 
-| Model | Status |
-|---|---|
-| Software engineering | Available |
-| User-defined models | *Planned* |
+```bash
+ai/webui/start
+```
 
-### 2.2 Model Choice per Role
-
-| Role                         | Anthropic                 | Mistral AI               | Open-weight (local)                                           |
-| ---------------------------- | ------------------------- | ------------------------ | ------------------------------------------------------------- |
-| Planner                      | Claude Desktop            | Mistral API in the web interface (2.3); Mistral Vibe (*Planned*) | oMLX in the web interface (2.3)            |
-| Worker and reviewer (engine) | Anthropic API (live check pending) | Mistral API              | oMLX; LM Studio or other OpenAI-compatible server (*Planned*) |
-| Worker (manual)              | Claude Code               | Mistral Vibe ([profile](ai/profiles/mistral-vibe.md); not tested) | Claude Code with oMLX                                         |
-
-The engine's worker and reviewer are each bound to a provider and a model in `ai/config.yaml` (`providers:` and `roles:`; [operations guide](ai/engine/doc/guide-engine-operations.md) §3.0), so the two roles may use different providers. The Anthropic API provider has been exercised only against a local Anthropic-compatible endpoint so far. Assigning a role to a frontier provider sends task content to that provider.
-
-### 2.3 Web Interface
-
-The web interface is part of the release candidate `v1.0.0-rc.1`; the latest full release does not contain it. It runs on the local machine, one instance per project, and covers the planner chat, documents and approvals, engine runs, tests, audits, logs, Git and settings. See the [web interface guide](ai/webui/doc/guide-webui.md). The installation in 4.0 uses the latest full release; a release candidate is installed as described in [docs/guide-install.md](docs/guide-install.md) §3.3.
-
-![Web interface prototype: Dashboard with the planner chat and its settings drawer](docs/images/webui-prototype.png)
-
-The image shows the prototype with simulated data ([dev/mockups/webui-prototype.html](dev/mockups/webui-prototype.html)); the delivered interface differs in details.
+See the [web GUI guide](ai/webui/doc/guide-webui.md). The image at the top of this page comes from the prototype ([dev/mockups/webui-prototype.html](dev/mockups/webui-prototype.html)).
 
 [Return to Table of Contents](#table-of-contents)
 
@@ -81,7 +75,7 @@ The image shows the prototype with simulated data ([dev/mockups/webui-prototype.
 | Operating system | macOS 14 (Sonoma) or later |
 | Python | 3.11+ |
 | Git | Any recent version |
-| Planner | Claude Desktop with the `Filesystem` and `mcp-ripgrep` MCP servers |
+| Planner | Claude Desktop with the `Filesystem` and `mcp-ripgrep` MCP servers, or the web GUI (release candidate) with oMLX or the Mistral API |
 | Inference | oMLX with a supported model for local roles; a Mistral or Anthropic API key for API roles ([Mistral API profile](ai/profiles/mistral_api.md)) |
 | Node.js | Required for `npx`, which runs the engine's filesystem MCP server |
 
@@ -91,13 +85,50 @@ The image shows the prototype with simulated data ([dev/mockups/webui-prototype.
 
 ## 4.0 Installation
 
-Install the framework into an existing project directory:
+| Installation | Use case |
+|---|---|
+| [User installation](#41-user-installation) | Use AI-G&O in your own project. The repository is not cloned. |
+| [Developer installation](#42-developer-installation) | Develop or extend AI-G&O itself. |
+
+### 4.1 User Installation
+
+The project directory must exist and must not contain an `ai/` directory yet. Replace `<project-path>` with its path and choose one release.
+
+**Stable release** (latest full release, currently `v0.3.0`; without the web GUI):
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/William12556/AI-Governance-and-Orchestration/main/bin/bootstrap.sh | bash -s -- <project-path>
 ```
 
-This creates `<project-path>/ai/` with the engine and the software engineering governance model. Review `ai/config.yaml` and `ai/context.md` before first use.
+**Release candidate** (`v1.0.0-rc.1`; with the web GUI, for testing before the full release):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/William12556/AI-Governance-and-Orchestration/main/bin/bootstrap.sh | sed 's|releases/latest|releases/tags/v1.0.0-rc.1|' | bash -s -- <project-path>
+```
+
+The second command runs the same installation script; `sed` makes it select the release candidate instead of the latest full release.
+
+Both create `<project-path>/ai/` with the engine and the software engineering governance model. Review `ai/config.yaml` and `ai/context.md` before first use, then continue with [5.0](#50-first-use).
+
+### 4.2 Developer Installation
+
+Clone the repository and install the dependencies in a virtual environment:
+
+```bash
+git clone https://github.com/William12556/AI-Governance-and-Orchestration.git
+cd AI-Governance-and-Orchestration
+python3 -m venv venv
+source venv/bin/activate
+pip install -r ai/engine/requirements.txt -r ai/webui/requirements.txt pytest
+```
+
+Copy changes from the clone to a project that already contains `ai/`:
+
+```bash
+bin/propagate.sh <project-path>
+```
+
+The script shows a preview and asks for confirmation. Propagation, migration and releases are described in [docs/guide-install.md](docs/guide-install.md#30-developer-install).
 
 [Return to Table of Contents](#table-of-contents)
 
@@ -107,9 +138,10 @@ This creates `<project-path>/ai/` with the engine and the software engineering g
 
 1. Select a profile: [docs/guide-profile-selection.md](docs/guide-profile-selection.md)
 2. Set up local inference: [docs/setup-apple-silicon-mlx.md](docs/setup-apple-silicon-mlx.md)
-3. Install the engine dependencies in a virtual environment: `pip install -r ai/engine/requirements.txt`
+3. Install the dependencies in a virtual environment: `pip install -r ai/engine/requirements.txt`; for the web GUI also `pip install -r ai/webui/requirements.txt`
 4. Edit `ai/config.yaml` for your models and MCP servers
-5. Ask the planner to read `ai/governance/software-engineering/governance.md` and initialise the project (P10 Project Initialization)
+5. Start the planner: open Claude Desktop, or run `ai/webui/start` from the project root (release candidate)
+6. Ask the planner to read `ai/governance/software-engineering/governance.md` and initialise the project (P10 Project Initialization)
 
 Full walkthrough: [docs/guide-getting-started.md](docs/guide-getting-started.md)
 
@@ -117,7 +149,32 @@ Full walkthrough: [docs/guide-getting-started.md](docs/guide-getting-started.md)
 
 ---
 
-## 6.0 Documentation
+## 6.0 Models and Providers
+
+Items marked *Planned* do not yet exist.
+
+### 6.1 Governance Models
+
+| Model | Status |
+|---|---|
+| Software engineering | Available |
+| User-defined models | *Planned* |
+
+### 6.2 Model Choice per Role
+
+| Role                         | Anthropic                 | Mistral AI               | Open-weight (local)                                           |
+| ---------------------------- | ------------------------- | ------------------------ | ------------------------------------------------------------- |
+| Planner                      | Claude Desktop            | Mistral API in the web GUI; Mistral Vibe (*Planned*) | oMLX in the web GUI            |
+| Worker and reviewer (engine) | Anthropic API (live check pending) | Mistral API              | oMLX; LM Studio or other OpenAI-compatible server (*Planned*) |
+| Worker (manual)              | Claude Code               | Mistral Vibe ([profile](ai/profiles/mistral-vibe.md); not tested) | Claude Code with oMLX                                         |
+
+The engine's worker and reviewer are each bound to a provider and a model in `ai/config.yaml` (`providers:` and `roles:`; [operations guide](ai/engine/doc/guide-engine-operations.md) §3.0), so the two roles may use different providers. The Anthropic API provider has been exercised only against a local Anthropic-compatible endpoint so far. Assigning a role to a frontier provider sends task content to that provider.
+
+[Return to Table of Contents](#table-of-contents)
+
+---
+
+## 7.0 Documentation
 
 | Topic | Document |
 |---|---|
@@ -127,7 +184,8 @@ Full walkthrough: [docs/guide-getting-started.md](docs/guide-getting-started.md)
 | Local inference setup | [Devstral](docs/setup-apple-silicon-mlx.md), [Magistral reviewer](docs/setup-apple-silicon-mlx-magistral.md), [North Mini Code](docs/setup-apple-silicon-mlx-north-mini-code.md) |
 | Engine orchestration | [docs/guide-orchestration.md](docs/guide-orchestration.md) |
 | Starting the engine from the planner (engine-mcp) | [docs/guide-orchestration.md](docs/guide-orchestration.md) §6.0 |
-| Monitoring (web GUI) | [docs/guide-orchestration.md](docs/guide-orchestration.md) §5.0; `ai/webui/doc/guide-webui.md` |
+| Web GUI | [ai/webui/doc/guide-webui.md](ai/webui/doc/guide-webui.md) |
+| Monitoring (web GUI) | [docs/guide-orchestration.md](docs/guide-orchestration.md) §5.0 |
 | Software engineering governance | [ai/governance/software-engineering/governance.md](ai/governance/software-engineering/governance.md) |
 | Developers | [docs/guide-install.md](docs/guide-install.md) §3.0 (developer install, propagation, migration, release); [CLAUDE.md](CLAUDE.md); `dev/` |
 
@@ -135,9 +193,9 @@ Full walkthrough: [docs/guide-getting-started.md](docs/guide-getting-started.md)
 
 ---
 
-## 7.0 Important Notice
+## 8.0 Important Notice
 
-This framework is experimental, serving as a learning exercise in AI agent governance and orchestration. **Actual fitness for purpose is not guaranteed.**
+**Actual fitness for purpose is not guaranteed.**
 
 [Return to Table of Contents](#table-of-contents)
 
@@ -195,6 +253,7 @@ This framework is experimental, serving as a learning exercise in AI agent gover
 | 4.7 | 2026-12-08 | §2.3: web interface prototype image, marked *Planned* |
 | 4.8 | 2026-12-21 | §6.0: monitoring row points to the web GUI; the former read-only monitor is removed (change-9d647a8e, FR-05) |
 | 4.9 | 2026-12-28 | §1.0, §2.2, §2.3: web interface in the release candidate v1.0.0-rc.1; §2.1: document authoring removed, withdrawn by D-17 of proposal-5bcd46ad (report-7aca6ac1 F-03) |
+| 5.0 | 2026-12-29 | Reordered for first-time readers: web GUI image above the Table of Contents, web GUI as §2.0, models and providers moved to §6.0; §1.0: purpose and work steps added; §3.0: web GUI as planner; §4.0: user installation (stable release, release candidate) and developer installation; §8.0: experimental notice removed; "web interface" renamed to "web GUI" |
 
 ---
 

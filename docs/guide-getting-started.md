@@ -8,7 +8,7 @@ Created: 2026 June 02
 
 - [1.0 Overview](#10-overview)
 - [2.0 Prerequisites](#20-prerequisites)
-- [3.0 Clone and Initialise](#30-clone-and-initialise)
+- [3.0 Install and Initialise](#30-install-and-initialise)
 - [4.0 Select a Profile](#40-select-a-profile)
 - [5.0 Configure engine](#50-configure-engine)
 - [6.0 First Run](#60-first-run)
@@ -19,7 +19,7 @@ Created: 2026 June 02
 
 ## 1.0 Overview
 
-This guide covers the steps from cloning the repository to running the first engine loop in a downstream project. It assumes Apple Silicon hardware and the engine profile. For other profiles see [guide-profile-selection.md](guide-profile-selection.md).
+This guide covers the steps from installing the framework to running the first engine loop in a downstream project. It assumes Apple Silicon hardware and the engine profile. For other profiles see [guide-profile-selection.md](guide-profile-selection.md).
 
 [Return to Table of Contents](#table-of-contents)
 
@@ -41,11 +41,12 @@ This guide covers the steps from cloning the repository to running the first eng
 | Item | Requirement |
 |---|---|
 | Python | 3.11+ |
+| curl | Any recent version |
 | Git | Any recent version |
 | Node.js | 18+ (for Filesystem MCP server) |
-| Claude Desktop | Current release — planner |
+| Planner | Claude Desktop (current release), or the web GUI of the release candidate (§6.2) |
 | oMLX | Current release — worker/reviewer inference server |
-| MCP servers | `Filesystem` (`@j0hanz/filesystem-mcp`) and `mcp-ripgrep` configured in Claude Desktop |
+| MCP servers | `Filesystem` (`@j0hanz/filesystem-mcp`) and `mcp-ripgrep` configured in Claude Desktop; the engine and the web GUI use the entries in `ai/config.yaml` (§5.1) |
 
 Install oMLX and download Devstral before proceeding. See [setup-apple-silicon-mlx.md](setup-apple-silicon-mlx.md).
 
@@ -53,24 +54,37 @@ Install oMLX and download Devstral before proceeding. See [setup-apple-silicon-m
 
 ---
 
-## 3.0 Clone and Initialise
+## 3.0 Install and Initialise
 
-### 3.1 Clone the framework repository
+These steps are the user installation. To develop AI-G&O itself, or to update a project that already contains `ai/`, use the [developer install](guide-install.md#30-developer-install) with `bin/propagate.sh`; that script stops if the project has no `ai/` directory.
+
+### 3.1 Create the project directory
+
+Skip this step for an existing project.
 
 ```bash
-git clone https://github.com/William12556/AI-Governance-and-Orchestration.git
-cd AI-Governance-and-Orchestration
+mkdir -p /path/to/your/projects/<project-name>
 ```
 
-### 3.2 Initialise a downstream project
+### 3.2 Install the framework
+
+Choose one release. The project must not contain an `ai/` directory yet.
+
+Stable release (latest full release, without the web GUI):
 
 ```bash
-cd /path/to/AI-Governance-and-Orchestration
-bin/propagate.sh /path/to/your/projects/<project-name>
 cd /path/to/your/projects/<project-name>
+curl -fsSL https://raw.githubusercontent.com/William12556/AI-Governance-and-Orchestration/main/bin/bootstrap.sh | bash -s -- .
 ```
 
-`bin/propagate.sh` copies the `ai/` directory into the downstream project, skipping project-local files (`config.yaml`, `context.md`, `task.md`, `workspace/`, `state/`, `logs/`, `approvals.yaml`, `chat/`, `deprecated/`). Other target files absent from the source are moved to `ai/deprecated/` and labelled as retired framework files or project content; the script never deletes, and locally edited framework files are backed up to `ai/deprecated/` before being overwritten. That folder has its own `.gitignore`, so it does not reach the project's repository. An `ai-local/` that an earlier version of the script created moves into `ai/deprecated/`. The preview lists each relocation, backup and move before confirmation. Run from the framework repository root.
+Release candidate `v1.0.0-rc.1` (with the web GUI):
+
+```bash
+cd /path/to/your/projects/<project-name>
+curl -fsSL https://raw.githubusercontent.com/William12556/AI-Governance-and-Orchestration/main/bin/bootstrap.sh | sed 's|releases/latest|releases/tags/v1.0.0-rc.1|' | bash -s -- .
+```
+
+The script creates `ai/` with `config.yaml`, `context.md`, `task.md` and the `workspace/` folders. All following commands run in the project directory.
 
 ### 3.3 Create a Python virtual environment
 
@@ -80,9 +94,18 @@ source venv/bin/activate
 pip install -r ai/engine/requirements.txt
 ```
 
-### 3.4 Initialise git
+For the web GUI (release candidate), also install its packages:
 
 ```bash
+pip install -r ai/webui/requirements.txt
+```
+
+### 3.4 Initialise git
+
+The first line keeps the virtual environment out of the repository. The planner completes `.gitignore` during project initialization (P10.2).
+
+```bash
+echo "venv/" >> .gitignore
 git init
 git add .
 git commit -m "init: project from framework ai/"
@@ -94,7 +117,7 @@ git commit -m "init: project from framework ai/"
 
 ## 4.0 Select a Profile
 
-Three implementation profiles are available. For a full comparison see [guide-profile-selection.md](guide-profile-selection.md).
+The table lists four implementation profiles. For a comparison see [guide-profile-selection.md](guide-profile-selection.md); for the complete list see [ai/profiles/README.md](../ai/profiles/README.md#40-available-profiles).
 
 | Profile | Worker and reviewer | Best for |
 |---|---|---|
@@ -127,8 +150,8 @@ mcp_servers:
     command: "/usr/local/bin/npx"
     args:
       - "-y"
-      - "@j0hanz/filesystem-mcp@latest"
-      - "/path/to/your/projects"            # allowed root path for MCP filesystem access
+      - "@j0hanz/filesystem-mcp@2.5.0"        # pinned: tool names are version-specific
+      - "{PROJECT_ROOT}"                    # keep as is; confines access to the project root
     env:
       PATH: "/opt/homebrew/opt/node@24/bin:/usr/local/bin:/usr/bin:/bin"
 
@@ -169,9 +192,14 @@ python ai/engine/src/orchestrator.py --mode worker --task "Reply with the single
 
 A response of `OK` confirms end-to-end connectivity.
 
-### 6.2 Read governance.md
+### 6.2 Start the planner
 
-Ask the planner (Claude Desktop) to read `ai/governance/software-engineering/governance.md` and initialise the project per P10 (P10 Project Initialization). The planner will guide the workflow from that point.
+Use one of the two planner clients:
+
+- **Claude Desktop:** open a conversation with the `Filesystem` and `mcp-ripgrep` MCP servers enabled.
+- **Web GUI (release candidate):** with the virtual environment active, run `ai/webui/start` from the project root. It opens the browser. Select the planner model in the chat's settings drawer. See the [web GUI guide](../ai/webui/doc/guide-webui.md).
+
+Ask the planner to read `ai/governance/software-engineering/governance.md` and initialise the project per P10 (P10 Project Initialization). The planner will guide the workflow from that point.
 
 ### 6.3 Follow the workflow
 
@@ -192,6 +220,7 @@ The planner coordinates each step. Human approval gates are required before requ
 - [guide-profile-selection.md](guide-profile-selection.md) — compare profiles in detail
 - [guide-audit-loop.md](guide-audit-loop.md) — run a codebase quality audit
 - [setup-apple-silicon-mlx.md](setup-apple-silicon-mlx.md) — oMLX and Devstral setup
+- [guide-webui.md](../ai/webui/doc/guide-webui.md) — web GUI operator guide
 - `ai/governance/software-engineering/governance.md` — authoritative protocol reference
 - `ai/governance/software-engineering/workflow.md` — workflow flowchart
 
@@ -222,6 +251,7 @@ The planner coordinates each step. Human approval gates are required before requ
 | 1.16 | 2026-12-16 | §5.1: model_context_windows used when the provider gives no live value (change-0ba10345) |
 | 1.17 | 2026-12-21 | §3.2: `dashboard-alerts.md` no longer a project-local file; `approvals.yaml` and `chat/` listed (change-9d647a8e, FR-05) |
 | 1.18 | 2026-12-26 | §3.2: `ai/deprecated/` replaces `ai-local/` (change-69f29917, FR-05) |
+| 1.19 | 2026-12-29 | §3.0: installation with bin/bootstrap.sh (stable release or release candidate) replaces the clone and bin/propagate.sh, which stops when the project has no `ai/`; §3.4: `venv/` excluded from git; §4.0: profile count corrected; §5.1: filesystem MCP entry matches the configuration template; §2.2, §3.3, §6.2, §7.0: web GUI added |
 
 ---
 
