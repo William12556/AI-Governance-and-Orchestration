@@ -292,13 +292,15 @@ Set the framework path to a local clone of the framework, for example `~/src/AI-
 
 The chat region holds planner sessions. Each session keeps its messages in `ai/chat/sessions/`.
 
-- **Project session:** always present; for questions about the whole project and the GUI.
+- **Project session:** always present; for questions about the whole project and the GUI. It cannot be archived or deleted; **Start new** empties it and keeps the earlier conversation in the archived sessions.
 - **Work item session:** one per work item, opened from Work items (**Planner session**), from review cards and from the screens' Ask planner actions. Its context includes the item's stage report, next action and engine result. **Write with planner** opens it with the request for a draft.
 - **New session:** started with **New session** or **New work item**, for work that has no UUID yet. When you accept the first document it proposes, the work item exists.
 
 Documents proposed in a work item session belong to that work item, also when the planner names no UUID; the card shows the UUID. Exception: another document of the kind that started the item, as a rule an issue, starts a new work item. A second document of another kind is refused; the planner then proposes a revision of the existing one.
 
 Lifecycle: a session other than the Project session can be archived (**Archive**), a work item session once its work item is finished; the **Archived** toggle lists archived sessions, which are read-only until **Restore**; **Delete permanently** removes one. When a session grows beyond the model's context window, its oldest messages are summarised in the request; proposals and decisions are kept.
+
+**Start new**, in the header of the Project session, asks for a confirmation. The conversation then becomes an archived session named `Project <date> <time>`, and the Project session is empty; its model, profile and tool rounds start with the defaults, without Custom Parameters. The button is not shown while a reply runs or when the session is empty. Start new is refused while a proposal is pending or a review is open: decide it first. A conversation that you restore with **Restore** is an ordinary session, not the Project session: the first document you accept in it creates a work item, and the session then belongs to that work item.
 
 Proposals: the planner proposes with its proposal tools; it never writes a file, approves or runs a command. A proposal card shows what would change and offers **Accept** and **Reject**; a document proposal also has **Show in Documents**, where you can edit it, and a commit proposal has **Edit message**. Accept runs the same checks as the Documents screen and writes the file; your decision reaches the planner with your next message.
 
@@ -364,6 +366,7 @@ Typical messages to the planner, in the session named:
 | 1.5 | 2026-12-22 | §10.0: a heading without text, a repeated key; §17.0: links in the engine's state folder, test run records (change-ee853b77 FR-01, FR-03, FR-07, after change-a4efecdd) |
 | 1.6 | 2026-12-23 | §10.0: a heading with a subheading is not listed; §17.0: the engine follows no link in its state folder (change-9981cccd FR-01, audit-ee853b77 O-07, after change-a4efecdd) |
 | 1.7 | 2026-12-24 | §7.0: removal of a row; §8.0: buttons after an audit run, run history; §13.0: what the planner reads, sessions of finished items; §15.0: proposals of a work item session, archiving; §17.0: a reply without an answer (change-78bead3c FR-01 to FR-03, FR-05 to FR-07, after change-a4efecdd) |
+| 1.8 | 2026-12-29 | §15.0: the Project session started new (change-41d4378e FR-05, after change-a4efecdd) |
 
 ---
 
