@@ -299,6 +299,22 @@ def test_v7_twice_and_the_present_refusals(server, root):
     assert snapshot(root) == before
 
 
+def test_v7_a_summary_card_only(server, root):
+    """Edge case: a summary is a visible event; restored, the first operator message becomes the title."""
+    _, svc, _ = make_app(server, root)
+
+    async def go():
+        await svc.summarise()
+        sid = (await svc.start_new())["archived"]["id"]
+        await svc.archive(sid, False)
+        return sid
+
+    sid = asyncio.run(go())
+    assert svc.store.get(sid)["messages"] == 0 and TITLE.match(svc.store.get(sid)["title"])
+    svc.store.append(sid, message("user", "the first question", 9))
+    assert svc.store.get(sid)["title"] == "the first question"
+
+
 # --- V8 (FR-03): the route ---
 
 def test_v8_route(server, root):
