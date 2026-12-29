@@ -5,7 +5,7 @@ change_info:
   id: "change-41d4378e"
   title: "Start the Project session of the web GUI new; the earlier conversation is archived"
   date: "2026-12-29"
-  status: "proposed"
+  status: "approved"
   priority: "low"
   iteration: 1
   coupled_docs:
@@ -159,17 +159,19 @@ traceability:
   related_issues: ["issue-41d4378e"]
 
 notes: >
-  Decision for the operator with the approval. v1.0.0-rc.1 is tagged. If
-  dev/README.md §7.0 items 3 and 4 (freeze) apply to a release candidate,
-  this enhancement waits as 'Deferred — post-release' unless the operator
-  makes an exception. The operator also decided on 2026-12-23 that the
-  update from GitHub is the first change after RC1; approving this change
-  for implementation now changes that order.
+  Operator decision 2026-12-29: implementation now, after the tag
+  v1.0.0-rc.1 and before the update from GitHub, which the operator had
+  named on 2026-12-23 as the first change after RC1. If dev/README.md §7.0
+  items 3 and 4 (freeze) apply to a release candidate, this approval is the
+  exception for this change only.
 
 version_history:
   - version: "1.0"
     date: "2026-12-29"
     changes: ["Initial change record"]
+  - version: "1.1"
+    date: "2026-12-29"
+    changes: ["Status approved by the operator for implementation now; notes: order of work and freeze"]
 
 metadata:
   copyright: "Copyright (c) 2026 William Watson. MIT License."
