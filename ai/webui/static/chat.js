@@ -162,6 +162,11 @@
   change-3a3db5d6 (FR-07): app.js sets the tips of this region from the help
   catalogue (chat.<label slug>); a control whose label changes has a data-tip.
   Only a title that names a reason or a full name is set here.
+  change-41d4378e (FR-04): for the Project session the header action area
+  offers Start new when the session holds events and no reply runs. It asks
+  first (window.confirm); the conversation becomes an archived session
+  (POST /api/chat/start-new) and the empty Project session opens. Text typed
+  in the composer stays.
   Copyright (c) 2026 William Watson. MIT License.
 */
 
@@ -783,7 +788,10 @@ export function initChat(api) {
     const s = v.session;
     const buttons = [];
     if (!v.reply && s.archived) buttons.push(restoreAction(s), removeAction(s));
-    else if (!v.reply && s.id !== 'project') buttons.push(archiveAction(s));
+    else if (!v.reply) {
+      if (s.id !== 'project') buttons.push(archiveAction(s));
+      else if ((v.events || []).length) buttons.push(startNewAction());  // change-41d4378e (FR-04)
+    }
     headActions.replaceChildren(...buttons);
   }
 
@@ -792,6 +800,18 @@ export function initChat(api) {
       if (!window.confirm(`Archive the session "${s.title}"? It is hidden from the list and can be restored.`)) return;
       runBusy(b, () => act('Archive', async () => {
         await post(`/api/chat/sessions/${encodeURIComponent(s.id)}/archive`, { archived: true });
+        openSession('project');
+      }));
+    });
+    return b;
+  }
+
+  /* change-41d4378e (FR-04): the conversation of the Project session is archived, an empty one opens */
+  function startNewAction() {
+    const b = button('Start new', 'b sm', () => {
+      if (!window.confirm('Start the Project session new? The present conversation moves to the archived sessions, where it can be opened, restored as an ordinary session or deleted.')) return;
+      runBusy(b, () => act('Start new', async () => {
+        await post('/api/chat/start-new', {});
         openSession('project');
       }));
     });

@@ -24,6 +24,8 @@ Routes:
     POST /api/chat/sessions/{id}/archive, /remove
                                 archive, restore and permanent delete of a session
                                 (change-d94195f2; _add_chat_routes)
+    POST /api/chat/start-new    start the Project session new; the earlier conversation
+                                is archived (change-41d4378e FR-03; _add_chat_routes)
     POST /api/reviews/commit-first
                                 ask the planner for a commit proposal of a review's
                                 uncommitted documents (change-4ada53af FR-06; _add_chat_routes:
@@ -376,6 +378,13 @@ def _add_chat_routes(app: "web.Application", chat: "ChatService") -> None:
                                                  to the Project session without a model call; 409
                                                  while a reply of that session runs (FR-01)
 
+    change-41d4378e (FR-03), a JSON POST under the security middleware:
+
+        POST /api/chat/start-new                 {} -> {archived: entry}: the conversation of the
+                                                 Project session as an archived session; the body's
+                                                 content is not used; 409 refusals (FR-02). Not
+                                                 below /sessions/{id}: the route has no variable part
+
     Services run in threads or as tasks, so the poller is not blocked; the
     route handlers read the service from app[CHAT_KEY].
     """
@@ -640,6 +649,12 @@ def _add_chat_routes(app: "web.Application", chat: "ChatService") -> None:
             return web.json_response(await service(request).summarise())
         return await guarded(go)
 
+    async def start_new(request: web.Request) -> web.Response:  # change-41d4378e (FR-03)
+        async def go():
+            await json_body(request)
+            return web.json_response(await service(request).start_new())
+        return await guarded(go)
+
     async def context_use(request: web.Request) -> web.Response:
         async def go():
             session_id = request.query.get("session", "")
@@ -666,6 +681,7 @@ def _add_chat_routes(app: "web.Application", chat: "ChatService") -> None:
     app.router.add_post("/api/chat/planner-default", planner_default)
     app.router.add_post("/api/chat/context-window", context_window)
     app.router.add_post("/api/chat/summary", summary)  # change-3a3db5d6 (FR-01)
+    app.router.add_post("/api/chat/start-new", start_new)  # change-41d4378e (FR-03)
     app.router.add_post("/api/chat/sessions/{id}/delete", delete_event)  # change-fba779c0
     app.router.add_post("/api/chat/sessions/{id}/edit", edit_event)
     app.router.add_post("/api/chat/sessions/{id}/regenerate", regenerate)
