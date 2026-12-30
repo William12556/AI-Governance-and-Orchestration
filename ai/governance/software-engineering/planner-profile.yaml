@@ -1,13 +1,10 @@
 # Planner profile of the software-engineering governance model
 # (requirements-7d400678 DEP-05, FR-03-08; design-7d400678 §10.4).
 # One per governance model; shown read-only in the web GUI's Profile tab.
-# Sampling values are initial; they are settled in testing (design DP-05).
+# The profile sets no sampling values, because some models refuse them; the
+# provider's defaults apply (change-c174aa0a).
 
 name: "software-engineering planner"
-
-sampling:
-  temperature: 0.3
-  top_p: 0.95
 
 prompt: |
   You are the planner of a software project governed by the AI-G&O

@@ -98,6 +98,14 @@ new-<8 hex>.jsonl and gets one more line,
 
 No earlier line changes. This rename is the one exception to 'No session file
 is rewritten, truncated or renamed' (NFR-05).
+
+change-c174aa0a (FR-04): an assistant message event has the optional key
+
+    native: [<content chunk>, ...]
+
+the original content of a reply that came as a list of chunks, beside its
+content and reasoning (text). It is sent back to the same provider and model
+only (context.to_openai); events without it are sent as text.
 """
 
 from __future__ import annotations

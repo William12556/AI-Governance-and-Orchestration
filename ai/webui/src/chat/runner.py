@@ -177,6 +177,11 @@ earlier conversation becomes an archived session of kind new
 the session runs, for a session without a visible event, with a pending
 proposal and with an open review. archive() and remove() still refuse the
 Project session.
+
+change-c174aa0a (FR-04): when the provider's reply came as a list of content
+chunks, the message event stores it as native beside content and reasoning.
+The provider and model of a request go to context.build, which sends native
+back to the same provider and model only.
 """
 
 from __future__ import annotations
@@ -803,15 +808,17 @@ class ChatService:
         profile = self._profile(None, entry)
         window = await self.window(provider_name, model)
         built = await asyncio.to_thread(self._build, session_id, entry, profile, window, None,
-                                        self._offered, True)
+                                        self._offered, True, {"provider": provider_name, "model": model})
         return {"estimate": built["estimate"], "window": built["window"]}
 
     def _build(self, session_id: str, entry: dict, profile: profiles.Profile, window: int,
-               manifest: Any, tool_schemas: list[dict] | None = None, gui_default: bool = False) -> dict:
+               manifest: Any, tool_schemas: list[dict] | None = None, gui_default: bool = False,
+               target: dict | None = None) -> dict:
         """
         The request of the session. tool_schemas are counted in the estimate
         (change-b6ea5352, FR-11); with gui_default and no schemas, those of the
-        GUI tools are counted.
+        GUI tools are counted. target: the {provider, model} of the request
+        (change-c174aa0a, FR-04).
         """
         manifest = manifest or self.manifest()
         item = None
@@ -821,7 +828,7 @@ class ChatService:
         block = context.context_block(self.project_root, manifest, item)
         if tool_schemas is None and gui_default:
             tool_schemas = tools.ToolSet(self.project_root, manifest, None, self.hub).offered
-        return context.build(profile.prompt, block, events, window, tool_schemas)
+        return context.build(profile.prompt, block, events, window, tool_schemas, target)
 
     # --- session settings (change-b6ea5352, FR-03) ---
 
@@ -2467,17 +2474,20 @@ class ChatService:
             while True:
                 offer = toolset.offered if rounds < limit else None
                 # change-b6ea5352 (FR-11): the offered schemas count in the estimate
-                built = await asyncio.to_thread(self._build, session_id, entry, profile, window, manifest, offer)
+                built = await asyncio.to_thread(self._build, session_id, entry, profile, window, manifest, offer,
+                                                target=model_ref)  # change-c174aa0a (FR-04)
                 messages = built["messages"]
                 if offer is None and messages and messages[-1].get("role") == "tool":
                     last = dict(messages[-1])
                     last["content"] = (last.get("content") or "") + ROUND_LIMIT_NOTE.format(n=limit)
                     messages = messages[:-1] + [last]
-                text, reasoning, calls, stats = await self._stream(
+                text, reasoning, calls, stats, native = await self._stream(
                     session_id, reply, provider, model, messages, offer, profile.sampling)
                 base = {"type": "message", "role": "assistant", "content": text,
                         "reasoning": reasoning or None, "stats": stats, "model": model_ref,
                         "profile": profile.name}
+                if native is not None:
+                    base["native"] = native  # change-c174aa0a (FR-04)
                 if calls and offer:
                     await self._append(session_id, {**base, "tool_calls": [
                         {"id": c.id, "name": c.name, "arguments": c.arguments} for c in calls],
@@ -2511,11 +2521,17 @@ class ChatService:
 
     async def _stream(self, session_id: str, reply: str, provider: Any, model: str,
                       messages: list[dict], offer: list[dict] | None,
-                      sampling: dict) -> tuple[str, str, list, dict | None]:
+                      sampling: dict) -> tuple[str, str, list, dict | None, list[dict] | None]:
+        """
+        One streamed reply, published as chat.delta events: (text, reasoning,
+        tool calls, stats, native), native from the done event (change-c174aa0a,
+        FR-04).
+        """
         text: list[str] = []
         reasoning: list[str] = []
         calls: list = []
         stats = None
+        native = None
         async for event in provider.stream(model, messages, offer, sampling=sampling or None):
             data: dict[str, Any] = {"session": session_id, "reply": reply, "kind": event.kind}
             if event.kind == "text":
@@ -2530,11 +2546,12 @@ class ChatService:
                                      "arguments": event.tool_call.arguments}
             elif event.kind == "done":
                 stats = event.stats
+                native = getattr(event, "native", None)
                 continue
             else:
                 continue
             self.publish("chat.delta", data)
-        return "".join(text), "".join(reasoning), calls, stats
+        return "".join(text), "".join(reasoning), calls, stats, native
 
     async def close(self) -> None:
         """Cancel running replies and close the MCP client (application cleanup)."""

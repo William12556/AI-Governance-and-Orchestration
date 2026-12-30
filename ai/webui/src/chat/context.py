@@ -98,6 +98,12 @@ sent. A summary never gives a message of its own.
 
 change-78bead3c (FR-02): a stored reply without text and tool calls is sent
 as NO_REPLY; providers refuse an assistant message that holds neither.
+
+change-c174aa0a (FR-04): a reply that came as a list of content chunks has
+the key native in its event. build(target=...) sends native as the content of
+that message when the event's provider and model are those of the request;
+another provider or model gets the text. (FR-05) estimate_tokens counts the
+text and the thinking of such a list.
 """
 
 from __future__ import annotations
@@ -112,7 +118,7 @@ import engine_control
 import paths
 import plainfiles
 import stages
-from providers import DEFAULT_CONTEXT_WINDOW
+from providers import DEFAULT_CONTEXT_WINDOW, content_parts
 from services import items as items_service
 
 from chat import proposals, reviews
@@ -177,10 +183,13 @@ def context_window_source(config: dict, model: str, kind: str | None,
 
 
 def estimate_tokens(messages: list[dict]) -> int:
-    """Characters of content and tool calls / 4, rounded up."""
+    """
+    Characters of content and tool calls / 4, rounded up. Of a content list
+    the text and the thinking text count (change-c174aa0a, FR-05).
+    """
     chars = 0
     for m in messages:
-        chars += len(m.get("content") or "")
+        chars += sum(len(text) for _, text, _ in content_parts(m.get("content")))
         if m.get("tool_calls"):
             chars += len(json.dumps(m["tool_calls"]))
     return -(-chars // 4)
@@ -300,12 +309,33 @@ def context_block(project_root: str | Path, manifest: Any, item: dict | None) ->
 
 # --- history ---
 
-def to_openai(event: dict) -> dict | None:
+def _native(event: dict, target: dict | None) -> list[dict] | None:
+    """
+    event's native content when it can be sent to target {provider, model}:
+    the event has the same provider and model, native is a non-empty list of
+    dicts, and the event has tool calls or text; else None
+    (change-c174aa0a, FR-04).
+    """
+    native, model = event.get("native"), event.get("model")
+    if target is None or not isinstance(model, dict):
+        return None
+    if model.get("provider") != target.get("provider") or model.get("model") != target.get("model"):
+        return None
+    if not isinstance(native, list) or not native or not all(isinstance(chunk, dict) for chunk in native):
+        return None
+    if not event.get("tool_calls") and not (event.get("content") or "").strip():
+        return None
+    return native
+
+
+def to_openai(event: dict, target: dict | None = None) -> dict | None:
     """
     One session message event as an OpenAI chat message; None for other
     events, decisions included (change-b93e1a9b, FR-05: decision_prefixes).
     change-78bead3c (FR-02): an assistant event without tool calls and text
     has the content NO_REPLY; the event is not changed.
+    change-c174aa0a (FR-04): target is the {provider, model} of the request;
+    an assistant event of the same target is sent with its native content.
     """
     if event.get("type") != "message":
         return None
@@ -322,6 +352,9 @@ def to_openai(event: dict) -> dict | None:
                                  for c in calls]
         elif not out["content"].strip():
             out["content"] = NO_REPLY  # change-78bead3c (FR-02)
+        native = _native(event, target)
+        if native is not None:
+            out["content"] = native  # change-c174aa0a (FR-04)
         return out
     if role == "tool":
         return {"role": "tool", "tool_call_id": event.get("tool_call_id") or "",
@@ -478,11 +511,12 @@ def _entry_events(event: dict) -> list[dict]:
 
 
 def build(system_prompt: str | None, block: str, events: list[dict], window: int,
-          tools: list[dict] | None = None) -> dict[str, Any]:
+          tools: list[dict] | None = None, target: dict | None = None) -> dict[str, Any]:
     """
     {messages, estimate, window, summarised}: the request messages within
     LIMIT of window where the history allows it. The estimate includes the
-    tool schemas offered with the request (change-b6ea5352, FR-11).
+    tool schemas offered with the request (change-b6ea5352, FR-11). target:
+    the {provider, model} of the request, for to_openai (change-c174aa0a, FR-04).
     """
     tool_tokens = estimate_tool_tokens(tools)
     head: list[dict] = []
@@ -492,7 +526,7 @@ def build(system_prompt: str | None, block: str, events: list[dict], window: int
     prefixes = decision_prefixes(events)  # change-b93e1a9b (FR-05)
 
     def message(i: int, e: dict) -> dict | None:
-        m = to_openai(e)
+        m = to_openai(e, target)
         if m is not None and i in prefixes:
             m = {**m, "content": "\n".join(prefixes[i]) + "\n\n" + (m.get("content") or "")}
         return m
