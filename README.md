@@ -2,9 +2,9 @@
 
 AI Governance and Orchestration (AI-G&O) lets you plan, approve and check the work of AI agents, using frontier or open-weight models. Its web GUI brings the planner chat, documents, approvals and agent runs of one project together on your own computer.
 
-![Web GUI prototype: Dashboard with the planner chat and its settings drawer](docs/images/webui-prototype.png)
+![Web GUI: Dashboard above the planner chat](docs/images/webui-dashboard.png)
 
-*Prototype with simulated data; the delivered web GUI differs in details. The web GUI is part of the [release candidate](#41-user-installation), not yet of the stable release.*
+*Dashboard and planner chat of the project solax-modbus. The web GUI is part of the [release candidate](#41-user-installation), not yet of the stable release.*
 
 ---
 
@@ -61,7 +61,7 @@ After installing the release candidate ([4.1](#41-user-installation)) and the de
 ai/webui/start
 ```
 
-See the [web GUI guide](ai/webui/doc/guide-webui.md). The image at the top of this page comes from the prototype ([dev/mockups/webui-prototype.html](dev/mockups/webui-prototype.html)).
+See the [web GUI guide](ai/webui/doc/guide-webui.md).
 
 [Return to Table of Contents](#table-of-contents)
 
@@ -254,6 +254,7 @@ The engine's worker and reviewer are each bound to a provider and a model in `ai
 | 4.8 | 2026-12-21 | §6.0: monitoring row points to the web GUI; the former read-only monitor is removed (change-9d647a8e, FR-05) |
 | 4.9 | 2026-12-28 | §1.0, §2.2, §2.3: web interface in the release candidate v1.0.0-rc.1; §2.1: document authoring removed, withdrawn by D-17 of proposal-5bcd46ad (report-7aca6ac1 F-03) |
 | 5.0 | 2026-12-29 | Reordered for first-time readers: web GUI image above the Table of Contents, web GUI as §2.0, models and providers moved to §6.0; §1.0: purpose and work steps added; §3.0: web GUI as planner; §4.0: user installation (stable release, release candidate) and developer installation; §8.0: experimental notice removed; "web interface" renamed to "web GUI" |
+| 5.1 | 2026-12-30 | Web GUI image: screenshot of the running web GUI replaces the prototype image; caption and §2.0 adapted |
 
 ---
 
