@@ -828,7 +828,10 @@ class ChatService:
         block = context.context_block(self.project_root, manifest, item)
         if tool_schemas is None and gui_default:
             tool_schemas = tools.ToolSet(self.project_root, manifest, None, self.hub).offered
-        return context.build(profile.prompt, block, events, window, tool_schemas, target)
+        # change-c174aa0a (FR-04): only native content depends on the target, so
+        # the call is as before for a session without it
+        native = {"target": target} if any("native" in e for e in events) else {}
+        return context.build(profile.prompt, block, events, window, tool_schemas, **native)
 
     # --- session settings (change-b6ea5352, FR-03) ---
 
