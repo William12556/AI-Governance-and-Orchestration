@@ -5,12 +5,13 @@ change_info:
   id: "change-c174aa0a"
   title: "Provider boundary: no default sampling values, one conversion of message content, original content replayed"
   date: "2026-12-30"
-  status: "proposed"
+  status: "approved"
   priority: "medium"
   iteration: 1
   coupled_docs:
     issue_ref: "issue-c174aa0a"
     issue_iteration: 1
+    prompt_ref: "prompt-c174aa0a"
 
 source:
   type: "issue"
@@ -138,6 +139,7 @@ technical_details:
     - { component: "planner profile", file: "ai/governance/software-engineering/planner-profile.yaml", change_summary: "FR-01", functions_affected: [] }
     - { component: "provider interface", file: "ai/core/src/providers.py", change_summary: "FR-02, FR-03", functions_affected: ["content conversion (new)", "OpenAICompatProvider.stream", "OpenAICompatProvider.normalise"], classes_affected: ["Completion", "StreamEvent"] }
     - { component: "chat request", file: "ai/webui/src/chat/context.py", change_summary: "FR-04, FR-05", functions_affected: ["to_openai", "build", "estimate_tokens"] }
+    - { component: "session store", file: "ai/webui/src/chat/sessions.py", change_summary: "FR-04: module docstring names the key native", functions_affected: [] }
     - { component: "chat service", file: "ai/webui/src/chat/runner.py", change_summary: "FR-04", functions_affected: ["_stream", "_run", "_build and its callers"] }
     - { component: "engine", file: "ai/engine/src/orchestrator.py", change_summary: "FR-04, FR-05", functions_affected: ["run_phase", "estimate_tokens"] }
   data_changes:
@@ -204,9 +206,9 @@ traceability:
     - { issue_ref: "issue-c174aa0a", relationship: "source" }
 
 notes: >
-  Order of work: dev/task.md names the update from GitHub as the next change
-  after change-41d4378e. Whether this change comes before it is the
-  operator's decision at approval. If dev/README.md §7.0 items 3 and 4
+  Order of work: operator decision 2026-12-30 with the approval: this change
+  comes before the update from GitHub, which dev/task.md named as the next
+  change after change-41d4378e. If dev/README.md §7.0 items 3 and 4
   (freeze) apply, item 4 permits it: a defect of medium severity observed in
   use in solax-modbus.
 
@@ -214,6 +216,9 @@ version_history:
   - version: "1.0"
     date: "2026-12-30"
     changes: ["Initial change record"]
+  - version: "1.1"
+    date: "2026-12-30"
+    changes: ["Status approved by the operator; order of work; prompt reference; docstring of sessions.py added to code_changes"]
 
 metadata:
   copyright: "Copyright (c) 2026 William Watson. MIT License."
