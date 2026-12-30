@@ -23,8 +23,8 @@ The complete list of profiles is in [ai/profiles/README.md](../ai/profiles/READM
 | Profile file | Worker and reviewer | Execution |
 |---|---|---|
 | `mlx_devstral_small_2_2512_6bit.md` | Engine + Devstral (local, MLX) | Automated loop |
-| `claude-code.md` | Claude Code (Anthropic API) | Manual, human-directed |
-| `claude-omlx.md` | Claude Code CLI + Devstral (local, MLX) | Manual, human-directed |
+| `claude-code.md` | Claude Code (Anthropic API) | Manual, operator-directed |
+| `claude-omlx.md` | Claude Code CLI + Devstral (local, MLX) | Manual, operator-directed |
 
 [Return to Table of Contents](#table-of-contents)
 
@@ -64,7 +64,7 @@ No → you must use an MLX profile.
 
 **Profile file:** `ai/profiles/mlx_devstral_small_2_2512_6bit.md`
 
-The primary profile. The orchestrator (`orchestrator.py`) runs a worker/reviewer loop autonomously. The planner authors a T03 prompt and issues an engine command; the loop runs to SHIP or BLOCKED without further human involvement per iteration.
+The primary profile. The orchestrator (`orchestrator.py`) runs a worker/reviewer loop autonomously. The planner authors a T03 prompt and issues an engine command; the loop runs to SHIP or BLOCKED without further operator involvement per iteration.
 
 **Prerequisites:**
 
@@ -96,7 +96,7 @@ python ai/engine/src/orchestrator.py --mode loop \
 
 **Profile file:** `ai/profiles/claude-code.md`
 
-Manual profile using Claude Code as the worker and reviewer. The planner authors a T03 prompt; the human pastes it into Claude Code and directs execution. No automated loop — each iteration is human-initiated.
+Manual profile using Claude Code as the worker and reviewer. The planner authors a T03 prompt; the operator pastes it into Claude Code and directs execution. No automated loop — each iteration is operator-initiated.
 
 **Prerequisites:**
 
@@ -111,7 +111,7 @@ Manual profile using Claude Code as the worker and reviewer. The planner authors
 
 **State directory:** `.claude/`
 
-**Invocation:** Human pastes T03 prompt into Claude Code session.
+**Invocation:** Operator pastes T03 prompt into Claude Code session.
 
 [Return to Table of Contents](#table-of-contents)
 
@@ -121,7 +121,7 @@ Manual profile using Claude Code as the worker and reviewer. The planner authors
 
 **Profile file:** `ai/profiles/claude-omlx.md`
 
-Manual profile using the Claude Code CLI pointed at a local oMLX endpoint. Combines the Claude Code interface with local Devstral inference — no Anthropic API calls are made. Execution is human-directed as with the Claude Code profile.
+Manual profile using the Claude Code CLI pointed at a local oMLX endpoint. Combines the Claude Code interface with local Devstral inference — no Anthropic API calls are made. Execution is operator-directed as with the Claude Code profile.
 
 **Prerequisites:**
 
@@ -135,7 +135,7 @@ Manual profile using the Claude Code CLI pointed at a local oMLX endpoint. Combi
 
 **Worker/reviewer context file:** `CLAUDE.md` (at project root)
 
-**Invocation:** Human pastes T03 prompt into Claude Code session configured to use the local oMLX endpoint.
+**Invocation:** Operator pastes T03 prompt into Claude Code session configured to use the local oMLX endpoint.
 
 [Return to Table of Contents](#table-of-contents)
 
@@ -145,10 +145,10 @@ Manual profile using the Claude Code CLI pointed at a local oMLX endpoint. Combi
 
 | Aspect | Engine | Claude Code | claude-omlx |
 |---|---|---|---|
-| Automation | Full — loop runs autonomously | None — human-directed | None — human-directed |
+| Automation | Full — loop runs autonomously | None — operator-directed | None — operator-directed |
 | Inference cost | Zero — local model | Anthropic API billing | Zero — local model |
 | Hardware requirement | Apple Silicon 24 GB+ | None | Apple Silicon 24 GB+ |
-| Loop control | `orchestrator.py` config | Human operator | Human operator |
+| Loop control | `orchestrator.py` config | Operator | Operator |
 | Audit capability | Yes — `--duration` flag | No | No |
 | Setup complexity | Higher | Lower | Medium |
 | Iteration speed | Model-dependent (~local throughput) | Claude API speed | Model-dependent |
@@ -174,6 +174,7 @@ The engine profile is the only profile that supports the automated audit loop (`
 | 1.8 | 2026-11-03 | Internal links changed from Obsidian anchor syntax to GitHub heading anchors; Table of Contents formatted as a bulleted list |
 | 1.9 | 2026-11-14 | Layout conformance with README.md v4.5: Table of Contents lists the H2 sections only (dev/task.md work item 7a) |
 | 1.10 | 2026-11-25 | §1.0: refers to ai/profiles/README.md §4.0 as the complete profile list (report-b80f9e6e F-02) |
+| 1.11 | 2026-12-30 | Terminology: "human" → "operator" (defined in governance P00.4) |
 
 ---
 

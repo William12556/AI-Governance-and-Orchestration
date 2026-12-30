@@ -209,7 +209,7 @@ The framework workflow is defined in `ai/governance/software-engineering/workflo
 P11 Requirements → P12 Design → P13 T03 Prompt → engine → P15 Test → P00 Close
 ```
 
-The planner coordinates each step. Human approval gates are required before requirements baseline, design tier transitions, and code generation.
+The planner coordinates each step. Operator approval gates are required before requirements baseline, design tier transitions, and code generation.
 
 [Return to Table of Contents](#table-of-contents)
 
@@ -252,6 +252,7 @@ The planner coordinates each step. Human approval gates are required before requ
 | 1.17 | 2026-12-21 | §3.2: `dashboard-alerts.md` no longer a project-local file; `approvals.yaml` and `chat/` listed (change-9d647a8e, FR-05) |
 | 1.18 | 2026-12-26 | §3.2: `ai/deprecated/` replaces `ai-local/` (change-69f29917, FR-05) |
 | 1.19 | 2026-12-29 | §3.0: installation with bin/bootstrap.sh (stable release or release candidate) replaces the clone and bin/propagate.sh, which stops when the project has no `ai/`; §3.4: `venv/` excluded from git; §4.0: profile count corrected; §5.1: filesystem MCP entry matches the configuration template; §2.2, §3.3, §6.2, §7.0: web GUI added |
+| 1.20 | 2026-12-30 | Terminology: "human" → "operator" (defined in governance P00.4) |
 
 ---
 

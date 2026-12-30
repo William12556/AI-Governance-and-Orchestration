@@ -22,13 +22,13 @@ Created: 2026 November 14
 
 This profile maps governance abstract placeholders to Mistral Vibe, the command-line coding agent of Mistral AI [1]. It is a manual worker/reviewer option alongside `claude-code.md` and the engine profiles; providers carry equal weight and none is preferred (proposal-5bcd46ad D-16).
 
-Vibe fulfils both the worker and reviewer roles in a single manual pass. There is no automated engine loop; the human operator controls the workflow and performs the review gate.
+Vibe fulfils both the worker and reviewer roles in a single manual pass. There is no automated engine loop; the operator controls the workflow and performs the review gate.
 
 | Concern | Implementation |
 |---|---|
 | Planner | Not prescribed (§3.0) |
 | Worker and reviewer | Mistral Vibe |
-| Execution | Manual — human invokes Vibe per task; no engine loop |
+| Execution | Manual — operator invokes Vibe per task; no engine loop |
 
 This profile is written from the Vibe documentation and has not been run against a project (§7.0).
 
@@ -97,11 +97,11 @@ A project `.vibe/config.toml` overrides the user's `~/.vibe/config.toml` and is 
 
 ## 5.0 Vibe Task Invocation
 
-Vibe fulfils both the worker and reviewer roles in a single manual pass. There is no worker/reviewer cycle; the human operator performs the review gate.
+Vibe fulfils both the worker and reviewer roles in a single manual pass. There is no worker/reviewer cycle; the operator performs the review gate.
 
 **Procedure:**
 
-1. The planner authors and the human approves the T03 prompt per the standard workflow. Set `target_profile: mistral_vibe` (governance P13.2). A `tactical_brief` is not required.
+1. The planner authors and the operator approves the T03 prompt per the standard workflow. Set `target_profile: mistral_vibe` (governance P13.2). A `tactical_brief` is not required.
 2. Open a terminal in the project root and run `vibe`.
 3. Issue the following instruction, substituting the actual T03 file path:
 
@@ -114,7 +114,7 @@ ai/workspace/report/report-<uuid>-<name>.md.
 
 4. Vibe reads the T03 prompt from disk and implements the task. It asks before an action that needs approval, according to the selected agent mode and the tool permissions in `config.toml` [1], [2].
 5. Run the project's tests for the modified components (governance P15.15). This profile installs no automatic test hook (§6.0).
-6. The human operator reviews the result and accepts or requests changes.
+6. The operator reviews the result and accepts or requests changes.
 
 Reference: `ai/governance/software-engineering/governance.md` P13.3 Option C, which names the Claude Code profiles; the procedure is the same.
 
@@ -186,6 +186,7 @@ The Mistral documentation site was not reachable from the session that wrote thi
 | 1.0 | 2026-11-14 | Initial document (dev/task.md work item 7b; proposal-5bcd46ad OQ-01, D-16). Written from the Vibe documentation; not run against a project |
 | 1.1 | 2026-11-14 | §7.0: the empty `api_key_env_var` of the local-server example named as an example value (review remark) |
 | 1.2 | 2026-11-25 | §5.0 step 1: `target_profile: mistral_vibe` replaces `claude_code` (governance 12.14; report-b80f9e6e F-01) |
+| 1.3 | 2026-12-30 | Terminology: "human" → "operator" (defined in governance P00.4) |
 
 ---
 

@@ -35,10 +35,10 @@ Three worker/reviewer profiles are available. Engine is the primary profile; the
 
 | Aspect | Engine (Primary) | Claude Code | claude-omlx |
 |---|---|---|---|
-| Execution | Automated loop | Manual, human-directed | Manual, human-directed |
-| Worker/Reviewer | Automated cycle | Single pass; human reviews | Single pass; human reviews |
+| Execution | Automated loop | Manual, operator-directed | Manual, operator-directed |
+| Worker/Reviewer | Automated cycle | Single pass; operator reviews | Single pass; operator reviews |
 | Inference | Per role: oMLX (local), Mistral API or Anthropic API | Anthropic API → Claude Sonnet | oMLX → Devstral via Claude Code CLI |
-| Loop control | `orchestrator.py` | Human operator | Human operator |
+| Loop control | `orchestrator.py` | Operator | Operator |
 | Context file | `config.yaml` | `CLAUDE.md` | `CLAUDE.md` |
 | State directory | `ai/state/` | `.claude/` | `.claude/` |
 | Profile | `mlx_*.md`, `mistral_api.md` | `claude-code.md` | `claude-omlx.md` |
@@ -158,7 +158,7 @@ python ai/engine/src/orchestrator.py --mode reviewer --task ai/workspace/prompt/
 python ai/engine/src/orchestrator.py --mode loop --task ai/workspace/prompt/prompt-abc123.md
 python ai/engine/src/orchestrator.py --mode loop --task "implement the login module"
 
-# Reset engine state after human acceptance
+# Reset engine state after operator acceptance
 python ai/engine/src/orchestrator.py --mode reset
 ```
 
@@ -243,6 +243,7 @@ The tests use stub model and MCP clients; no oMLX endpoint is required.
 | 2.14 | 2026-11-06 | §6.0: context-window order, per-model entry before the live query (change-86c958dd) |
 | 2.15 | 2026-12-03 | §3.0 structure: six shared modules moved to `ai/core/src/` (change-3ea20c48) |
 | 2.16 | 2026-12-16 | §6.0: context-window order, provider's live value first, default 32,768 (change-0ba10345) |
+| 2.17 | 2026-12-30 | Terminology: "human" → "operator" (defined in governance P00.4) |
 
 ---
 

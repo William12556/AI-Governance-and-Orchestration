@@ -185,7 +185,7 @@ python ai/engine/src/orchestrator.py --mode loop \
   --duration 12
 ```
 
-Reset after human acceptance:
+Reset after operator acceptance:
 
 ```bash
 python ai/engine/src/orchestrator.py --mode reset
@@ -399,6 +399,7 @@ Related refusals (change-82dbf16a): `write refused: … is or contains an engine
 | 1.41 | 2026-12-22 | §2.0: the run history reads no archive outside the project; §8.7: the audit folder is protected (change-9dac8a16 FR-02, FR-03, after change-a4efecdd) |
 | 1.42 | 2026-12-23 | §2.4: symbolic links in the state folder are not followed; §3.0: query, fragment and `;` parameters of `base_url` in error text (change-9981cccd FR-01, FR-02, after change-a4efecdd) |
 | 1.43 | 2026-12-23 | §2.4: no SHIP while `audit-index.md` is a link; when a linked `work-summary.txt` is replaced (change-0c72a526 FR-02, after change-a4efecdd) |
+| 1.44 | 2026-12-30 | Terminology: "human" → "operator" (defined in governance P00.4) |
 
 ---
 

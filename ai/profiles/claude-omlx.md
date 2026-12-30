@@ -21,13 +21,13 @@ Created: 2026 April 30
 
 This profile routes Claude Code CLI through the local oMLX inference server instead of the Anthropic API. It provides Claude Code tooling and invocation UX with Devstral as the underlying model. It is a manual worker/reviewer option alongside the engine profiles; providers carry equal weight and none is preferred (proposal-5bcd46ad D-16).
 
-Claude Code fulfils both the worker and reviewer roles in a single manual pass. There is no automated engine loop; the human operator controls the workflow and performs the review gate.
+Claude Code fulfils both the worker and reviewer roles in a single manual pass. There is no automated engine loop; the operator controls the workflow and performs the review gate.
 
 | Concern | Implementation |
 |---|---|
 | Planner | Claude Desktop (preferred) |
 | Worker and reviewer | Claude Code CLI → oMLX → Devstral |
-| Execution | Manual — human invokes Claude Code per task; no engine loop |
+| Execution | Manual — operator invokes Claude Code per task; no engine loop |
 
 [Return to Table of Contents](#table-of-contents)
 
@@ -80,7 +80,7 @@ Local context file: `CLAUDE.local.md` at project root (`.gitignore`'d).
 
 ## 5.0 Invocation
 
-Claude Code fulfils both the worker and reviewer roles in a single manual pass. There is no worker/reviewer cycle; the human operator performs the review gate.
+Claude Code fulfils both the worker and reviewer roles in a single manual pass. There is no worker/reviewer cycle; the operator performs the review gate.
 
 **Procedure:**
 
@@ -98,7 +98,7 @@ env -i HOME="$HOME" PATH="$PATH" \
 
 5. Claude Code reads the T03 prompt from disk and implements the task via Devstral.
 6. The PostToolUse hook (§6.0) runs pytest for modified components after each edit.
-7. The human operator reviews the result and accepts or requests changes.
+7. The operator reviews the result and accepts or requests changes.
 
 [Return to Table of Contents](#table-of-contents)
 
@@ -155,6 +155,7 @@ CLAUDE.local.md
 | 1.4 | 2026-09-25 | change-5bcd46ad: layout and terminology migration (engine and governance paths; AEL → engine, Ralph Loop → loop, ael-mcp → engine-mcp) |
 | 1.5 | 2026-09-29 | Aligned with claude-code 1.6: §1.0 D-16 wording and "Execution" row; §4.0 current install methods [1] and validation prerequisite; §5.0 target_profile claude_omlx and validation hook; §6.0 .gitignore corrected to settings.local.json (settings.json is tracked; governance P10.6), hooks/ and validation/ added, mandatory skill step; References added |
 | 1.6 | 2026-10-01 | Terminology: Strategic Domain → planner, Tactical Domain → worker and reviewer (change-155cc014) |
+| 1.7 | 2026-12-30 | Terminology: "human" → "operator" (defined in governance P00.4) |
 
 ---
 

@@ -21,13 +21,13 @@ Created: 2026 March 31
 
 This profile maps governance abstract placeholders to Claude Code tooling. It is a manual worker/reviewer option alongside the engine profiles; providers carry equal weight and none is preferred (proposal-5bcd46ad D-16).
 
-Claude Code fulfils both the worker and reviewer roles in a single manual pass. There is no automated engine loop; the human operator controls the workflow and performs the review gate.
+Claude Code fulfils both the worker and reviewer roles in a single manual pass. There is no automated engine loop; the operator controls the workflow and performs the review gate.
 
 | Concern | Implementation |
 |---|---|
 | Planner | Claude Desktop (preferred) |
 | Worker and reviewer | Claude Code |
-| Execution | Manual — human invokes Claude Code per task; no engine loop |
+| Execution | Manual — operator invokes Claude Code per task; no engine loop |
 
 [Return to Table of Contents](#table-of-contents)
 
@@ -77,7 +77,7 @@ Local context file: `CLAUDE.local.md` at project root (`.gitignore`'d).
 
 ## 5.0 Claude Code Task invocation
 
-Claude Code fulfils both the worker and reviewer roles in a single manual pass. There is no worker/reviewer cycle; the human operator performs the review gate.
+Claude Code fulfils both the worker and reviewer roles in a single manual pass. There is no worker/reviewer cycle; the operator performs the review gate.
 
 **Procedure:**
 
@@ -94,7 +94,7 @@ ai/workspace/report/report-<uuid>-<name>.md.
 
 4. Claude Code reads the T03 prompt from disk and implements the task.
 5. The PostToolUse hook (§6.0) runs pytest for modified components after each edit.
-6. The human operator reviews the result and accepts or requests changes.
+6. The operator reviews the result and accepts or requests changes.
 
 Reference: `ai/governance/software-engineering/governance.md` P13.3 Option C.
 
@@ -155,6 +155,7 @@ CLAUDE.local.md
 | 1.6 | 2026-09-29 | §1.0 aligned with D-16 and "Execution" row; §4.0 current install methods and account options [1]; §5.0 target_profile claude_code and validation hook; §6.0 .gitignore corrected to settings.local.json, hooks/ and validation/ added, mandatory skill step; References added |
 | 1.7 | 2026-09-29 | §6.0 .gitignore: added .claude/commands/, aligning with the governance P10.6 template |
 | 1.8 | 2026-10-01 | Terminology: Strategic Domain → planner, Tactical Domain → worker and reviewer (change-155cc014) |
+| 1.9 | 2026-12-30 | Terminology: "human" → "operator" (defined in governance P00.4) |
 
 ---
 

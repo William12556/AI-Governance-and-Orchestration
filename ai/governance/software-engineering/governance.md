@@ -56,6 +56,7 @@ Created: 2025 October 30
     - Framework does not control: how the built software operates
     - Example: \<project name\> uses this framework for development but is a standalone Python application at runtime
   - P00.4 Architecture (Model-Agnostic)
+    - Operator: The human who directs the project, decides at approval gates and accepts results. The planner, worker, reviewer and auditor never act as operator. `owner: human` in `manifest.yaml` means the operator.
     - Planner: Plan and control: design, change, test and launching of code generation
       - Implementation options: Claude Desktop, API-based LLM
     - Worker: Execute: code generation
@@ -89,8 +90,8 @@ Created: 2025 October 30
     - Planner: Embeds complete Tier 3 component design specifications and schema within prompt documents
     - Planner: Ensures prompt documents are self-contained requiring no external file references
     - Planner: Saves T03 prompt to ai/workspace/prompt/prompt-\<uuid\>-\<name\>.md
-    - Planner: Provides ready-to-execute engine command in conversation after human approval
-    - Human: Executes engine command from project root
+    - Planner: Provides ready-to-execute engine command in conversation after operator approval
+    - Operator: Executes engine command from project root
     - Engine: Reads T03 prompt as task; runs worker/reviewer loop until SHIP or BLOCKED
     - Engine SHIP: Planner reviews generated code, proceeds with audit
     - Engine BLOCKED: Planner creates T06 Issue from BLOCKED.md content
@@ -100,10 +101,10 @@ python ai/engine/src/orchestrator.py --mode loop \
   --task ai/workspace/prompt/prompt-<uuid>-<n>.md
 ```
   - P00.9 Quality
-    - Human review and approval of design, change and initiation of code generation is required
-    - Planner: Provides ready-to-execute command after human approval
-    - Human: Invokes worker and reviewer with provided command
-    - Human: Notifies planner when the worker and reviewer complete
+    - Operator review and approval of design, change and initiation of code generation is required
+    - Planner: Provides ready-to-execute command after operator approval
+    - Operator: Invokes worker and reviewer with provided command
+    - Operator: Notifies planner when the worker and reviewer complete
     - Planner: Reviews generated code before proceeding
   - P00.10 Documents
     - Master documents: \<document class\>-\<document name\>-master.md
@@ -126,7 +127,7 @@ python ai/engine/src/orchestrator.py --mode loop \
     - Reference implementation: loop via Python engine orchestrator (`ai/engine/`)
     - Engine provides autonomous iterative code generation within governance boundaries
     - Loop State Directory: `ai/state/` (ephemeral, per-task)
-    - Loop Entry: After human approval of T03 Prompt, recorded with `ai/engine/src/approve.py` (P13.3)
+    - Loop Entry: After operator approval of T03 Prompt, recorded with `ai/engine/src/approve.py` (P13.3)
     - Integration Scripts: Project-scoped scripts reside in `<project>/bin/`. Scripts are version-controlled project artifacts. Global installation (e.g. `~/bin/`) is not required.
     - Claude Desktop Interface: `engine-mcp` (`ai/engine/mcp/server.py`) provides `start_engine`, `engine_status`, `reset_engine` and the read-only `work_status` MCP tools for use within the Claude Desktop profile; in loop and worker mode `start_engine` accepts only a T03 prompt inside ai/workspace/; registers once in Claude Desktop MCP configuration; serves all downstream projects via `project_dir` parameter; reference: P10.8
     - Loop Execution: Worker/reviewer cycle until SHIP or boundary exceeded
@@ -149,7 +150,7 @@ python ai/engine/src/orchestrator.py --mode loop \
     - Traceability: Loop summary captured in T05 Result document
   - P00.12 Configuration Management
     - GitHub repository is authoritative source for all project artifacts
-    - Human: Tags design document commits when approved as baseline for code generation via GitHub Desktop (History → right-click commit → Create Tag → Push Tags)
+    - Operator: Tags design document commits when approved as baseline for code generation via GitHub Desktop (History → right-click commit → Create Tag → Push Tags)
     - Planner: Performs configuration audit verifying generated code matches approved design baseline commits
     - Planner: Uses config-audit template from ai/workspace/audit/config-audit-template.md
     - Planner: Verifies code matches tagged design baseline specifications
@@ -174,19 +175,19 @@ python ai/engine/src/orchestrator.py --mode loop \
       - Iteration field increments with each debug/refinement cycle
       - Git commit required after each iteration increment
     - P00.14.2 Closed State
-      - Upon human acceptance, documents moved to ai/workspace/\<class\>/closed/
+      - Upon operator acceptance, documents moved to ai/workspace/\<class\>/closed/
       - Closed documents are immutable
       - Closed documents preserve final iteration number
       - Access: Read-only reference for future work
     - P00.14.3 Closure Criteria
       - Issue: Resolved and verified, corresponding change implemented and tested
-      - Change: Implemented, tested, design updated, human accepted
-      - Prompt: Code generated successfully, human confirmed
+      - Change: Implemented, tested, design updated, operator accepted
+      - Prompt: Code generated successfully, operator confirmed
       - Test: Executed with passing results, result document created; or status `superseded` when the code it covers was removed
       - Result: Tests passed, no issues created, acceptance confirmed
       - Audit: Per P02.8 Audit Closure (P02.8.1 criteria, P02.8.2 process)
     - P00.14.4 Archival Procedure
-      - Human initiates closure after acceptance
+      - Operator initiates closure after acceptance
       - Planner verifies closure criteria met
       - Planner moves coupled document set to respective closed/ subfolders
       - Git commit records closure transition
@@ -312,11 +313,11 @@ python ai/engine/src/orchestrator.py --mode loop \
     - Detection of protocol drift, documentation gaps, and process deviations
     - Establishment of quality baseline for continuous improvement
   - P02.2 Audit Triggers
-    - Milestone-based: Upon completion of major development phases; an occasion for the human to request an ad-hoc audit (P02.10.2), not an automatic audit
-    - Human-requested: Ad-hoc audits when compliance concerns arise
-    - Baseline: After initial code generation before production deployment; an occasion for the human to request an ad-hoc audit (P02.10.2), not an automatic audit
+    - Milestone-based: Upon completion of major development phases; an occasion for the operator to request an ad-hoc audit (P02.10.2), not an automatic audit
+    - Operator-requested: Ad-hoc audits when compliance concerns arise
+    - Baseline: After initial code generation before production deployment; an occasion for the operator to request an ad-hoc audit (P02.10.2), not an automatic audit
     - Verification: After implementation of a change that altered source code (P02.10.1)
-    - Mode selection: Human-requested audits resolve to one of two modes — strategic (Planner) or tactical (engine audit loop) — per P02.9
+    - Mode selection: Operator-requested audits resolve to one of two modes — strategic (Planner) or tactical (engine audit loop) — per P02.9
   - P02.3 Audit Scope
     - Protocol compliance: All protocols
     - Document compliance: Naming, formatting, cross-linking, version histories
@@ -331,7 +332,7 @@ python ai/engine/src/orchestrator.py --mode loop \
       - Planner: Provides evidence for each finding (file paths, line numbers, specific violations)
       - Planner: Calculates compliance metrics (percentage, deficiency counts by severity)
     - P02.4.2 Tactical-led (engine audit loop)
-      - Planner: Prepares audit-uml.md and audit-index.md in the state directory; obtains human approval
+      - Planner: Prepares audit-uml.md and audit-index.md in the state directory; obtains operator approval
       - Planner: Authors a T03 audit prompt and presents the engine command (P13.3)
       - Engine: Runs a read-only worker/reviewer loop, one audit-index.md item per iteration, accumulating findings in audit-report.md
       - Recipe selection is automatic on presence of audit-index.md in the state directory; operational detail in ai/governance/software-engineering/doc/guide-audit-loop.md
@@ -366,15 +367,15 @@ python ai/engine/src/orchestrator.py --mode loop \
       - All critical findings fully resolved
       - All high-priority findings addressed or mitigated with documented acceptance
       - Completion documented in audit report
-      - Human approval obtained
+      - Operator approval obtained
     - P02.8.2 Closure Process
       - Planner: Conducts a verification audit (P02.10.1) after remediation completed, when remediation changed source code
-      - Human: May waive the verification audit when remediation changed documents only; waiver recorded in the audit report closure block
+      - Operator: May waive the verification audit when remediation changed documents only; waiver recorded in the audit report closure block
       - Planner: Verifies all closure criteria satisfied
       - Planner: Documents closure status with final compliance metrics
       - Planner: Records closure date and approver
-      - Human: Reviews closure documentation
-      - Human: Approves audit closure and authorizes proceeding to next phase
+      - Operator: Reviews closure documentation
+      - Operator: Approves audit closure and authorizes proceeding to next phase
     - P02.8.3 Post-Closure Archival
       - Planner: Moves closed audit report to ai/workspace/audit/closed/
       - Planner: Updates audit traceability links in master traceability matrix
@@ -385,7 +386,7 @@ python ai/engine/src/orchestrator.py --mode loop \
       - Verification of remediation: Covered by a new audit (P02.10.1)
 
   - P02.9 Audit Modes
-    - Two audit modes satisfy this protocol; the human selects by trigger phrase (primer §4.1)
+    - Two audit modes satisfy this protocol; the operator selects by trigger phrase (primer §4.1)
     - P02.9.1 Strategic audit
       - Trigger: "conduct a strategic audit"
       - Actor: Planner (frontier reasoning)
@@ -413,14 +414,14 @@ python ai/engine/src/orchestrator.py --mode loop \
       - Observations: a pre-existing defect noticed in passing is recorded in one line under observations; it is not a finding and creates no work
     - P02.10.2 Ad-hoc audit
       - Purpose: find defects at any depth
-      - Trigger: human request only; never automatic
+      - Trigger: operator request only; never automatic
       - Scope: P02.3; exploratory probes and additional mutations permitted
       - Findings: triaged per P02.11
 
   - P02.11 Triage and Stop Conditions
     - Disposition by severity:
       - Critical: remediated before audit closure (P02.6)
-      - High: remediated, or mitigated with documented human acceptance, before audit closure (P02.6, P02.8.1)
+      - High: remediated, or mitigated with documented operator acceptance, before audit closure (P02.6, P02.8.1)
       - Medium: remediated before the next release
       - Security-relevant low: treated as medium
       - Other low: recorded in the task register (P00.20) as deferred; remediated when the affected code changes for another reason, or in a release batch
@@ -451,7 +452,7 @@ python ai/engine/src/orchestrator.py --mode loop \
   - P03.6 Post-Implementation Review
     - Planner: Evaluates code generation effectiveness after issue resolution
     - Planner: Documents lessons learned
-    - Planner: Provides protocol improvement recommendations for human review (protocols immutable, human-modified only)
+    - Planner: Provides protocol improvement recommendations for operator review (protocols immutable, operator-modified only)
   - P03.7 Issue-Change Coupling
     - Planner: Updates issue document with change_ref field (UUID) when change created
     - Planner: Sets issue status to "resolved" when corresponding change status becomes "implemented"
@@ -470,9 +471,9 @@ python ai/engine/src/orchestrator.py --mode loop \
   - P04.1 Change document creation
     - Planner: Reads template from ai/governance/software-engineering/templates/T07-change.md
     - Planner: Creates change documents exclusively from issue documents using T07 template and saves them in folder ai/workspace/change
-    - Planner: For human-requested source code changes, first creates issue document via P03, then creates change document referencing that issue
+    - Planner: For operator-requested source code changes, first creates issue document via P03, then creates change document referencing that issue
     - Planner: For enhancement or requirement change requests, creates issue document via P03 with type `enhancement` or `requirement_change` and origin `requirement_change`, then creates change document referencing that issue
-    - Exception: Non-source-code changes (ai/workspace/ documents per 1.4.10) may be implemented directly after human approval without issue/change documents
+    - Exception: Non-source-code changes (ai/workspace/ documents per 1.4.10) may be implemented directly after operator approval without issue/change documents
     - Exception: Initial implementation of source code from an approved design document does not require issue or change documents. The forward path is: approved design → T03 prompt → worker/reviewer execution → review. Issue and change documents are required only when execution fails (engine BLOCKED) or tests fail.
     - Cross-reference: P13.2 — T03 prompt_info.source_ref distinguishes design-sourced prompts (this exception) from change-sourced prompts; coupled_docs is required only for the latter.
   - P04.2 Document coupling
@@ -505,9 +506,9 @@ python ai/engine/src/orchestrator.py --mode loop \
     - Worker: Checkpoint captures pre-modification state for rewind capability
     - Worker: Failed verifications trigger rewind to checkpoint before modification
     - Planner: Reviews checkpoint log after code generation completion
-    - Git commit occurs at iteration boundaries after human approval
+    - Git commit occurs at iteration boundaries after operator approval
     - Checkpoint scope: Session-local, ephemeral
-    - Human oversight: Maintained through iteration approval gates
+    - Operator oversight: Maintained through iteration approval gates
     - Rollback efficiency: Eliminates manual file restoration during debug cycles
   - P04.9 Change Impact Analysis
     - Planner: Evaluates change effects on system integrity, performance, security
@@ -518,19 +519,19 @@ python ai/engine/src/orchestrator.py --mode loop \
     - Planner: Maintains documentation currency with code state
     - Planner: Cross-links updated documents to source change document
   - P04.11 Documentation domain
-    - Change documentation is only required for source code changes in src/. Change documentation to documents in the ai/workspace/ is not required and can be made directly after human approval.
+    - Change documentation is only required for source code changes in src/. Change documentation to documents in the ai/workspace/ is not required and can be made directly after operator approval.
   - P04.12 Trivial Change Exemption
     - Definitions:
       - Trivial: the outcome is fully predictable before implementation; no analysis, experimentation, or design judgement is required to determine the correct solution.
       - Surgical: confined to a single, well-bounded location in the codebase; does not disturb surrounding logic, interfaces, or dependent components.
     - A qualifying change must be both trivial and surgical simultaneously. Either quality alone is insufficient.
-    - When all five criteria below are satisfied, planner may implement directly after human approval — no T06, T07, T03, or engine required. Git commit history is the sole audit record for exempt changes.
+    - When all five criteria below are satisfied, planner may implement directly after operator approval — no T06, T07, T03, or engine required. Git commit history is the sole audit record for exempt changes.
     - Criteria (all must hold simultaneously):
       - (1) Confined to a single function or entry point
       - (2) Net line delta ≤20 lines
       - (3) No interface changes (signatures, contracts, public APIs)
       - (4) Unambiguous with no design decisions required
-      - (5) Human approval obtained before implementation
+      - (5) Operator approval obtained before implementation
     - If any criterion fails, standard T06 → T07 → T03 → engine workflow applies.
 
 [Return to Table of Contents](#table-of-contents)
@@ -603,8 +604,8 @@ test.txt
   - P10.3 README
     - Create initial skeleton 'README.md' document in each folder
   - P10.4 Initialize downstream project
-    - Human: Run `bin/propagate.sh <project-root>` from the framework repository root to push `ai/` into the downstream project directory
-    - Human: Rename the target directory to `<project name>` if not already named
+    - Operator: Run `bin/propagate.sh <project-root>` from the framework repository root to push `ai/` into the downstream project directory
+    - Operator: Rename the target directory to `<project name>` if not already named
     - No recipe path configuration required. Orchestrator resolves recipes relative to its own location.
   - P10.5 Traceability Matrix
      - Create skeleton trace-traceability-matrix-master.md in ai/workspace/trace/
@@ -615,7 +616,7 @@ test.txt
     - bin/propagate.sh writes only inside ai/
     - Any other project file belongs outside ai/; bin/propagate.sh moves such files, and retired framework files, to ai/deprecated/ for review and logs them in ai/deprecated/RELOCATED.md
     - ai/deprecated/ is the quarantine of propagation, declared project-owned: propagation adds files, and never relocates, overwrites or deletes one there. Its own .gitignore keeps it out of git; the project's .gitignore needs no entry
-    - bin/propagate.sh never deletes a file; a locally edited framework file is copied to ai/deprecated/ before it is overwritten; the human deletes relocated files after review
+    - bin/propagate.sh never deletes a file; a locally edited framework file is copied to ai/deprecated/ before it is overwritten; the operator deletes relocated files after review
     - An ai-local/ in the project root, the quarantine before governance 12.20, moves into ai/deprecated/ with the next propagation
     - Layout
 ```
@@ -671,8 +672,8 @@ test.txt
         └── deprecated/               # Archive (excluded from git)
 ```
 
-  - P10.7 Python Virtual Environment Setup (Human executes)
-    - Human: virtual environment setup instructions for when project initialization completes
+  - P10.7 Python Virtual Environment Setup (Operator executes)
+    - Operator: virtual environment setup instructions for when project initialization completes
 ```
 # Create virtual environment in project root
 cd <project name>
@@ -688,9 +689,9 @@ pip install -e .[dev]
 # Verify installation
 pip list
 ```
-  - P10.8 Implementation Profile Setup (Human executes)
-    - Human: Select implementation profile from ai/profiles/
-    - Human: Create worker/reviewer context file at project root per selected profile
+  - P10.8 Implementation Profile Setup (Operator executes)
+    - Operator: Select implementation profile from ai/profiles/
+    - Operator: Create worker/reviewer context file at project root per selected profile
     - **Claude profile** (Worker and reviewer = Claude Code):
       - Install Claude Code: `npm install -g @anthropic-ai/claude-code`
       - Ensure Anthropic API key is configured
@@ -783,7 +784,7 @@ exclude_lines = [
     - Establishes baseline for design decomposition and traceability
   - P11.2 Requirements Capture
     - Planner: Reads template from ai/governance/software-engineering/templates/T01-requirements.md
-    - Planner: Assists human through requirements elicitation
+    - Planner: Assists operator through requirements elicitation
     - Planner: Prompts for functional, non-functional, architectural requirements
     - Planner: Validates completeness, clarity, testability
     - Planner: Identifies conflicts and dependencies
@@ -793,21 +794,21 @@ exclude_lines = [
     - Planner: Verifies each requirement has objective acceptance criteria
     - Planner: Ensures requirements are testable and unambiguous
     - Planner: Documents validation results in validation section
-    - Human: Reviews and approves requirements baseline
+    - Operator: Reviews and approves requirements baseline
   - P11.4 Requirements Baseline
-    - Human: Approves requirements document
+    - Operator: Approves requirements document
     - Planner: Establishes baseline for design phase
     - Planner: Initializes traceability matrix with requirements
   - P11.5 Requirements Lifecycle
     - Active: ai/workspace/requirements/requirements-<project>-master.md
-    - Closed: ai/workspace/requirements/closed/ after human acceptance
+    - Closed: ai/workspace/requirements/closed/ after operator acceptance
     - Reopening: Move from closed/ to active, proceed with change workflow
     - No iteration numbering - git history tracks all changes
   - P11.6 Requirements Change Management
     - Changes trigger P04 Change workflow
     - Planner: Performs impact analysis across design/code/test
     - Planner: Updates traceability matrix
-    - Human: Approves changes
+    - Operator: Approves changes
   - P11.7 Reserved for future use
 
 [Return to Table of Contents](#table-of-contents)
@@ -815,13 +816,13 @@ exclude_lines = [
 
   - P12.1 Tier 1: System Architecture
     - Planner: Reads template from ai/governance/software-engineering/templates/T02-design.md
-    - Planner: Creates design-\<project\>-master.md from human requirements using T02 template
+    - Planner: Creates design-\<project\>-master.md from the operator's requirements using T02 template
     - Planner: Defines system architecture, technology stack, cross-cutting concerns
     - Planner: Includes system-level Mermaid diagrams (architecture, component interaction, state machine, data flow)
     - Planner: Clearly designates document as master design within document content
     - Planner: Initialises design-\<project\>-name_registry-master.md; populates package name, top-level module names, and Mermaid class diagram skeleton
   - P12.2 Tier 1 Review
-    - Planner: Presents master design document for human approval
+    - Planner: Presents master design document for operator approval
     - Planner: Documents review findings, required changes, approval decision
     - Planner: Proceeds with Tier 2 decomposition only after approval recorded
   - P12.3 Tier 2: Domain Decomposition
@@ -832,7 +833,7 @@ exclude_lines = [
     - Planner: Includes domain-level Mermaid diagrams as needed
     - Planner: Extends name registry with domain-level module names and key class names per domain
   - P12.4 Tier 2 Review
-    - Planner: Presents domain design documents for human approval
+    - Planner: Presents domain design documents for operator approval
     - Planner: Documents review findings, required changes, approval decision
     - Planner: Proceeds with Tier 3 decomposition only after approval recorded
   - P12.5 Tier 3: Component Decomposition
@@ -843,7 +844,7 @@ exclude_lines = [
     - Planner: Includes component-level Mermaid diagrams as needed
     - Planner: Finalises name registry with all functions, constants, and complete signatures; registry is canonical before T03 creation
   - P12.6 Tier 3 Review
-    - Planner: Presents component design documents for human approval
+    - Planner: Presents component design documents for operator approval
     - Planner: Documents review findings, required changes, approval decision
     - Planner: Proceeds with T03 prompt creation only after approval recorded
   - P12.7 Design Hierarchy Naming Convention
@@ -858,7 +859,7 @@ exclude_lines = [
     - Permission scope: Limited to experimental/ directory tree
     - Testing: Informal validation, no formal test documentation required
     - Transition: Successful prototypes promote to formal design workflow
-    - Human decision: Determines when exploration transitions to formal development
+    - Operator decision: Determines when exploration transitions to formal development
     - Audit exemption: Exploration work excluded from P02 compliance audits
     - Git workflow: Feature branches for exploration, merge on formalization
   - P12.9 Cross-Linking Requirements
@@ -944,21 +945,21 @@ exclude_lines = [
     - Planner: When source_ref references a change document (change-<uuid>), prompt references that change's UUID in coupled_docs.change_ref field, prompt iteration number matches source change iteration number, and synchronization is maintained through debug cycles; verifies coupling before prompt creation
     - Planner: When source_ref references a design document (design-<uuid>, initial implementation per P04.1), coupled_docs is omitted; no change document exists to couple to
     - GitHub version control maintains complete revision history
-  - P13.3 Human Handoff
+  - P13.3 Operator Handoff
     - Planner: Verifies worker/reviewer context file exists at project root before providing command
     - Planner: If context file absent, generates initial context file with project context
-    - Planner: Generated context file requires human approval before proceeding
+    - Planner: Generated context file requires operator approval before proceeding
     - Context file name: Defined in implementation profile (ai/profiles/)
-    - Human: Records each approval of a tracked work item with `python ai/engine/src/approve.py <uuid> <stage>` (SE: change and prompt); the command commits ai/approvals.yaml and binds the approval to the current content of the stage's documents
-    - Human: Re-approves after any edit of an approved document, or after a document with the same UUID is added (for example a prompt revised after BLOCKED); otherwise the engine refuses the run (exit 3)
+    - Operator: Records each approval of a tracked work item with `python ai/engine/src/approve.py <uuid> <stage>` (SE: change and prompt); the command commits ai/approvals.yaml and binds the approval to the current content of the stage's documents
+    - Operator: Re-approves after any edit of an approved document, or after a document with the same UUID is added (for example a prompt revised after BLOCKED); otherwise the engine refuses the run (exit 3)
     - Planner: Passes the approved prompt itself as the engine task, from `ai/workspace/prompt/`; the engine and engine-mcp refuse any other task file for a tracked work item
-    - Planner: After human approval of T03 prompt, presents worker/reviewer execution options; human selects preferred option:
+    - Planner: After operator approval of T03 prompt, presents worker/reviewer execution options; operator selects preferred option:
 
-    - **Option A — Human executes (all profiles):**
+    - **Option A — Operator executes (all profiles):**
       - Planner: Provides ready-to-execute engine command in conversation
-      - Human: Executes command from project root directory
+      - Operator: Executes command from project root directory
       - Engine exits with SHIP (proceed to review) or BLOCKED (create T06 Issue)
-      - Human: Notifies planner of engine outcome
+      - Operator: Notifies planner of engine outcome
       - Example command:
 
 ```bash
@@ -967,16 +968,16 @@ python ai/engine/src/orchestrator.py --mode loop \
 ```
 
     - **Option B — planner launches via engine-mcp (Claude Desktop profile only):**
-      - Human: Chooses to delegate engine launch to planner
+      - Operator: Chooses to delegate engine launch to planner
       - Planner: Calls `start_engine` with `project_dir` and T03 prompt path as `task` parameter
       - Engine runs detached; planner returns `run_id`, PID, and log path
-      - Human: Requests status check when ready
+      - Operator: Requests status check when ready
       - Planner: Calls `engine_status`; reports SHIP or BLOCKED outcome
       - On BLOCKED: Planner reads `BLOCKED.md` and creates T06 Issue per P03
 
     - **Option C — Claude Code manual invocation (claude_code/claude_omlx profiles):**
-      - Human: Opens Claude Code in the project root
-      - Human: Issues the invocation instruction, substituting the T03 prompt path
+      - Operator: Opens Claude Code in the project root
+      - Operator: Issues the invocation instruction, substituting the T03 prompt path
       - Reference: ai/profiles/claude-code.md §5.0 for full procedure
       - Example instruction:
 
@@ -993,7 +994,7 @@ ai/workspace/report/report-<uuid>-<name>.md.
     - Permission scope: src/**/*.py enables modifications across source tree
     - Validation: PreToolUse hooks verify modifications within approved scope
     - Audit trail: All wildcard-permitted modifications logged per-file
-    - Human approval: Wildcard grants require explicit approval in T03 prompt
+    - Operator approval: Wildcard grants require explicit approval in T03 prompt
     - Rollback capability: Checkpoint system preserves state before each modification
     - Use cases: Refactoring, formatting, batch updates, code migrations
     - Constraints: Wildcard permissions limited to src/ directory tree
@@ -1016,10 +1017,10 @@ ai/workspace/report/report-<uuid>-<name>.md.
     - Worker: Stop hook triggers automated compliance audit after code generation
     - Audit verification: Protocol compliance, naming conventions, traceability links
     - Compliance report: Generated in session metadata for planner review
-    - Critical violations: Halt workflow, require human intervention before commit
+    - Critical violations: Halt workflow, require operator intervention before commit
     - Minor violations: Logged as warnings, accumulated for periodic review
     - Audit scope: Document coupling integrity, iteration synchronization, file organization
-    - Human review: Planner evaluates audit findings before approving iteration
+    - Planner review: Planner evaluates audit findings before approving iteration
     - Audit integration: Complements P02 milestone audits with continuous checking
   - P14.7 Hook-Based Auditing
     - Worker: Lifecycle hooks enable automated audit event capture
@@ -1029,7 +1030,7 @@ ai/workspace/report/report-<uuid>-<name>.md.
     - Audit trail: Stored in session metadata for post-execution review
     - Hook configuration: Defined in <skills_dir>/audit/
     - Automated compliance: Reduces manual audit overhead for repetitive checks
-    - Human review: Session metadata reviewed by planner after completion
+    - Planner review: Session metadata reviewed by planner after completion
     - Audit scope: File-level modifications, iteration-level decisions, session-level metrics
     - Integration: Audit events linked to git commits via timestamp correlation
 
@@ -1097,8 +1098,8 @@ ai/workspace/report/report-<uuid>-<name>.md.
     - Failed results trigger issue creation (new UUID assigned)
     - Passed results enable document closure workflow
     - Result documents moved to ai/workspace/test/result/closed/ upon acceptance
-  - P15.14 Distribution Creation (Human executes)
-    - Human: Distribution build when code generation complete and tests pass
+  - P15.14 Distribution Creation (Operator executes)
+    - Operator: Distribution build when code generation complete and tests pass
 ```
 cd <project name>
 
@@ -1319,6 +1320,7 @@ See [workflow.md](workflow.md).
 | 12.18 | 2026-12-17 | P10.8 engine setup: context-window resolution order corrected to the provider's live value first, then context.model_context_windows, context.context_window and the default 32,768 (change-0ba10345; audit-0ba10345 O-06); P13.2 tactical_brief gate wording aligned. Non-breaking. |
 | 12.19 | 2026-12-21 | P10.6: the former read-only monitor (ai/webui/src/) and its ai/dashboard-alerts.md output removed; dashboard-alerts.md is no longer a declared project file and is dropped from the .gitignore template; the Dashboard and Engine screens of the web GUI show the state it reported. Propagation relocates a downstream copy to ai-local/ (change-9d647a8e, FR-05; requirements-7d400678 FR-14-03, DEP-11). Non-breaking. |
 | 12.20 | 2026-12-26 | P10.6: bin/propagate.sh writes only inside ai/; ai/deprecated/ replaces ai-local/ as quarantine for relocated files, is declared project-owned and holds its own .gitignore; an existing ai-local/ moves there with the next propagation. Layout updated. P10.2 .gitignore template: ai-local/ removed (change-69f29917, FR-05; operator decisions 2026-11-27, 2026-11-30 and 2026-12-26). Non-breaking. |
+| 12.21 | 2026-12-30 | Terminology: "human" → "operator"; operator defined in P00.4; P13.3 renamed Operator Handoff; P14 "Human review" entries that the planner performs → "Planner review". Schema values (`owner: human`, `human_request`) unchanged. Non-breaking. |
 
 ---
 [Return to Table of Contents](#table-of-contents)
@@ -1475,7 +1477,7 @@ reference targets: by file name, and by id when the class resolves, so that
 references from active documents resolve. A finding about a pair of documents
 is reported only when at least one of the pair is active, and on an active
 document; its message is unchanged. Nothing checks that a document in
-`closed/` carries a terminal status; moving it there is a human-accepted step
+`closed/` carries a terminal status; moving it there is an operator-accepted step
 (P00.14).
 
 In `linter.py`, a first YAML block that does not parse, or nests too deeply,

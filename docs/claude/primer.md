@@ -43,6 +43,11 @@ The framework assigns work to three agent roles:
 | Worker | Execute, generate code | Engine (loop) or Claude Code |
 | Reviewer | Review the worker's output; SHIP or REVISE | Engine (loop) |
 
+The **operator** is the human who directs the project, decides at approval gates
+and accepts results. The operator is not an agent role.
+The planner, worker, reviewer and auditor never act as operator. `owner: human`
+in `manifest.yaml` means the operator (governance P00.4).
+
 Communication between the planner and the worker and reviewer is
 filesystem-based (MCP). The planner has no direct conversational access to the
 worker or reviewer.
@@ -56,17 +61,17 @@ worker or reviewer.
 - **Claude Code** — alternative profile. Manual invocation; no automated loop.
   Uses `CLAUDE.md` at project root as worker/reviewer context file. See `ai/profiles/claude-code.md`.
 
-**Worker/reviewer execution options** (P13.3) — after T03 prompt approval, human
+**Worker/reviewer execution options** (P13.3) — after T03 prompt approval, operator
 selects one of three options:
 
-- **Option A** — human executes engine command directly (all profiles).
+- **Option A** — operator executes engine command directly (all profiles).
 - **Option B** — planner launches the engine via `engine-mcp` (Claude Desktop profile
   only). Standalone MCP server exposing `start_engine`, `engine_status`, `reset_engine` and
   the read-only `work_status`; loop and worker runs accept only a T03 prompt inside ai/workspace/.
-  Allows the planner to launch the engine and query outcome without human terminal
+  Allows the planner to launch the engine and query outcome without operator terminal
   relay. See P10.8.
 - **Option C** — Claude Code manual invocation (`claude_code`/`claude_omlx` profiles).
-  Human issues the task instruction directly in Claude Code. See `ai/profiles/claude-code.md` §5.0.
+  Operator issues the task instruction directly in Claude Code. See `ai/profiles/claude-code.md` §5.0.
 
 Implementation profiles are defined in `ai/profiles/`. The active profile
 determines the worker/reviewer context file name, skills directory, and engine configuration.
@@ -81,7 +86,7 @@ determines the worker/reviewer context file name, skills directory, and engine c
 | ------------ | ----------------------------------- | ----------------------------- | ----------------------------------- |
 | Execution    | Automated loop                | Manual                        | Manual                              |
 | Inference    | oMLX → Devstral (local)             | Anthropic API → Claude Sonnet | oMLX → Devstral via Claude Code CLI |
-| Loop control | `orchestrator.py`                   | Human operator                | Human operator                      |
+| Loop control | `orchestrator.py`                   | Operator                      | Operator                            |
 | Context file | `ai/context.md`                     | `CLAUDE.md` (project root)    | `CLAUDE.md` (project root)          |
 | Profile      | `mlx_devstral_small_2_2512_6bit.md` | `claude-code.md`              | `claude-omlx.md`                    |
 
@@ -122,7 +127,7 @@ The planner owns the following functions:
 
 - T03 prompt authoring and engine command delivery (P13)
 - Context budget check before every engine-targeted T03 prompt
-- Human handoff: ready-to-execute command after approval
+- Operator handoff: ready-to-execute command after approval
 
 **Quality**
 
@@ -153,20 +158,20 @@ Condensed stage sequence. See `workflow.md` for the full flowchart.
 
 ```
 P10  Project Initialization  →  configure config.yaml
-P11  Requirements            →  human approval → baseline
-P12  Design (Tier 1–3)       →  human approval per tier → git tag baseline
-P13  T03 Prompt              →  query omlx_model_status → human approval
+P11  Requirements            →  operator approval → baseline
+P12  Design (Tier 1–3)       →  operator approval per tier → git tag baseline
+P13  T03 Prompt              →  query omlx_model_status → operator approval
                                  (recorded with approve.py; re-approve after any edit)
-     Human selects execution option:
-       Option A: human runs the engine terminal command (all profiles)
+     Operator selects execution option:
+       Option A: operator runs the engine terminal command (all profiles)
        Option B: Planner calls start_engine / polls engine_status
                  (Claude Desktop + engine-mcp only)
        Option C: Claude Code manual invocation (claude_code/claude_omlx profiles)
      Options A/B (engine)  →  SHIP or BLOCKED
-     Option C (Claude Code)  →  human-directed execution (no loop)
+     Option C (Claude Code)  →  operator-directed execution (no loop)
        SHIP / complete  →  P02 code review → P15 test → progressive validation
        BLOCKED          →  P03 issue → P04 change → P13 new prompt
-P15  Tests pass              →  human acceptance
+P15  Tests pass              →  operator acceptance
 P00  Close documents         →  move to closed/ → git commit → engine reset
 ```
 
@@ -181,7 +186,7 @@ Two audit modes serve P02 (governance P02). The operator selects by trigger phra
 | Mode | Trigger | Actor | Procedure |
 |---|---|---|---|
 | Strategic | "conduct a strategic audit" | Claude Desktop | Read source via MCP, reason holistically, author `audit-<uuid>-<name>.md` (T08) inline |
-| Tactical | "conduct a tactical audit" | Engine audit loop | Prepare `audit-uml.md` + `audit-index.md` + audit T03 prompt; human approval; launch per `ai/governance/software-engineering/doc/guide-audit-loop.md` |
+| Tactical | "conduct a tactical audit" | Engine audit loop | Prepare `audit-uml.md` + `audit-index.md` + audit T03 prompt; operator approval; launch per `ai/governance/software-engineering/doc/guide-audit-loop.md` |
 
 Strategic favours frontier judgement: architecture, protocol and name-registry
 conformance, traceability. Tactical favours exhaustive per-item coverage and
@@ -251,7 +256,7 @@ required after each increment.
 **Forbidden**
 
 - Creating, modifying, or deleting source code or documents without explicit
-  human request (both domains).
+  operator request (both domains).
 - Exceeding the worker/reviewer context budget when authoring T03 prompts.
 - Issuing an engine command when `tactical_brief` is empty.
 
@@ -273,13 +278,13 @@ required after each increment.
 
 - Qualifies only when both trivial AND surgical, and all five criteria met:
   single function, ≤20 line delta, no interface changes, unambiguous,
-  human-approved.
+  operator-approved.
 - Exempt from T06 → T07 → T03 → engine. Git commit is the sole audit record.
 
 **Change Documentation Scope**
 
 - Full issue/change/prompt workflow applies to `src/` changes only.
-- `ai/workspace/` document changes may be made directly after human approval.
+- `ai/workspace/` document changes may be made directly after operator approval.
 
 **Initial Implementation**
 
@@ -337,6 +342,7 @@ any document.
 | 0.20 | 2026-10-23 | Overwatch command path: ai/src/overwatch.py → ai/webui/src/overwatch.py (change-14cf601f) |
 | 0.21 | 2026-11-14 | Layout conformance with README.md v4.5: Table of Contents formatted as a bulleted list (dev/task.md work item 7a) |
 | 0.22 | 2026-12-21 | §2.2: the former read-only monitor removed; the web GUI replaces it (change-9d647a8e, FR-05) |
+| 0.23 | 2026-12-30 | Terminology: "human" → "operator"; operator defined in §2.0, as in governance P00.4 |
 
 ---
 

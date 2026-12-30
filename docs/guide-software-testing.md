@@ -100,7 +100,7 @@ Execution → Results → Issue Creation (if needed) → Closure
 
 #### 3. Test Execution
 
-**Actor:** Human
+**Actor:** Operator
 
 **Process:**
 1. Execute tests via pytest command
@@ -587,7 +587,7 @@ Pass? → No → Debug → Repeat Targeted
     ↓
    Yes
     ↓
-Human Acceptance
+Operator Acceptance
     ↓
 Document Closure
 ```
@@ -1023,6 +1023,7 @@ Planner identifies:
 | 1.5 | 2026-10-01 | Terminology: Strategic Domain → planner, Tactical Domain → worker and reviewer (change-155cc014) |
 | 1.6 | 2026-10-09 | Aligned with governance 12.3: all of tests/ is permanent; ephemeral validation scripts retired; diagnostics outside the repository; subdirectories optional; behaviour naming with UUIDs in the module docstring |
 | 1.7 | 2026-11-14 | Layout conformance with README.md v4.5: Table of Contents formatted as a bulleted list (dev/task.md work item 7a) |
+| 1.8 | 2026-12-30 | Terminology: "human" → "operator" (defined in governance P00.4) |
 
 ---
 

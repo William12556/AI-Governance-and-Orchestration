@@ -28,7 +28,7 @@ This guide is an operational reference for the planner when running a codebase q
 
 ## 2.0 Pre-Audit Steps
 
-The planner performs all preparation steps before launching the engine. These steps are human-approved before proceeding.
+The planner performs all preparation steps before launching the engine. These steps are operator-approved before proceeding.
 
 ### 2.1 Generate the UML Map
 
@@ -62,7 +62,7 @@ classDiagram
 - `src/module_b.py` — <brief description>
 ````
 
-Present `audit-uml.md` to the human for review before proceeding.
+Present `audit-uml.md` to the operator for review before proceeding.
 
 ### 2.2 Generate audit-index.md
 
@@ -83,7 +83,7 @@ Format — one item per line, unchecked:
 - [ ] src/orchestrator.py :: resolve_context_window
 ```
 
-Order items from most complex to least. Present the index to the human for review before proceeding.
+Order items from most complex to least. Present the index to the operator for review before proceeding.
 
 ### 2.3 Configure config.yaml
 
@@ -128,7 +128,7 @@ Verify `tactical_brief` is non-empty and in a `yaml` fenced block before issuing
 
 ## 4.0 Launch
 
-From the project root, after human approval of the T03 prompt:
+From the project root, after operator approval of the T03 prompt:
 
 ```bash
 # With wall-clock time limit (recommended for long runs)
@@ -183,7 +183,7 @@ Severity guidance. Disposition follows governance P02.11:
 | Severity | Meaning | Disposition |
 |---|---|---|
 | critical | Security risk, data loss potential, or critical conformance violation | Remediated before audit closure |
-| high | Security risk, data loss potential, or critical conformance violation | Remediated, or mitigated with documented human acceptance, before audit closure |
+| high | Security risk, data loss potential, or critical conformance violation | Remediated, or mitigated with documented operator acceptance, before audit closure |
 | medium | Degraded quality; correctness or maintainability concern | Remediated before the next release |
 | low | Style or documentation gap | Recorded in the task register as deferred; a security-relevant low is treated as medium |
 | info | Observation without a defect | Recorded in the task register only when an action is recommended |
@@ -228,7 +228,7 @@ python ai/engine/src/orchestrator.py --mode reset
 
 **7.5 Close the audit**
 
-When all critical findings are remediated and all high-severity findings are remediated or mitigated with documented human acceptance, close the audit document per P02.8:
+When all critical findings are remediated and all high-severity findings are remediated or mitigated with documented operator acceptance, close the audit document per P02.8:
 
 ```bash
 mv ai/workspace/audit/audit-<uuid>-<name>.md ai/workspace/audit/closed/
@@ -267,6 +267,7 @@ mv ai/workspace/audit/audit-<uuid>-<name>.md ai/workspace/audit/closed/
 | 1.8 | 2026-11-14 | Layout conformance with README.md v4.5: Table of Contents formatted as a bulleted list; Table of Contents lists the H2 sections only (dev/task.md work item 7a) |
 | 1.9 | 2026-11-25 | §6.0 severity scale and dispositions aligned with governance P02.4.1 and P02.11 (report-2d9784da F-01) |
 | 1.10 | 2026-12-28 | §6.0, §7.5: critical and high findings have separate dispositions, as in governance P02.11 (report-7aca6ac1 F-02) |
+| 1.11 | 2026-12-30 | Terminology: "human" → "operator" (defined in governance P00.4) |
 
 ---
 

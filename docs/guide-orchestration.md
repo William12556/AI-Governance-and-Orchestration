@@ -52,7 +52,7 @@ Created: 2026 June 18
 
 ## 3.0 Invocation
 
-Run from project root after human approval of the T03 prompt.
+Run from project root after operator approval of the T03 prompt.
 
 ```bash
 # Standard loop
@@ -120,13 +120,13 @@ The govwatch TUI is retired (change-5bcd46ad).
 
 ## 6.0 engine-mcp
 
-An MCP server that registers once in Claude Desktop and exposes four tools: `start_engine`, `engine_status`, `reset_engine` and the read-only `work_status` (stage of every work item). Enables the planner to launch and monitor the engine without human terminal access. In loop and worker mode `start_engine` accepts only a T03 prompt inside `ai/workspace/`, so the pre-run check always applies.
+An MCP server that registers once in Claude Desktop and exposes four tools: `start_engine`, `engine_status`, `reset_engine` and the read-only `work_status` (stage of every work item). Enables the planner to launch and monitor the engine without operator terminal access. In loop and worker mode `start_engine` accepts only a T03 prompt inside `ai/workspace/`, so the pre-run check always applies.
 
-At T03 handoff (P13.3), the human selects the execution path:
+At T03 handoff (P13.3), the operator selects the execution path:
 
 | Option | Who launches the engine | Status notification |
 |---|---|---|
-| A — Human executes (all profiles) | Human runs terminal command | Human notifies planner |
+| A — Operator executes (all profiles) | Operator runs terminal command | Operator notifies planner |
 | B — engine-mcp (Claude Desktop profile only) | Planner calls `start_engine` | Planner calls `engine_status` on request |
 
 Location: `ai/engine/mcp/server.py` (versioned with the engine; replaces the separate ael-mcp repository)
@@ -151,6 +151,7 @@ Setup instructions: P10.8 in `ai/governance/software-engineering/governance.md`
 | 1.8 | 2026-11-14 | §1.0 `context` row: context-window configuration as built; model directory path and `config.json` removed (report-53b0e016 F-02; change-d42e64a9, change-86c958dd) |
 | 1.9 | 2026-12-16 | §1.0 `context` row: the provider's live context window first (change-0ba10345) |
 | 1.10 | 2026-12-21 | §5.0: the former read-only monitor removed; section now describes the web GUI (change-9d647a8e, FR-05) |
+| 1.11 | 2026-12-30 | Terminology: "human" → "operator" (defined in governance P00.4) |
 
 ---
 

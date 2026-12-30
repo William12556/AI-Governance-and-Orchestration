@@ -41,7 +41,7 @@ Work is divided among three roles:
 | Worker | Executes an approved task brief. |
 | Reviewer | Checks the worker's output and returns a verdict. |
 
-The engine runs the worker and reviewer in a loop until the reviewer accepts the result (`SHIP`) or the task cannot proceed (`BLOCKED`) [1]. Human approval is required at defined gates.
+The engine runs the worker and reviewer in a loop until the reviewer accepts the result (`SHIP`) or the task cannot proceed (`BLOCKED`) [1]. The operator, the human in charge of the project, must approve at defined gates.
 
 The main objective is choice: each role can be assigned a frontier model or an open-weight model. Anthropic and Mistral AI are treated equally; neither is preferred. oMLX is the preferred local inference server.
 
@@ -255,6 +255,7 @@ The engine's worker and reviewer are each bound to a provider and a model in `ai
 | 4.9 | 2026-12-28 | §1.0, §2.2, §2.3: web interface in the release candidate v1.0.0-rc.1; §2.1: document authoring removed, withdrawn by D-17 of proposal-5bcd46ad (report-7aca6ac1 F-03) |
 | 5.0 | 2026-12-29 | Reordered for first-time readers: web GUI image above the Table of Contents, web GUI as §2.0, models and providers moved to §6.0; §1.0: purpose and work steps added; §3.0: web GUI as planner; §4.0: user installation (stable release, release candidate) and developer installation; §8.0: experimental notice removed; "web interface" renamed to "web GUI" |
 | 5.1 | 2026-12-30 | Web GUI image: screenshot of the running web GUI replaces the prototype image; caption and §2.0 adapted |
+| 5.2 | 2026-12-30 | Approval gates: "human" → "operator", with a short definition of the operator (governance P00.4) |
 
 ---
 
