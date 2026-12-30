@@ -28,21 +28,31 @@ Two installation paths are provided:
 
 ## 2.0 User Install
 
-Bootstraps the `ai/` framework directory into an existing project. Does not require cloning the repository. Always installs the latest release.
+Bootstraps the `ai/` framework directory into an existing project. Does not require cloning the repository. Installs the latest full release or, with the second command in §2.2, a release candidate.
 
 ### 2.1 Prerequisites
 
 - `curl`
 - `bash`
-- An existing project directory
+- An existing project directory without an `ai/` directory; the script stops if `ai/` exists
 
 ### 2.2 Bootstrap
+
+Choose one release. Replace `<project-path>` with the absolute or relative path to the target project root.
+
+Stable release (latest full release):
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/William12556/AI-Governance-and-Orchestration/main/bin/bootstrap.sh | bash -s -- <project-path>
 ```
 
-Replace `<project-path>` with the absolute or relative path to the target project root.
+Release candidate `v1.0.0-rc.1`:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/William12556/AI-Governance-and-Orchestration/main/bin/bootstrap.sh | sed 's|releases/latest|releases/tags/v1.0.0-rc.1|' | bash -s -- <project-path>
+```
+
+`bin/bootstrap.sh` has no version argument. In the second command, `sed` changes the release address in the downloaded script, so that it installs the named release candidate; the rest of the script is unchanged. For another release candidate, replace the tag.
 
 ### 2.3 Result
 
@@ -112,7 +122,7 @@ bin/release.sh <version>    # e.g. v0.1.0
 
 Archives `ai/`, creates a GitHub release, and attaches the tarball as a release asset. Requires `gh` authenticated to GitHub.
 
-A release candidate, for example `v0.1.0-rc.1`, is published as a GitHub pre-release. `bin/bootstrap.sh` (§2.0) installs the latest full release, not a pre-release; a release candidate reaches a project with `bin/propagate.sh`.
+A release candidate, for example `v0.1.0-rc.1`, is published as a GitHub pre-release. `bin/bootstrap.sh` installs the latest full release, not a pre-release, unless its release address is changed as in §2.2. A project that already contains `ai/` receives a release candidate with `bin/propagate.sh` (§3.3).
 
 [Return to Table of Contents](#table-of-contents)
 
@@ -139,6 +149,7 @@ A release candidate, for example `v0.1.0-rc.1`, is published as a GitHub pre-rel
 | 0.15 | 2026-12-21 | §3.3: `dashboard-alerts.md` no longer a declared project file; `approvals.yaml` and `chat/` listed (change-9d647a8e, FR-05) |
 | 0.16 | 2026-12-22 | §3.3: leftovers of the former monitor outside `ai/` are deleted by hand (change-a4efecdd FR-07) |
 | 0.17 | 2026-12-26 | §3.3, §3.4: `ai/deprecated/` with its own `.gitignore` replaces `ai-local/`; move of an existing `ai-local/`; §3.5: release candidates (change-69f29917, FR-05, FR-06, after change-a4efecdd) |
+| 0.18 | 2026-12-30 | §2.0 to §2.2: user installation of a release candidate added, as in the README; existing `ai/` directory named as an obstacle; §3.5: release candidates in new and existing projects |
 
 ---
 
