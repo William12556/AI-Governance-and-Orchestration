@@ -133,6 +133,9 @@ TABLE: dict[str, Text | None] = {
     "/api/chat/planner-default": lambda i, b, a: f"Default planner model set: {b['model']}",
     "/api/chat/context-window": _window,
     "/api/chat/summary": lambda i, b, a: "Project summary posted",
+    # change-41d4378e (FR-03)
+    "/api/chat/start-new": lambda i, b, a: ("Project session started new; the earlier one is archived as "
+                                            f"{a['archived']['id']}"),
     # proposals, documents, reviews, approvals (server.py)
     "/api/proposals/{id}/accept": _accepted,
     "/api/proposals/{id}/reject": lambda i, b, a: f"Proposal {i['id']} rejected",

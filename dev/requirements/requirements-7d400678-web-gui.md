@@ -3,7 +3,7 @@
 Created: 2026 November 30
 
 **UUID:** `7d400678`
-**Status:** Approved 2026-11-30 (v1.0). v1.1 approved 2026-12-19. v1.2 approved 2026-12-22. v1.3 approved 2026-12-23. v1.4 approved 2026-12-24 (standing approval of 2026-12-23).
+**Status:** Approved 2026-11-30 (v1.0). v1.1 approved 2026-12-19. v1.2 approved 2026-12-22. v1.3 approved 2026-12-23. v1.4 approved 2026-12-24 (standing approval of 2026-12-23). v1.5 approved with change-41d4378e.
 **Proposal:** `dev/proposals/proposal-5bcd46ad-ai-go-pivot.md` v0.12, §7.0 Phase 3 (D-17)
 **Prototype:** `dev/mockups/webui-prototype.html` (interactive, simulated data)
 **Superseded for the GUI:** `dev/requirements/requirements-0c6aedee-project-overwatch.md` CON-07 (read-only) and the static-HTML, no-server architecture (D-17)
@@ -111,7 +111,7 @@ The GUI serves downstream projects only. Development of AI-G&O itself continues 
 |---|---|
 | FR-03-01 | The chat is a client of the GUI's own, built on the engine's provider and MCP client code (CON-09). It is designed to be extended. |
 | FR-03-02 | Providers: oMLX and the Mistral API. The Anthropic API is listed but not usable until an API key exists (§8.0). |
-| FR-03-03 | Sessions: one project session, one session per work item, and new sessions. The session list shows last use and message count and can be searched. A session can be archived (hidden from the list, restorable) or deleted permanently after confirmation. An archived session is read-only: sending, regenerating, editing, settings changes and reviews are refused until it is restored. |
+| FR-03-03 | Sessions: one project session, one session per work item, and new sessions. The session list shows last use and message count and can be searched. A session can be archived (hidden from the list, restorable) or deleted permanently after confirmation. The Project session itself is neither archived nor deleted; it can be started new after confirmation: its conversation becomes an archived session, and the Project session is empty. An archived session is read-only: sending, regenerating, editing, settings changes and reviews are refused until it is restored. |
 | FR-03-04 | Each work-item session shows a status line computed from the stage report without a model call: current stage and next action. |
 | FR-03-05 | The composer offers a model picker grouped by provider, a profile picker and a context-usage indicator. A reasoning level is deferred (§8.0). |
 | FR-03-06 | Messages show the model's reasoning (collapsible), tool calls and statistics (prompt tokens, generated tokens, tokens per second, duration). Operator messages can be edited and deleted; planner messages can be copied, regenerated and deleted. Editing a message removes it and the messages after it and returns its text to the input. |
@@ -448,6 +448,7 @@ Design, test and code traceability entries are added when those documents exist.
 
 | Version | Date | Description |
 |---|---|---|
+| 1.5 | 2026-12-29 | FR-03-03: the Project session can be started new; its conversation becomes an archived session (change-41d4378e; operator decision 2026-12-29). |
 | 1.4 | 2026-12-24 | CON-06: what the planner's MCP tools read (live check observation LC7-06; operator decision 2026-12-23: behaviour unchanged, wording corrected). |
 | 1.3 | 2026-12-23 | Operator decision 2026-12-23: V-08 uses solax-modbus on its Raspberry Pi instead of GTach, which is in its in-car test. |
 | 1.2 | 2026-12-22 | Approved by the operator 2026-12-22. FR-05-01: no Table of Contents in a document of one YAML block; Version History where the template has one (report-3a3db5d6 §1.0 item 1). |

@@ -89,6 +89,15 @@ with \\Z instead of $, so an id with a trailing newline is not valid.
 
 change-3da86f31 (FR-05): render_out() removes a session whose content was
 rendered to the trace: under the lock, only after the given work returned.
+
+change-41d4378e (FR-01): start_new_project() turns the Project session into
+an archived session of kind new: project.jsonl is renamed to
+new-<8 hex>.jsonl and gets one more line,
+
+    {type: settings, title: 'Project <YYYY-MM-DD HH:MM>', archived: true, time}
+
+No earlier line changes. This rename is the one exception to 'No session file
+is rewritten, truncated or renamed' (NFR-05).
 """
 
 from __future__ import annotations
@@ -522,6 +531,40 @@ class SessionStore:
             self.path(session_id).unlink(missing_ok=True)
             self._write_index([e for e in self.entries() if e["id"] != session_id])
             return out
+
+    def start_new_project(self) -> dict:
+        """
+        Turn the Project session into an archived session of kind new
+        (change-41d4378e, FR-01): rename its file to an unused id, append the
+        settings event with title and archived, write the index without a
+        Project entry. Returns the new entry. Raises KeyError when there is no
+        Project session or its file is gone; nothing is written then. When a
+        step after the rename fails, index.json is removed, so the next read
+        rebuilds it from the files, and the error is raised.
+        """
+        with self._lock:
+            entry = self.get(PROJECT)
+            source = self.path(PROJECT)
+            if entry is None or not source.is_file():
+                raise KeyError(PROJECT)
+            entries = self.entries()
+            used = {e["id"] for e in entries}
+            session_id = new_id()
+            # os.rename replaces an existing file, so the id must be unused in the folder too
+            while session_id in used or self.path(session_id).exists():
+                session_id = new_id()
+            others = [e for e in entries if e["id"] != PROJECT]
+            title = f"{TITLES['project']} {datetime.datetime.now():%Y-%m-%d %H:%M}"
+            os.rename(source, self.path(session_id))
+            try:
+                self._append_line(session_id, {"type": "settings", "title": title, "archived": True,
+                                               "time": now_iso()})
+                entry = {**entry, "id": session_id, "kind": "new", "title": title, "archived": True}
+                self._write_index([*others, entry])
+            except BaseException:
+                (self.folder / INDEX).unlink(missing_ok=True)
+                raise
+            return entry
 
     def list(self, query: str | None = None, archived: bool = False) -> list[dict]:
         """

@@ -80,6 +80,7 @@ controls:
   chat.search-sessions: "Lists only the sessions whose title or UUID contains this text."
   chat.session-list: "Shows or hides the list of sessions."
   chat.archive: "Hides this session from the list; it can be restored."
+  chat.start-new: "Archives this conversation and opens an empty Project session."
   chat.restore: "Shows this session in the list again."
   chat.delete-permanently: "Deletes this session's file; this cannot be undone."
   chat.message: "Your message to the planner. Enter sends, Shift+Enter adds a line."

@@ -3,8 +3,8 @@
 Created: 2026 November 30
 
 **UUID:** `7d400678`
-**Status:** Approved 2026-11-30 (v1.0); amended 2026-12-03 (v1.1 to v1.3) and 2026-12-04 (v1.4 to v1.6) and 2026-12-07 (v1.7 and v1.8) and 2026-12-08 (v1.9) and 2026-12-11 (v1.10 and v1.11) and 2026-12-12 (v1.12 and v1.13) and 2026-12-16 (v1.14 and v1.15) and 2026-12-17 (v1.16 to v1.21) and 2026-12-18 (v1.22); 2026-12-19 (v1.23 to v1.25, approved by the operator); 2026-12-20 (v1.26, operator decisions); 2026-12-22 (v1.27 to v1.31, operator decisions); 2026-12-24 (v1.32, change-78bead3c); 2026-12-28 (v1.33, corrections of statements).
-**Requirements:** `dev/requirements/requirements-7d400678-web-gui.md` v1.4 (v1.0 approved 2026-11-30)
+**Status:** Approved 2026-11-30 (v1.0); amended 2026-12-03 (v1.1 to v1.3) and 2026-12-04 (v1.4 to v1.6) and 2026-12-07 (v1.7 and v1.8) and 2026-12-08 (v1.9) and 2026-12-11 (v1.10 and v1.11) and 2026-12-12 (v1.12 and v1.13) and 2026-12-16 (v1.14 and v1.15) and 2026-12-17 (v1.16 to v1.21) and 2026-12-18 (v1.22); 2026-12-19 (v1.23 to v1.25, approved by the operator); 2026-12-20 (v1.26, operator decisions); 2026-12-22 (v1.27 to v1.31, operator decisions); 2026-12-24 (v1.32, change-78bead3c); 2026-12-28 (v1.33, corrections of statements); 2026-12-29 (v1.34, change-41d4378e).
+**Requirements:** `dev/requirements/requirements-7d400678-web-gui.md` v1.5 (v1.0 approved 2026-11-30)
 **Prototype:** `dev/mockups/webui-prototype.html`
 
 ---
@@ -129,7 +129,7 @@ browser ──HTTP/SSE──> GUI server (one process, asyncio)
 | Git | `GET /api/git/`, `GET /api/git/diff?path=`, `GET /api/git/diff-stat?path=`, `GET /api/git/log`, `GET /api/git/show?hash=`, `POST /api/git/commit`, `…/fetch`, `…/push`, `…/pull-rebase`, `…/rebase-continue`, `…/rebase-abort` | FR-12 |
 | Logs | `GET /api/logs/`, `GET /api/logs/read?path=&offset=`, `POST /api/logs/collect` | FR-16 |
 | Settings | `GET /api/settings/`, `POST /api/settings/` `{revision, values}` (whole draft, validated together), `GET /api/settings/data`, `POST /api/settings/trace` `{session}` or `{all: true}`, `GET /api/settings/release` | FR-13 |
-| Chat | `GET /api/chat/sessions`, `POST /api/chat/sessions`, `POST /api/chat/{session}/messages`, profiles and model endpoints | FR-03 |
+| Chat | `GET /api/chat/sessions`, `POST /api/chat/sessions`, `POST /api/chat/{session}/messages`, `POST /api/chat/start-new` (the Project session started new; v1.34), profiles and model endpoints | FR-03 |
 | Help | `GET /api/help/`, `GET /api/help/guide?name=` | FR-17 |
 
 ### 5.3 Events
@@ -206,7 +206,7 @@ Each service is a Python module in `ai/webui/src/services/`, used by one or more
 
 - A proposal is created by a planner tool call (§8.4) and stored as an event in the session file (§9.1).
 - Session of a work item (v1.32, change-78bead3c FR-01): a create proposal without `uuid`, of a kind with coupled documents, belongs to the session's work item when the item has no document of that kind, active or closed; the GUI fills in the UUID. It starts a new work item when the kind started this one (no document of an earlier stage). Otherwise it is refused, with the UUID and the path of the existing document. The rule applies when the proposal is recorded, edited and accepted; a stated `uuid` is never changed.
-- Accept: apply to the document (§7.2), leave the changed file for the Git screen of increment 3 (v1.8), reset the stage's approval if the document's content changed (FR-04-05), append an `accepted` event. For a new work item, the first accepted document creates the UUID: the service chooses an unused 8-character UUID (checked against `ai/workspace/`), links a new session to it with a `settings` event (v1.8: sessions are never renamed, NFR-05; the project session and item sessions are not linked) and, from increment 4, links the task-register row (FR-06-01, FR-10-06). All accepts and direct edits run under one writer lock (v1.8).
+- Accept: apply to the document (§7.2), leave the changed file for the Git screen of increment 3 (v1.8), reset the stage's approval if the document's content changed (FR-04-05), append an `accepted` event. For a new work item, the first accepted document creates the UUID: the service chooses an unused 8-character UUID (checked against `ai/workspace/`), links a new session to it with a `settings` event (v1.8: linking does not rename a session, NFR-05; the project session and item sessions are not linked) and, from increment 4, links the task-register row (FR-06-01, FR-10-06). All accepts and direct edits run under one writer lock (v1.8).
 - Reject: append a `rejected` event with the reason and return the reason to the planner as the next user message (FR-04-02). A rejection whose reply cannot start (its model or profile is not usable) is refused before it is recorded (v1.13).
 - Proposal actions (v1.12): the main action of every action row (Accept, Save, Send rejection) is filled in the accent colour. In Documents, Accept, Edit and Reject of a proposed new document sit in the details heading, which stays in view while the details area is at least 160 px high (below that it scrolls with the content, v1.13), and an editor's Save and Cancel stay in view at the bottom of the details while the editor is open.
 
@@ -307,7 +307,7 @@ Not taken from the prototype:
 
 ## 8.0 Planner Chat
 
-The conversation header offers Archive for a session other than the Project session, and Restore and Delete permanently for an archived one, each confirmed; the Sessions pane has an Archived toggle (change-d94195f2). An archived session is shown read-only: the composer, the pickers and the message and card actions are disabled until it is restored (change-dc05ba17). In the Sessions pane only the list scrolls; its heading, buttons and search field stay in view (v1.32).
+The conversation header offers Archive for a session other than the Project session, and Restore and Delete permanently for an archived one, each confirmed; the Sessions pane has an Archived toggle (change-d94195f2). For the Project session it offers Start new, confirmed, when the session holds events (change-41d4378e). An archived session is shown read-only: the composer, the pickers and the message and card actions are disabled until it is restored (change-dc05ba17). In the Sessions pane only the list scrolls; its heading, buttons and search field stay in view (v1.32).
 
 ### 8.1 Providers and Streaming
 
@@ -382,6 +382,7 @@ The GUI validates a proposal against the template metadata before showing it; an
 
 - Sessions are append-only: a decision on a proposal is a new event, so a crash never corrupts earlier content (NFR-05).
 - A `delete` event hides events; a `settings` event records changes of Custom Parameters, the tool round limit, the profile and the title, so a rebuilt `index.json` keeps them (v1.7). Deleted text leaves the file only when the session is deleted permanently or rendered to the trace (FR-13-05). A session can be archived (a settings event archived: true; hidden from the session list, its file kept) and restored (archived: null). An archived session can be deleted permanently: its file and index entry are removed; this is the one exception to NFR-05. Archive and delete are refused for the Project session, a session linked to a work item that is not finished (§7.1, v1.32), a session with a pending proposal or an open review, and while a reply runs (change-d94195f2). Requests that write to an archived session are refused with 409, opening a review included; the exceptions are archive, restore and permanent delete, and a rename or delete of the session's profile, which keeps its profile reference valid (change-dc05ba17, change-ed2e387d).
+- Start new (v1.34, change-41d4378e): the Project session is neither archived nor deleted; Start new turns its conversation into an archived session of kind `new`. `project.jsonl` is renamed to `new-<8 hex>.jsonl` with an unused id, one `settings` event with `title` (`Project <YYYY-MM-DD HH:MM>`) and `archived: true` is appended, and `index.json` is written with the entry under the new id. This rename is the one exception to the rule that session files are append-only and keep their name; no earlier line changes. If a step after the rename fails, `index.json` is removed and rebuilt from the files at the next read. Start new is refused with 409 while a reply or an action of the session runs, with a pending proposal or an open review, and for a Project session without a visible event. The Project session then starts with the default model, profile and tool rounds and without Custom Parameters. The archived session is an ordinary one: it can be restored or deleted permanently, and after a restore the first document accepted in it creates a work item and links the session to it, which the Project session never does.
 - Propagation (DEP-03): `ai/chat/` is added to the declared project-owned paths; `bin/propagate.sh` never writes it; `.gitignore` gains `ai/chat/sessions/`.
 - Trace rendering (FR-13-05; batch B2, v1.27): a session of a finished work item (§7.1, v1.32) is rendered once to `ai/workspace/trace/session-<uuid>.md` (Markdown, with the document conventions; further sessions of the same item `session-<uuid>.2.md`, `.3` and so on) and removed from `sessions/`. The file holds the visible messages, tool names with arguments, proposals with their outcome, reviews and approvals; the planner's reasoning, tool results and deleted messages are left out (operator decision 2026-12-22). The names match no pattern of `linter.py`, so quoted text is not checked as a document (DP-01). Keys of the configured providers are replaced in the file, and a trace folder that is or passes through a symbolic link is refused (v1.29).
 
@@ -662,7 +663,7 @@ The second of two parallel branches to merge is merged with `--no-ff` (CLAUDE.md
 
 Internal documents only:
 
-- `dev/requirements/requirements-7d400678-web-gui.md` v1.4
+- `dev/requirements/requirements-7d400678-web-gui.md` v1.5
 - `dev/proposals/proposal-5bcd46ad-ai-go-pivot.md` v0.12
 - `dev/design/design-14e05e35-engine-generalisation.md` (manifest, providers, stage tracking)
 - `dev/mockups/webui-prototype.html`
@@ -710,6 +711,7 @@ Internal documents only:
 | 1.31 | 2026-12-22 | §7.2 no Table of Contents in documents of one YAML block; requirements v1.2 (report-3a3db5d6 §1.0; operator decision 2026-12-22) |
 | 1.32 | 2026-12-24 | §7.1 finished work items, SHIP of an audit run; §7.3, §8.4 proposals of a linked session; §7.5 run history, buttons after a run; §7.6 removal of a row; §8.0 session list; §8.2 reply without an answer; §9.1 sessions of finished items; §12.0 log line of a forced stop; requirements v1.4 (change-78bead3c) |
 | 1.33 | 2026-12-28 | §3.2 interpreter order as built (report-52008531 Finding 2); §14.0 commit-first statement aligned with §7.4 (report-c43bcc5c Finding 1) |
+| 1.34 | 2026-12-29 | §5.2, §7.3, §8.0, §9.1 the Project session started new, the rename of its file; requirements v1.5 (change-41d4378e; operator decision 2026-12-29) |
 
 ---
 

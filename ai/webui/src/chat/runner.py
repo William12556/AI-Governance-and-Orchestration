@@ -170,6 +170,13 @@ edited and accepted (_for_session). (FR-02): a reply that ends without text
 is followed by an error event that names the reason. (FR-03): the sessions of
 a finished work item (items.finished) can be archived, deleted and rendered.
 (FR-05): _approvals_of passes the run history on, as items() does.
+
+change-41d4378e (FR-02): start_new() starts the Project session new; the
+earlier conversation becomes an archived session of kind new
+(SessionStore.start_new_project). Refused (409) while a reply or an action of
+the session runs, for a session without a visible event, with a pending
+proposal and with an open review. archive() and remove() still refuse the
+Project session.
 """
 
 from __future__ import annotations
@@ -560,6 +567,27 @@ class ChatService:
                 raise RequestError(409, "Archive the session first") from None
 
         return await self._archive_action(session_id, work)
+
+    async def start_new(self) -> dict:
+        """
+        POST /api/chat/start-new (change-41d4378e, FR-02): archive the
+        conversation of the Project session under a new id, so the Project
+        session is empty. 409 while a reply or an action of it runs, without
+        a visible event, and with the refusals of _check_decided. Returns
+        {archived: entry}.
+        """
+        def work(entry: dict) -> dict:
+            empty = RequestError(409, "The Project session is empty")
+            events = self.store.visible(sessions.PROJECT)[0]
+            if not events:
+                raise empty
+            self._check_decided(events)
+            try:
+                return {"archived": self.store.start_new_project()}
+            except KeyError:
+                raise empty from None
+
+        return await self._archive_action(sessions.PROJECT, work)
 
     # --- stored data and trace (change-3da86f31, FR-05) ---
 
