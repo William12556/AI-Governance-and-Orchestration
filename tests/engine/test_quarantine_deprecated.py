@@ -800,7 +800,8 @@ def test_q5_governance():
 
 
 def test_q5_guides_and_gitignore():
-    for name, count in (("guide-install.md", 3), ("guide-getting-started.md", 1)):
+    # guide-getting-started.md 1.19 installs with bootstrap.sh and no longer describes propagation
+    for name, count in (("guide-install.md", 3), ("guide-getting-started.md", 0)):
         lines = _with_name(REPO / "docs" / name)
         assert len(lines) == count and all(re.search(r"moves|moved|changes while", line) for line in lines), name
         assert "change-69f29917" in (REPO / "docs" / name).read_text(encoding="utf-8")
