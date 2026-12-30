@@ -79,7 +79,7 @@ sys.path.insert(1, os.path.normpath(os.path.join(
     os.path.dirname(os.path.abspath(__file__)), "..", "..", "core", "src")))
 from mcp_client import MCPClient
 from providers import (DEFAULT_CONTEXT_WINDOW, ConfigError, ProviderError, as_provider,
-                       build_role_bindings,
+                       build_role_bindings, content_parts,
                        query_omlx_context_window as _query_omlx_context_window,
                        validate_timeout)
 import engine_control
@@ -1221,17 +1221,13 @@ def estimate_tokens(messages: list[dict], tools: list[dict] | None = None) -> in
     F8: Includes both message content and serialized tool-schema length.
     Uses len(content) // 4 — a standard heuristic for Mistral-family BPE.
     Slightly overestimates, which is the safe direction for budget checks.
+
+    change-c174aa0a (FR-05): of a content list the text and the thinking text
+    count, len // 4 for each part (providers.content_parts).
     """
     total = 0
     for m in messages:
-        content = m.get("content") or ""
-        if isinstance(content, str):
-            total += len(content) // 4
-        elif isinstance(content, list):
-            # multimodal content blocks
-            for block in content:
-                if isinstance(block, dict):
-                    total += len(block.get("text", "")) // 4
+        total += sum(len(text) // 4 for _, text, _ in content_parts(m.get("content")))
         # change-711a57d5 (audit-caab2052 M-02): tool-call arguments of
         # assistant messages count too; malformed entries are ignored.
         for tc in m.get("tool_calls") or []:
@@ -1783,11 +1779,16 @@ async def run_phase(
                           f"({len(tool_calls)} calls) — truncating[/yellow]")
             tool_calls = tool_calls[:max_tool_calls_per_iter]
 
+        # change-c174aa0a (FR-04): the history carries the original content of a
+        # reply that came as a list of chunks; everything else uses the text.
+        _native = getattr(completion, "native", None)
+        _history_content = _native if _native is not None else content
+
         # Build assistant message with (possibly truncated) tool_calls
         if tool_calls:
             messages.append({
                 "role": "assistant",
-                "content": content,
+                "content": _history_content,
                 "tool_calls": [
                     {"id": tc["id"], "type": "function",
                      "function": {"name": tc["name"], "arguments": json.dumps(tc["arguments"])}}
@@ -1796,7 +1797,7 @@ async def run_phase(
             })
         else:
             # No tool calls — final response
-            messages.append({"role": "assistant", "content": content})
+            messages.append({"role": "assistant", "content": _history_content})
 
         if not tool_calls:
             # F7: Guard against malformed final response using structured signals.
