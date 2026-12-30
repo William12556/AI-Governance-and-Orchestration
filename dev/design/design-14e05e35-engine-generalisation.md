@@ -139,6 +139,7 @@ class Completion:
     finish_reason: str            # "stop", "tool_calls", "length"
     usage: dict | None            # input/output tokens where reported
     reasoning_content: str | None # reasoning text where the provider returns it
+    native: list[dict] | None     # original content of a reply that came as a list of chunks
 
 class Provider(Protocol):
     async def complete(self, model: str, messages: list[dict],
@@ -153,12 +154,15 @@ class Provider(Protocol):
 
 The interface is stated as built in `providers.py` (change-541f5c58; audit-caab2052 L-19). `await_ready` polls every `interval` seconds, reports progress through `echo`, returns when the provider is ready, raises `TimeoutError` when the endpoint is not reachable within `timeout`, and raises `ProviderError` when the endpoint answers but the model is not available (for `omlx` an unlisted model is accepted). `live_context_window` is the provider's live query for tier 1 of the context-window chain (§4.2; change-0ba10345); it returns `None` where the provider has none. `redact` replaces the provider's key in error text (change-5e8aea4f). `Completion` also carries `reasoning_content: str | None`.
 
+`Completion.text` is always a string. `native` holds the original content as a list of JSON-serialisable chunks when the reply's content was a list, else `None` (change-c174aa0a). `run_phase` puts it into the assistant message of the phase's history, so the next call returns the content to the model that produced it; the terminal output, the log, `work-summary.txt` and the marker checks use the text. The token estimate counts the text and the thinking of such a list. `AnthropicProvider` leaves `native` at `None`.
+
 The engine's message history stays in the current OpenAI chat format. Each provider converts at its boundary, so the loop does not branch on provider (NFR-03).
 
 ### 4.2 OpenAICompatProvider (kinds `omlx`, `openai_compatible`)
 
 - Wraps the existing `AsyncOpenAI` call and retry logic.
 - Moves the plain-text tool-call fallback (`parser.parse_tool_calls`) out of `run_phase` into the provider.
+- Converts message content with one function, `content_parts()` (change-c174aa0a): a string is text; in a list a chunk of type `text` is text and one of type `thinking` is reasoning (`reasoning_content`). A chunk of another type is left out of both and logged by its type only. Plain-text tool calls are parsed from the text only. For `native`, adjacent text chunks and adjacent thinking chunks are joined, and other chunks are kept unchanged at their place.
 - Generates missing tool call IDs with one helper: 9 characters from `[A-Za-z0-9]` (FR-04-09).
 - A response without `choices` raises `ProviderError` inside the existing bounded retry, so it is retried and ends BLOCKED instead of crashing (closes backlog §3.0-5; amended in change-53c6f252).
 - `kind: omlx` keeps the live context-window query and readiness polling (FR-AEL-008, FR-AEL-009). For `openai_compatible`, readiness is a successful `models.list()` containing the model; its live context window is the `max_context_length` of `GET <base_url>/models/<model>` (change-0ba10345).
@@ -464,6 +468,7 @@ Each step has one change record and one prompt (abbreviated records, as for Phas
 
 | Version | Date | Description |
 |---|---|---|
+| 1.36 | 2026-12-30 | §4.1 field `native` of `Completion`, its use in `run_phase` and the token estimate; §4.2 conversion of message content (change-c174aa0a) |
 | 1.35 | 2026-12-16 | §4.1 to §4.3: provider value first in the context-window chain; live window for `openai_compatible` (change-0ba10345; operator decision 2026-12-16) |
 | 1.34 | 2026-11-18 | §11.0: null `context:` and `execution:` blocks, other non-mappings refused, unconvertible YAML scalars; exclusive temporary files for atomic writes (change-f68d51c2) |
 | 1.33 | 2026-11-14 | Layout conformance with README.md v4.5: Table of Contents formatted as a bulleted list (dev/task.md work item 7a) |

@@ -3,7 +3,7 @@
 Created: 2026 November 30
 
 **UUID:** `7d400678`
-**Status:** Approved 2026-11-30 (v1.0). v1.1 approved 2026-12-19. v1.2 approved 2026-12-22. v1.3 approved 2026-12-23. v1.4 approved 2026-12-24 (standing approval of 2026-12-23). v1.5 approved with change-41d4378e.
+**Status:** Approved 2026-11-30 (v1.0). v1.1 approved 2026-12-19. v1.2 approved 2026-12-22. v1.3 approved 2026-12-23. v1.4 approved 2026-12-24 (standing approval of 2026-12-23). v1.5 approved with change-41d4378e. v1.6 approved with change-c174aa0a.
 **Proposal:** `dev/proposals/proposal-5bcd46ad-ai-go-pivot.md` v0.12, §7.0 Phase 3 (D-17)
 **Prototype:** `dev/mockups/webui-prototype.html` (interactive, simulated data)
 **Superseded for the GUI:** `dev/requirements/requirements-0c6aedee-project-overwatch.md` CON-07 (read-only) and the static-HTML, no-server architecture (D-17)
@@ -308,7 +308,7 @@ Changes outside the GUI that these requirements need. Each is raised as its own 
 | DEP-02 | Manifest: template metadata for each governance template (fields, groups, generated fields). | FR-05-01, CON-07 |
 | DEP-03 | Framework: `ai/chat/` is declared project-owned, so propagation never changes it; its `.gitignore` rule ignores `ai/chat/sessions/` and keeps `ai/chat/profiles.yaml`. Separately, `ai/deprecated/` replaces `ai-local/` for quarantined files (`dev/task.md` row); the GUI does not use it. | CON-10, FR-03-12 |
 | DEP-04 | Manifest: the task register's keywords, initial and linked statuses, pausing statuses and allowed actions per status. | FR-10-02 to FR-10-05 |
-| DEP-05 | Governance model: one planner profile (system prompt and sampling values), shipped in `ai/governance/<name>/`. | FR-03-08 |
+| DEP-05 | Governance model: one planner profile (system prompt; sampling values optional), shipped in `ai/governance/<name>/`. | FR-03-08 |
 | DEP-06 | `ai/core/`: the provider, MCP client and parsing code moved there from `ai/engine/src/` and `ai/webui/src/overwatch.py`. | NFR-07 |
 | DEP-07 | Governance P00.20: the "planner" that maintains the task register is read as the planning side (operator, GUI and planner model). Recorded here; a governance text change is not required now. | FR-10 |
 | DEP-08 | A Web GUI guide for operators, shipped in `ai/webui/doc/`. | FR-17-03 |
@@ -369,7 +369,7 @@ Deferred items are to be considered for later phases.
 | ID | Question | Bearing |
 |---|---|---|
 | OQ-01 | Confirm the protection of state-changing requests (NFR-01). **Resolved 2026-11-30:** confirmed. | Resolved |
-| OQ-02 | Which sampling parameters does the Mistral API accept? **Resolved 2026-12-19:** the offered fields are those defined in `ai/webui/src/chat/profiles.py` and `ai/core/src/providers.py` (`SAMPLING_KEYS`); the RC1 live check confirms them against the Mistral API, and a rejected field is treated as a defect. | Resolved |
+| OQ-02 | Which sampling parameters does the Mistral API accept? **Resolved 2026-12-19:** the offered fields are those defined in `ai/webui/src/chat/profiles.py` and `ai/core/src/providers.py` (`SAMPLING_KEYS`); the RC1 live check confirms them against the Mistral API, and a rejected field is treated as a defect. **Added 2026-12-30:** `mistral-5-flash` rejects `temperature`; the shipped planner profile therefore sets no sampling values (change-c174aa0a). | Resolved |
 | OQ-03 | Git treatment of the GUI's project data. **Resolved 2026-11-30:** the quarantine folder (`ai-local/`, to become `ai/deprecated/`) and the GUI's data are separated; the data goes to `ai/chat/` with profiles committed and sessions ignored (CON-10, DEP-03). | Resolved |
 | OQ-04 | Running tests outside an engine run, and viewing the downstream application's logs. **Resolved 2026-11-30:** Tests and Logs screens (FR-15, FR-16) with test targets; narrow CON-06 exception for test runs. | Resolved |
 | OQ-05 | Disposition of `ai/webui/src/overwatch.py`, `overwatch.html` and `ai/dashboard-alerts.md` once the GUI replaces Overwatch. **Resolved 2026-11-30:** deleted when the GUI is delivered (FR-14-03, DEP-11). | Resolved |
@@ -448,6 +448,7 @@ Design, test and code traceability entries are added when those documents exist.
 
 | Version | Date | Description |
 |---|---|---|
+| 1.6 | 2026-12-30 | DEP-05: sampling values optional; OQ-02: `mistral-5-flash` rejects `temperature`, so the shipped planner profile sets no sampling values (change-c174aa0a). |
 | 1.5 | 2026-12-29 | FR-03-03: the Project session can be started new; its conversation becomes an archived session (change-41d4378e; operator decision 2026-12-29). |
 | 1.4 | 2026-12-24 | CON-06: what the planner's MCP tools read (live check observation LC7-06; operator decision 2026-12-23: behaviour unchanged, wording corrected). |
 | 1.3 | 2026-12-23 | Operator decision 2026-12-23: V-08 uses solax-modbus on its Raspberry Pi instead of GTach, which is in its in-car test. |

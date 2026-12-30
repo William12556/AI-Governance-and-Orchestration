@@ -3,8 +3,8 @@
 Created: 2026 November 30
 
 **UUID:** `7d400678`
-**Status:** Approved 2026-11-30 (v1.0); amended 2026-12-03 (v1.1 to v1.3) and 2026-12-04 (v1.4 to v1.6) and 2026-12-07 (v1.7 and v1.8) and 2026-12-08 (v1.9) and 2026-12-11 (v1.10 and v1.11) and 2026-12-12 (v1.12 and v1.13) and 2026-12-16 (v1.14 and v1.15) and 2026-12-17 (v1.16 to v1.21) and 2026-12-18 (v1.22); 2026-12-19 (v1.23 to v1.25, approved by the operator); 2026-12-20 (v1.26, operator decisions); 2026-12-22 (v1.27 to v1.31, operator decisions); 2026-12-24 (v1.32, change-78bead3c); 2026-12-28 (v1.33, corrections of statements); 2026-12-29 (v1.34, change-41d4378e); 2026-12-30 (v1.35, audit-41d4378e).
-**Requirements:** `dev/requirements/requirements-7d400678-web-gui.md` v1.5 (v1.0 approved 2026-11-30)
+**Status:** Approved 2026-11-30 (v1.0); amended 2026-12-03 (v1.1 to v1.3) and 2026-12-04 (v1.4 to v1.6) and 2026-12-07 (v1.7 and v1.8) and 2026-12-08 (v1.9) and 2026-12-11 (v1.10 and v1.11) and 2026-12-12 (v1.12 and v1.13) and 2026-12-16 (v1.14 and v1.15) and 2026-12-17 (v1.16 to v1.21) and 2026-12-18 (v1.22); 2026-12-19 (v1.23 to v1.25, approved by the operator); 2026-12-20 (v1.26, operator decisions); 2026-12-22 (v1.27 to v1.31, operator decisions); 2026-12-24 (v1.32, change-78bead3c); 2026-12-28 (v1.33, corrections of statements); 2026-12-29 (v1.34, change-41d4378e); 2026-12-30 (v1.35, audit-41d4378e; v1.36, change-c174aa0a).
+**Requirements:** `dev/requirements/requirements-7d400678-web-gui.md` v1.6 (v1.0 approved 2026-11-30)
 **Prototype:** `dev/mockups/webui-prototype.html`
 
 ---
@@ -313,6 +313,8 @@ The conversation header offers Archive for a session other than the Project sess
 
 - Uses `make_provider` and the `providers:` block from `ai/core/providers.py`. The planner's default binding is `webui.planner` (FR-13-03; v1.6: not under `roles:`, whose engine rules require worker and reviewer).
 - Adds a `stream()` method to the provider interface (OpenAI-compatible and Anthropic), yielding text, reasoning and tool-call deltas. The engine keeps using `complete()`.
+- Message content (v1.36, change-c174aa0a): a model replies with plain text or with a list of content chunks. `content_parts()` in `providers.py` converts both, for streamed and complete replies: a chunk of type `text` gives text, one of type `thinking` gives reasoning, in the order received. A chunk of another type is not shown and is logged once per reply, by its type only. The form of the content decides, not the model or provider name. The done event of a stream carries `native`, the original content as a list of chunks, when any of it came as a list.
+- Sampling (v1.36, change-c174aa0a): the shipped planner profile sets no sampling values, because some models refuse them; the provider's defaults apply. Values that the operator sets in a project profile or in Custom Parameters are sent as set, and a refusal is shown.
 - Model tab (v1.15): three sections in the chat drawer: Planner (the session's model, with "Use as default for new sessions" writing `webui.planner`), Worker and Reviewer (the engine roles, each with a model picker and Save). Each section shows the model's details, load controls for oMLX, a context window field that writes the configuration fallback, and its provider's state (reachable or the last error, with the time of the last check). The chat picker shows full model names (change-b5ecda1f). An open Model tab is redrawn when ai/config.yaml or the engine state changes and when a reply of the open session ends; Load is disabled while the load state is unknown (change-fede76db).
 
 ### 8.2 Sessions and Context
@@ -330,6 +332,8 @@ Context block additions (v1.10): for a work-item session, the engine result when
 Context window and request (v1.14): the window of the session's model is the provider's live value (oMLX `settings.max_context_window`, the Models API's `max_context_length`), else `context.model_context_windows`, else `context.context_window`, else 32,768; the Model tab names the source. Consecutive operator messages are merged into one in the request (contents joined by a blank line), so chat templates that require alternating roles accept a session with failed replies; the session file is unchanged (change-0ba10345). An operator message that follows a tool result directly (a reply that failed after its tool round) is preceded in the request by one assistant message stating that no reply was given, because some chat templates check alternation without tool calls and results (change-16b7d8f8). When messages are summarised, the summary ends before an operator message, so the request continues with an operator message (change-c618f79d).
 
 Reply without an answer (v1.32, change-78bead3c FR-02): when a reply ends without text, an error event after the message names the reason: the model asked for another tool call after the limit of tool rounds, or it returned an empty reply. The message event is stored unchanged; in the request an assistant message without text and tool calls has the same placeholder as after an unanswered tool round, because providers refuse an empty one.
+
+Native content (v1.36, change-c174aa0a): a reply that came as a list of content chunks is stored with its original content (`native`, §9.1) beside its text and reasoning. A later request carries the original content of that message only when its provider and model are those of the request; every other request carries the text, because another model may refuse chunks it did not produce. Tool calls stay in `tool_calls`, and a reply without text and without tool calls keeps its placeholder. The size estimate counts the text and the thinking of the original content where it is sent, so the context indicator and the summary of old messages take it into account.
 
 Model choice (v1.11): a change of the model picker is saved to the session at once as a settings event. When the session's model is not usable, it stays selected and is marked unavailable with the reason, Send is disabled, and no other model is chosen without the operator. The model list can be refreshed, which builds the providers again.
 
@@ -381,6 +385,7 @@ The GUI validates a proposal against the template metadata before showing it; an
 | `ai/chat/sessions/index.json` | Session id, kind (`project`, `item`, `new`), work item, title, profile, model, last use | Ignored |
 
 - Sessions are append-only: a decision on a proposal is a new event, so a crash never corrupts earlier content (NFR-05).
+- An assistant `message` event has the optional key `native` (v1.36, change-c174aa0a): the original content of a reply that came as a list of content chunks, beside `content` (text) and `reasoning`. Events without it are sent as text (§8.2); the browser does not use the key.
 - A `delete` event hides events; a `settings` event records changes of Custom Parameters, the tool round limit, the profile and the title, so a rebuilt `index.json` keeps them (v1.7). Deleted text leaves the file only when the session is deleted permanently or rendered to the trace (FR-13-05). A session can be archived (a settings event archived: true; hidden from the session list, its file kept) and restored (archived: null). An archived session can be deleted permanently: its file and index entry are removed; this is the one exception to NFR-05. Archive and delete are refused for the Project session, a session linked to a work item that is not finished (§7.1, v1.32), a session with a pending proposal or an open review, and while a reply runs (change-d94195f2). Requests that write to an archived session are refused with 409, opening a review included; the exceptions are archive, restore and permanent delete, and a rename or delete of the session's profile, which keeps its profile reference valid (change-dc05ba17, change-ed2e387d).
 - Start new (v1.34, change-41d4378e): the Project session is neither archived nor deleted; Start new turns its conversation into an archived session of kind `new`. `project.jsonl` is renamed to `new-<8 hex>.jsonl` with an unused id, one `settings` event with `title` (`Project <YYYY-MM-DD HH:MM>`) and `archived: true` is appended, and `index.json` is written with the entry under the new id. This rename is the one exception to the rule that session files are append-only and keep their name; no earlier line changes. If a step after the rename fails, `index.json` is removed and rebuilt from the files at the next read. Start new is refused with 409 while a reply or an action of the session runs, with a pending proposal or an open review, and for a Project session without a visible event. The Project session then starts with the default model, profile and tool rounds and without Custom Parameters. The archived session is an ordinary one: it can be restored or deleted permanently, and after a restore the first accepted document of a new work item links the session to that work item, as for every session of kind `new`. A document accepted in the Project session can create a work item too, but the Project session is never linked to it.
 - Start new interrupted (v1.35, audit-41d4378e F-02): if the process ends between the rename and the writing of `index.json`, the GUI does not repair the state, because it does not compare a valid index with the files. The index then keeps the Project entry without its file: the conversation is in neither session list, the Project session shows no message, and its next message continues the old message count, Custom Parameters, tool rounds and creation time. No message is lost, and the Stored data tab shows the file as not in the session list. Repair by the operator: stop the GUI, delete `index.json` and start the GUI, which rebuilds the index from the files. The conversation is then listed as archived or, if the `settings` event was not written, as an ordinary session `New session <YYYY-MM-DD HH:MM>`. A repair by the GUI is deferred (`dev/task.md`).
@@ -474,7 +479,9 @@ help:
 
 ### 10.4 Planner Profile (DEP-05)
 
-`ai/governance/<name>/planner-profile.yaml`: `name`, `prompt` (or `prompt_file`, relative to the model folder), `sampling`. Exactly one per governance model; shown read-only (FR-03-08).
+`ai/governance/<name>/planner-profile.yaml`: `name`, `prompt` (or `prompt_file`, relative to the model folder), `sampling` (optional). Exactly one per governance model; shown read-only (FR-03-08).
+
+The shipped profile has no `sampling` block (v1.36, change-c174aa0a): some models refuse sampling values, for example `mistral-5-flash` a `temperature`, and one profile serves all models. The provider's defaults apply.
 
 [Return to Table of Contents](#table-of-contents)
 
@@ -664,7 +671,7 @@ The second of two parallel branches to merge is merged with `--no-ff` (CLAUDE.md
 
 Internal documents only:
 
-- `dev/requirements/requirements-7d400678-web-gui.md` v1.5
+- `dev/requirements/requirements-7d400678-web-gui.md` v1.6
 - `dev/proposals/proposal-5bcd46ad-ai-go-pivot.md` v0.12
 - `dev/design/design-14e05e35-engine-generalisation.md` (manifest, providers, stage tracking)
 - `dev/mockups/webui-prototype.html`
@@ -714,6 +721,7 @@ Internal documents only:
 | 1.33 | 2026-12-28 | §3.2 interpreter order as built (report-52008531 Finding 2); §14.0 commit-first statement aligned with §7.4 (report-c43bcc5c Finding 1) |
 | 1.34 | 2026-12-29 | §5.2, §7.3, §8.0, §9.1 the Project session started new, the rename of its file; requirements v1.5 (change-41d4378e; operator decision 2026-12-29) |
 | 1.35 | 2026-12-30 | §9.1 Start new interrupted: effects and repair; linking of a restored conversation (audit-41d4378e F-02, F-07; operator decision 2026-12-30) |
+| 1.36 | 2026-12-30 | §8.1 conversion of message content, no sampling values in the shipped profile; §8.2 native content sent to the same provider and model; §9.1 key `native` of message events; §10.4 `sampling` optional; requirements v1.6 (change-c174aa0a) |
 
 ---
 
