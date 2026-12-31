@@ -73,6 +73,15 @@ def test_c9_text_reply_and_tool_call_cap(orch, project, log):
     assert seen[1][2]["content"] == NATIVE and len(seen[1][2]["tool_calls"]) == 2
 
 
+def test_c9_tool_calls_only_with_an_empty_list(orch, project, log):
+    """report-c174aa0a Q-01: the content [] of a reply with tool calls only gives the content ''."""
+    call = SimpleNamespace(id="aaaaaaaa0", function=SimpleNamespace(name="read_file", arguments='{"path": "a"}'))
+    reply = P.OpenAICompatProvider.normalise(SimpleNamespace(usage=None, choices=[SimpleNamespace(
+        finish_reason="tool_calls", message=SimpleNamespace(content=[], tool_calls=[call]))]))
+    _, _, seen, _ = _run(orch, project, log, [reply, P.Completion("Done.")])
+    assert seen[1][2]["content"] == "" and seen[1][2]["tool_calls"][0]["id"] == "aaaaaaaa0"
+
+
 # --- C10 (FR-05) ---
 
 def test_c10_estimate_counts_text_and_thinking(orch):

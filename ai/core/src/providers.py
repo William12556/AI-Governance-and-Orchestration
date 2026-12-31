@@ -287,7 +287,8 @@ def native_content(contents: list[Any]) -> list[dict] | None:
     """
     The original content of one reply, given its content values in order, as
     a list of JSON-serialisable dicts (change-c174aa0a, FR-03); None when no
-    value is a list. Adjacent text forms one text chunk and adjacent thinking
+    value is a list, or when nothing remains of the lists ([] or empty text
+    chunks only), so the next request carries the text. Adjacent text forms one text chunk and adjacent thinking
     one thinking chunk with one item; of their other keys the last value
     applies. An empty text chunk without other keys is left out. Chunks of
     another type stay unchanged at their place. The given values are not
@@ -318,7 +319,7 @@ def native_content(contents: list[Any]) -> list[dict] | None:
     except Exception as e:  # noqa: BLE001 - the next request then carries the text
         log.warning("the original content of a reply is not kept: %s", type(e).__name__)
         return None
-    return native
+    return native or None
 
 
 def _log_url(url: str) -> str:

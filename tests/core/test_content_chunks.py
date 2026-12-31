@@ -244,6 +244,13 @@ def test_native_joins_only_adjacent_chunks():
     assert P.native_content(["a", None, "b"]) is None
 
 
+@pytest.mark.parametrize("content", [[], [_text("")]], ids=["empty-list", "empty-text"])
+def test_native_is_none_when_nothing_remains(caplog, content):
+    """report-c174aa0a Q-01: an empty assembled list is no native content."""
+    assert list(_both(content)) == [("", None), ("", None)]
+    assert _warnings(caplog) == []
+
+
 # --- C5 (FR-03) ---
 
 def test_c5_received_chunks_are_not_modified():
