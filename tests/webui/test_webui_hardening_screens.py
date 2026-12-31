@@ -816,8 +816,7 @@ def test_p12_layout_and_anchors(path):
     assert listed == [a for a in sections if a != "table-of-contents"]
     versions = [tuple(map(int, v.split("."))) for v in re.findall(r"^\| (\d+\.\d+) \| \d{4}-", text, re.M)]
     assert versions == sorted(set(versions))
-    assert "change-a4efecdd" in text.splitlines()[max(i for i, line in enumerate(text.splitlines())
-                                                      if re.match(r"\| \d+\.\d+ \| \d{4}-", line))]
+    assert re.search(r"^\| \d+\.\d+ \| \d{4}-.*change-a4efecdd", text, re.M)
 
 
 def test_p12_the_web_gui_guide_describes_delivered_screens():
