@@ -3,7 +3,7 @@
 Created: 2026 November 30
 
 **UUID:** `7d400678`
-**Status:** Approved 2026-11-30 (v1.0); amended 2026-12-03 (v1.1 to v1.3) and 2026-12-04 (v1.4 to v1.6) and 2026-12-07 (v1.7 and v1.8) and 2026-12-08 (v1.9) and 2026-12-11 (v1.10 and v1.11) and 2026-12-12 (v1.12 and v1.13) and 2026-12-16 (v1.14 and v1.15) and 2026-12-17 (v1.16 to v1.21) and 2026-12-18 (v1.22); 2026-12-19 (v1.23 to v1.25, approved by the operator); 2026-12-20 (v1.26, operator decisions); 2026-12-22 (v1.27 to v1.31, operator decisions); 2026-12-24 (v1.32, change-78bead3c); 2026-12-28 (v1.33, corrections of statements); 2026-12-29 (v1.34, change-41d4378e); 2026-12-30 (v1.35, audit-41d4378e; v1.36, change-c174aa0a).
+**Status:** Approved 2026-11-30 (v1.0); amended 2026-12-03 (v1.1 to v1.3) and 2026-12-04 (v1.4 to v1.6) and 2026-12-07 (v1.7 and v1.8) and 2026-12-08 (v1.9) and 2026-12-11 (v1.10 and v1.11) and 2026-12-12 (v1.12 and v1.13) and 2026-12-16 (v1.14 and v1.15) and 2026-12-17 (v1.16 to v1.21) and 2026-12-18 (v1.22); 2026-12-19 (v1.23 to v1.25, approved by the operator); 2026-12-20 (v1.26, operator decisions); 2026-12-22 (v1.27 to v1.31, operator decisions); 2026-12-24 (v1.32, change-78bead3c); 2026-12-28 (v1.33, corrections of statements); 2026-12-29 (v1.34, change-41d4378e); 2026-12-30 (v1.35, audit-41d4378e; v1.36, change-c174aa0a); 2027-01-02 (v1.37, change-c174aa0a).
 **Requirements:** `dev/requirements/requirements-7d400678-web-gui.md` v1.6 (v1.0 approved 2026-11-30)
 **Prototype:** `dev/mockups/webui-prototype.html`
 
@@ -313,7 +313,7 @@ The conversation header offers Archive for a session other than the Project sess
 
 - Uses `make_provider` and the `providers:` block from `ai/core/providers.py`. The planner's default binding is `webui.planner` (FR-13-03; v1.6: not under `roles:`, whose engine rules require worker and reviewer).
 - Adds a `stream()` method to the provider interface (OpenAI-compatible and Anthropic), yielding text, reasoning and tool-call deltas. The engine keeps using `complete()`.
-- Message content (v1.36, change-c174aa0a): a model replies with plain text or with a list of content chunks. `content_parts()` in `providers.py` converts both, for streamed and complete replies: a chunk of type `text` gives text, one of type `thinking` gives reasoning, in the order received. A chunk of another type is not shown and is logged once per reply, by its type only. The form of the content decides, not the model or provider name. The done event of a stream carries `native`, the original content as a list of chunks, when any of it came as a list.
+- Message content (v1.36, change-c174aa0a): a model replies with plain text or with a list of content chunks. `content_parts()` in `providers.py` converts both, for streamed and complete replies: a chunk of type `text` gives text, one of type `thinking` gives reasoning, in the order received. A chunk of another type is not shown and is logged once per reply, by its type only. The form of the content decides, not the model or provider name. The done event of a stream carries `native`, the original content as a list of chunks, when any of it came as a list. `native` is `None` as well when nothing remains of the list (`[]`, or empty text chunks without other keys) or when the content cannot be written as JSON; the next request then carries the text. The message event then has no key `native` (v1.37).
 - Sampling (v1.36, change-c174aa0a): the shipped planner profile sets no sampling values, because some models refuse them; the provider's defaults apply. Values that the operator sets in a project profile or in Custom Parameters are sent as set, and a refusal is shown.
 - Model tab (v1.15): three sections in the chat drawer: Planner (the session's model, with "Use as default for new sessions" writing `webui.planner`), Worker and Reviewer (the engine roles, each with a model picker and Save). Each section shows the model's details, load controls for oMLX, a context window field that writes the configuration fallback, and its provider's state (reachable or the last error, with the time of the last check). The chat picker shows full model names (change-b5ecda1f). An open Model tab is redrawn when ai/config.yaml or the engine state changes and when a reply of the open session ends; Load is disabled while the load state is unknown (change-fede76db).
 
@@ -722,6 +722,7 @@ Internal documents only:
 | 1.34 | 2026-12-29 | §5.2, §7.3, §8.0, §9.1 the Project session started new, the rename of its file; requirements v1.5 (change-41d4378e; operator decision 2026-12-29) |
 | 1.35 | 2026-12-30 | §9.1 Start new interrupted: effects and repair; linking of a restored conversation (audit-41d4378e F-02, F-07; operator decision 2026-12-30) |
 | 1.36 | 2026-12-30 | §8.1 conversion of message content, no sampling values in the shipped profile; §8.2 native content sent to the same provider and model; §9.1 key `native` of message events; §10.4 `sampling` optional; requirements v1.6 (change-c174aa0a) |
+| 1.37 | 2027-01-02 | §8.1 `native` is `None` when nothing remains of the list or it cannot be written as JSON (change-c174aa0a; report-c174aa0a Q-01, Q-05) |
 
 ---
 
