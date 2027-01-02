@@ -36,7 +36,7 @@ def test_t3_repository_planner_profile():
     p = profiles.planner_profile(MANIFEST)
     assert p is not None and p.read_only is True and p.kind == "planner"
     assert p.name == "software-engineering planner"
-    assert p.prompt.startswith("You are the planner") and p.sampling == {"temperature": 0.3, "top_p": 0.95}
+    assert p.prompt.startswith("You are the planner") and p.sampling == {}  # change-c174aa0a (FR-01)
     names = [x.name for x in profiles.profiles(MANIFEST)]
     assert names == ["System Default", "software-engineering planner"]
     assert profiles.default_profile(profiles.profiles(MANIFEST)).name == "software-engineering planner"
@@ -57,8 +57,9 @@ VALID = (MODEL_DIR / "planner-profile.yaml").read_text()
     (VALID.replace('name: "software-engineering planner"\n', ""), "name"),
     ("name: x\nsampling: {temperature: 0.1}\n", "prompt"),
     ("name: x\nprompt_file: ../outside.md\n", "prompt_file"),
-    (VALID.replace("  top_p: 0.95\n", "  top_p: 0.95\n  nope: 1\n"), "sampling.nope"),
-    (VALID.replace("temperature: 0.3", "temperature: x"), "sampling.temperature"),
+    # change-c174aa0a (FR-01): the shipped profile has no sampling block
+    (VALID + "\nsampling:\n  top_p: 0.95\n  nope: 1\n", "sampling.nope"),
+    (VALID + "\nsampling:\n  temperature: x\n", "sampling.temperature"),
 ], ids=["no-name", "no-prompt", "prompt-file-outside", "sampling-key", "sampling-value"])
 def test_t3_invalid_profiles(tmp_path, text, field):
     (tmp_path / "outside.md").write_text("outside\n")

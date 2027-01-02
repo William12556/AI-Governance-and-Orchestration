@@ -60,6 +60,13 @@ base_url, wherever an error text holds them (_address_parts, _redacted).
 
 change-0c72a526 (FR-01; audit-9981cccd F-01): _redacted finds overlapping
 occurrences too, so no piece of a key or of an address part remains.
+
+change-c174aa0a (FR-02, FR-03): message content is a string or a list of
+chunks. content_parts() converts both into text and reasoning for stream()
+and normalise(), so their callers receive strings only; a chunk of another
+type is logged by its type and not shown. When content came as a list,
+Completion.native and the native of the done event hold the original content
+as a list of JSON-serialisable dicts, for later requests to the same model.
 """
 
 from __future__ import annotations
@@ -78,6 +85,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any, AsyncIterator, Callable
 
@@ -133,6 +141,7 @@ class Completion:
     finish_reason: str = "stop"            # stop, tool_calls, length
     usage: dict | None = None
     reasoning_content: str | None = None   # read by orchestrator.extract_reasoning
+    native: list[dict] | None = None       # change-c174aa0a (FR-03): original content of a list reply
 
 
 # change-e534ddb0: the sampling keys stream() passes to the request; others are ignored.
@@ -149,6 +158,8 @@ class StreamEvent:
     completed ToolCall; 'done' ends the stream with finish_reason, usage
     ({input_tokens, output_tokens}, as Completion.usage) and stats
     ({prompt_tokens, completion_tokens, duration_s, tokens_per_s}).
+    change-c174aa0a (FR-02, FR-03): text is always a string; 'done' carries
+    native, the original content when any of it came as a list, else None.
     """
     kind: str
     text: str = ""
@@ -156,6 +167,7 @@ class StreamEvent:
     finish_reason: str | None = None
     usage: dict | None = None
     stats: dict | None = None
+    native: list[dict] | None = None
 
 
 def stream_stats(usage: dict | None, duration_s: float, generation_s: float | None) -> dict:
@@ -184,6 +196,130 @@ def new_tool_call_id() -> str:
 def _strip_reasoning_blocks(content: str) -> str:
     """Remove <think> and Cohere thinking blocks, as orchestrator.extract_reasoning does."""
     return _COHERE_THINK_RE.sub("", _THINK_RE.sub("", content)).strip()
+
+
+# change-c174aa0a (FR-02): the kinds of content_parts()
+PART_TEXT, PART_REASONING, PART_OTHER = "text", "reasoning", "other"
+_TYPE_CHARS = 40  # of a chunk's type in a log line
+
+
+def _chunk_field(chunk: Any, name: str) -> Any:
+    """Field name of a content chunk, a mapping or an object; None when absent (change-c174aa0a, FR-02)."""
+    return chunk.get(name) if isinstance(chunk, Mapping) else getattr(chunk, name, None)
+
+
+def _thinking_text(thinking: Any) -> str:
+    """The joined text of a thinking chunk's field thinking; other items are skipped (change-c174aa0a, FR-02)."""
+    if isinstance(thinking, str):
+        return thinking
+    if not isinstance(thinking, list):
+        return ""
+    texts = (item if isinstance(item, str) else _chunk_field(item, "text") for item in thinking)
+    return "".join(text for text in texts if isinstance(text, str))
+
+
+def content_parts(content: Any) -> list[tuple[str, str, Any]]:
+    """
+    The content of a message or a delta as (kind, text, chunk) in order
+    (change-c174aa0a, FR-02). None and '' give nothing; a string is one text
+    part. Each item of a list is one part: a string or a chunk of type text is
+    text, a chunk of type thinking is reasoning, everything else is other with
+    the text ''. Content of another Python type is one part of kind other. A
+    text or thinking chunk without a usable value has the text ''. Never raises.
+    """
+    if content is None or content == "":
+        return []
+    if isinstance(content, str):
+        return [(PART_TEXT, content, content)]
+    if not isinstance(content, list):
+        return [(PART_OTHER, "", content)]
+    parts: list[tuple[str, str, Any]] = []
+    for chunk in content:
+        if isinstance(chunk, str):
+            parts.append((PART_TEXT, chunk, chunk))
+            continue
+        kind = _chunk_field(chunk, "type")
+        if kind == "text":
+            text = _chunk_field(chunk, "text")
+            parts.append((PART_TEXT, text if isinstance(text, str) else "", chunk))
+        elif kind == "thinking":
+            parts.append((PART_REASONING, _thinking_text(_chunk_field(chunk, "thinking")), chunk))
+        else:
+            parts.append((PART_OTHER, "", chunk))
+    return parts
+
+
+def _warn_not_shown(chunk: Any, seen: set[str]) -> None:
+    """
+    One WARNING per type for a part of kind other; seen holds the types of
+    this reply. The type only, never the content (change-c174aa0a, FR-02).
+    """
+    kind = _chunk_field(chunk, "type")
+    name = kind[:_TYPE_CHARS] if isinstance(kind, str) else type(chunk).__name__
+    if name not in seen:
+        seen.add(name)
+        log.warning("content chunk of type %r is not shown", name)
+
+
+def _chunk_dict(chunk: Any) -> dict:
+    """A new dict with the fields of a content chunk (change-c174aa0a, FR-03); TypeError when it has none."""
+    if isinstance(chunk, Mapping):
+        return dict(chunk)
+    if hasattr(chunk, "model_dump"):
+        return chunk.model_dump(mode="json")
+    return dict(vars(chunk))
+
+
+def _native_chunk(kind: str, chunk: Any) -> dict:
+    """
+    The dict of one part for native (change-c174aa0a, FR-03). The items of a
+    thinking list are chunks too, so objects among them are converted.
+    """
+    if isinstance(chunk, str):
+        return {"type": "text", "text": chunk}
+    entry = _chunk_dict(chunk)
+    if kind == PART_REASONING and isinstance(entry.get("thinking"), list):
+        entry["thinking"] = [item if isinstance(item, str) else _chunk_dict(item) for item in entry["thinking"]]
+    return entry
+
+
+def native_content(contents: list[Any]) -> list[dict] | None:
+    """
+    The original content of one reply, given its content values in order, as
+    a list of JSON-serialisable dicts (change-c174aa0a, FR-03); None when no
+    value is a list, or when nothing remains of the lists ([] or empty text
+    chunks only), so the next request carries the text. Adjacent text forms one text chunk and adjacent thinking
+    one thinking chunk with one item; of their other keys the last value
+    applies. An empty text chunk without other keys is left out. Chunks of
+    another type stay unchanged at their place. The given values are not
+    modified. Never raises: None and one WARNING with the exception type when
+    the content cannot be converted or written as JSON.
+    """
+    if not any(isinstance(content, list) for content in contents):
+        return None
+    joined: list[tuple[str, dict, list[str]]] = []  # kind, chunk, texts of the parts joined in it
+    try:
+        for content in contents:
+            for kind, text, chunk in content_parts(content):
+                entry = _native_chunk(kind, chunk)
+                if kind == PART_TEXT and not text and not entry.keys() - {"type", "text"}:
+                    continue
+                if kind != PART_OTHER and joined and joined[-1][0] == kind:
+                    joined[-1][1].update(entry)
+                    joined[-1][2].append(text)
+                else:
+                    joined.append((kind, entry, [text]))
+        for kind, entry, texts in joined:
+            if kind == PART_TEXT:
+                entry["text"] = "".join(texts)
+            elif kind == PART_REASONING and len(texts) > 1:
+                entry["thinking"] = [{"type": "text", "text": "".join(texts)}]
+        native = [entry for _, entry, _ in joined]
+        json.dumps(native)
+    except Exception as e:  # noqa: BLE001 - the next request then carries the text
+        log.warning("the original content of a reply is not kept: %s", type(e).__name__)
+        return None
+    return native or None
 
 
 def _log_url(url: str) -> str:
@@ -464,6 +600,10 @@ class OpenAICompatProvider:
         one 'done' event. Only the SAMPLING_KEYS of sampling are sent; an
         explicit max_tokens overrides sampling's. Any error raises
         ProviderError with the text passed through redact(), unchained.
+
+        change-c174aa0a (FR-02, FR-03): delta.content may be a list of chunks;
+        its text and thinking become 'text' and 'reasoning' events in order,
+        and the done event carries native (native_content).
         """
         kwargs: dict[str, Any] = {"model": model, "messages": messages, "stream": True,
                                   "stream_options": {"include_usage": True}}
@@ -481,6 +621,8 @@ class OpenAICompatProvider:
         finish: str | None = None
         usage_dict: dict | None = None
         error: str | None = None
+        contents: list[Any] = []   # change-c174aa0a (FR-03): the content of each delta
+        not_shown: set[str] = set()
         try:
             response = await self.client.chat.completions.create(**kwargs)
             async for chunk in response:
@@ -499,9 +641,13 @@ class OpenAICompatProvider:
                         first_delta = first_delta or time.monotonic()
                         yield StreamEvent(kind="reasoning", text=reasoning)
                     content = getattr(delta, "content", None)
-                    if content:
-                        first_delta = first_delta or time.monotonic()
-                        yield StreamEvent(kind="text", text=content)
+                    contents.append(content)
+                    for part, text, item in content_parts(content):  # change-c174aa0a (FR-02)
+                        if part == PART_OTHER:
+                            _warn_not_shown(item, not_shown)
+                        elif text:
+                            first_delta = first_delta or time.monotonic()
+                            yield StreamEvent(kind=part, text=text)
                     for tc in getattr(delta, "tool_calls", None) or []:
                         first_delta = first_delta or time.monotonic()
                         index = getattr(tc, "index", None)
@@ -535,18 +681,31 @@ class OpenAICompatProvider:
         finish = finish or ("tool_calls" if calls else "stop")
         yield StreamEvent(kind="done", finish_reason=finish, usage=usage_dict,
                           stats=stream_stats(usage_dict, ended - started,
-                                             ended - first_delta if first_delta else None))
+                                             ended - first_delta if first_delta else None),
+                          native=native_content(contents))
 
     @staticmethod
     def normalise(response: Any) -> Completion:
-        """Convert a chat completion response into a Completion."""
+        """
+        Convert a chat completion response into a Completion.
+
+        change-c174aa0a (FR-02, FR-03): message.content may be a list of
+        chunks. text is its joined text and the only source of plain-text tool
+        calls; reasoning_content its joined thinking, else the message's own.
+        """
         choices = getattr(response, "choices", None)
         if not choices:
             # backlog §3.0-5: raised inside the bounded retry instead of crashing run_phase
             raise ProviderError("completion response contains no choices")
         choice = choices[0]
         message = choice.message
-        content = message.content or ""
+        parts = content_parts(message.content)
+        not_shown: set[str] = set()
+        for part, _, item in parts:
+            if part == PART_OTHER:
+                _warn_not_shown(item, not_shown)
+        content = "".join(text for part, text, _ in parts if part == PART_TEXT)
+        reasoning = "".join(text for part, text, _ in parts if part == PART_REASONING)
         tool_calls: list[ToolCall] = []
         if getattr(message, "tool_calls", None):
             for tc in message.tool_calls:
@@ -569,7 +728,8 @@ class OpenAICompatProvider:
         finish = getattr(choice, "finish_reason", None) or ("tool_calls" if tool_calls else "stop")
         return Completion(text=content, tool_calls=tool_calls, finish_reason=finish,
                           usage=usage_dict,
-                          reasoning_content=getattr(message, "reasoning_content", None))
+                          reasoning_content=reasoning or getattr(message, "reasoning_content", None),
+                          native=native_content([message.content]))
 
     async def await_ready(self, model: str, timeout: float = 60.0, interval: float = 2.0,
                           echo: Callable[[str], None] = lambda s: None) -> None:
